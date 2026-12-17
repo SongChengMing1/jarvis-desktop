@@ -26,6 +26,15 @@ Current checks are the frontend build and manual validation. Preview layout and 
 
 Update the active record in `docs/development/stages/` when a milestone decision is made, a deliverable lands, or verification changes. Record the date, test environment, observed result, and any open items. When a new stage starts, add its numbered record and update the current stage, status, and links in `docs/development/README.md`.
 
+## Git Version Control
+
+This repository is tracked with Git on the `main` branch.
+
+- Check `git status` and `git diff` before staging and committing. Keep commits focused on a single logical change (feature, fix, or milestone update).
+- Keep lockfiles (`--package-manager/package-lock.json` and `--package-manager/src-tauri/Cargo.lock`) tracked, and never commit dependencies, build outputs, local caches, or secrets (`node_modules/`, `dist/`, `src-tauri/target/`, `src-tauri/gen/schemas/`, `.env*`, `*.log`).
+- Because the app directory starts with `--`, prefix paths with `./` or use `--` in Git and shell commands (for example, `git diff -- --package-manager/`).
+- Do not run destructive Git commands (such as `git reset --hard`, `git clean -fd`, or force-pushing) or discard unrelated local changes without explicit user approval.
+
 ## Commits and Pull Requests
 
 Prefer short imperative commit subjects such as `Restore desktop icons on exit`. In pull requests, summarize the behavior change, link the relevant issue or milestone when available, and list the checks you ran. Include a screenshot or short recording for visible HUD changes.
