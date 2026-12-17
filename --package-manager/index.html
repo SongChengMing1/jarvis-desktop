@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>J.A.R.V.I.S. Desktop</title>
+  <link rel="stylesheet" href="./src/styles.css">
+</head>
+<body>
+  <canvas id="bg"></canvas>
+  <div id="tag">J.A.R.V.I.S. · DESKTOP</div>
+
+  <div id="stage">
+    <!-- 1 时钟 -->
+    <section class="panel" id="clock">
+      <div class="hd"><i></i><b>CHRONO</b> 时间同步<span class="code">NTP · UTC+08 · SH</span></div>
+      <div class="body">
+        <svg width="140" height="140" viewBox="0 0 140 140" id="clkRing"></svg>
+        <div>
+          <div class="t" id="clkT">00<span>:</span>00</div>
+          <div class="d" id="clkD">2026.12.11</div>
+          <div class="w" id="clkW">Friday · Week 50</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2 系统状态 -->
+    <section class="panel" id="sys">
+      <div class="hd"><i></i><b>DIAGNOSTICS</b> 系统状态<span class="code">MK-VII · ALL NOMINAL</span></div>
+      <div class="body" id="gauges"></div>
+    </section>
+
+    <!-- 3 认知视界 -->
+    <section class="panel" id="horizon" aria-label="认知视界">
+      <div class="hd"><i></i><b>HORIZON</b> 认知视界<span class="code" id="horizonCount"></span>
+        <button type="button" id="horizonRecords" aria-haspopup="dialog" aria-controls="horizonLibrary">阅读记录</button>
+      </div>
+      <article aria-live="polite" aria-atomic="true">
+        <svg viewBox="0 0 100 88" aria-hidden="true">
+          <path d="M0 44H100M50 0V88" stroke-dasharray="2 4" opacity=".5"/>
+          <circle cx="50" cy="44" r="41" stroke-dasharray="1 4"/>
+          <path id="horizonGlyph"/>
+        </svg>
+        <div id="horizonField"></div>
+        <h2 id="horizonTitle"></h2>
+        <div id="horizonTerm" lang="en"></div>
+        <p id="horizonQuestion"></p>
+        <p id="horizonSummary"></p>
+      </article>
+      <footer id="horizonActions">
+        <button type="button" id="horizonPrev" aria-label="上一张" title="上一张（←）">←</button>
+        <div id="horizonSteps" aria-hidden="true"></div>
+        <button type="button" id="horizonNext" aria-label="下一张" title="下一张（→）">→</button>
+        <button type="button" id="horizonSave" aria-pressed="false">收藏</button>
+        <button type="button" id="horizonAsk" aria-haspopup="dialog" aria-controls="questionDialog">问AI</button>
+        <button type="button" id="horizonExpand" aria-haspopup="dialog" aria-controls="horizonDialog">展开阅读 ↗</button>
+      </footer>
+    </section>
+
+    <!-- 6 WSL 终端 -->
+    <section class="panel" id="term" title="双击打开默认 WSL 终端">
+      <div class="hd">
+        <i></i><button type="button" id="openDefaultWsl" aria-label="打开默认 WSL 终端"><b>WSL</b> 子系统终端</button>
+        <span id="wslLogLabel" class="code">模拟日志</span>
+        <button type="button" id="wslDistributions" title="选择 WSL 发行版" aria-haspopup="dialog" aria-controls="wslDialog">发行版</button>
+      </div>
+      <pre id="termOut"></pre>
+    </section>
+
+    <!-- 7 AI 新闻 -->
+    <section class="panel" id="news">
+      <div class="hd"><i></i><b>INTEL FEED</b> AI 情报流<span class="code" id="newsStatus" role="status">正在读取</span>
+        <button type="button" id="refreshNews" title="刷新新闻">刷新</button>
+        <button type="button" id="newsOptions" aria-haspopup="dialog">新闻源</button>
+        <button type="button" id="expandNews" aria-haspopup="dialog" aria-controls="newsDialog">展开阅读 ↗</button></div>
+      <div class="vp"><ul id="newsList"></ul></div>
+    </section>
+
+    <!-- 8 GitHub Trending -->
+    <section class="panel" id="gh">
+      <div class="hd"><i></i><b>GITHUB</b><span id="trendLabel">今日趋势</span>
+        <span id="trendStatus" class="code" role="status"></span>
+        <button id="trendRefresh">刷新</button><button id="trendExpand" aria-haspopup="dialog" aria-controls="trendDialog">展开阅读 ↗</button></div>
+      <div id="repos"></div>
+    </section>
+
+    <!-- 4 AI 核心 + 5 项目轨道 -->
+    <canvas id="core" aria-label="双击启动 VS Code"></canvas>
+    <div id="coreLabel">J.A.R.V.I.S · <b id="coreState">STANDBY 待命</b></div>
+    <div id="orbit"></div>
+    <div id="projectActions">
+      <button type="button" id="addProject" title="选择 Windows 文件夹，或浏览 Linux / \\wsl.localhost 下的 WSL 目录">＋ 添加项目</button>
+      <button type="button" id="allProjects" aria-haspopup="dialog" aria-controls="projectDialog">全部项目</button>
+    </div>
+
+    <!-- 9 AI 对话 -->
+    <div id="reply"><div class="rh"><b id="replyModel"></b><button id="replyX" type="button">收起 ×</button></div><div id="replyTxt"></div></div>
+    <div id="cmd">
+      <svg width="26" height="26" viewBox="0 0 26 26"><circle cx="13" cy="13" r="11" fill="none" stroke="#5ff4ff" stroke-width="1.5" stroke-dasharray="14 4 3 4"/><circle cx="13" cy="13" r="4" fill="#5ff4ff"/></svg>
+      <input id="cmdIn" autocomplete="off" spellcheck="false" placeholder="对 DeepSeek 说点什么…">
+      <kbd>Ctrl K</kbd>
+      <button id="sendChat" type="button">发送</button>
+      <button id="toggleChat" aria-expanded="false" aria-controls="chatPanel" type="button">对话 ›</button>
+      <button id="openSettings" type="button" aria-haspopup="dialog">设置</button>
+    </div>
+    <aside id="chatPanel" aria-label="对话" inert>
+      <header><h2>◈ &nbsp; 对话记录</h2><button id="newChat" type="button">＋ 新建</button><button id="hideChat" type="button">收起 ›</button></header>
+      <div class="chatTools">
+        <select id="chatHistory" aria-label="历史会话"></select>
+        <button id="removeChat" type="button">删除</button>
+      </div>
+      <div id="chatLog" role="log" aria-label="会话消息"></div>
+      <footer><select id="chatModel" aria-label="切换当前模型"></select><span id="chatStatus" role="status"></span></footer>
+    </aside>
+  </div>
+
+  <dialog class="hudDialog" id="questionDialog" aria-labelledby="questionHeading">
+    <header>
+      <h2 id="questionHeading">认知视界 · 问 AI</h2>
+      <button type="button" id="questionCancel">取消</button>
+    </header>
+    <textarea id="questionDraft" aria-label="编辑问题" aria-describedby="questionModel" rows="4" autofocus></textarea>
+    <footer>
+      <span id="questionModel" role="status"></span>
+      <button type="button" id="questionSend">发送到新对话</button>
+    </footer>
+  </dialog>
+
+  <dialog class="hudDialog" id="horizonLibrary" aria-labelledby="horizonLibraryTitle">
+    <header>
+      <h2 id="horizonLibraryTitle">阅读记录</h2>
+      <span id="horizonLibraryNotice" role="status"></span>
+      <button type="button" id="horizonLibraryClose" autofocus>关闭</button>
+    </header>
+    <nav aria-label="筛选阅读记录">
+      <button type="button" id="horizonHistoryTab">已读</button>
+      <button type="button" id="horizonSavedTab">收藏</button>
+      <button type="button" id="horizonAskedTab">问AI</button>
+      <button type="button" id="horizonVerifiedTab">已核验</button>
+      <button type="button" id="horizonWikiTab">百科</button>
+      <button type="button" id="horizonDataTab">Wikidata</button>
+      <button type="button" id="horizonResearchTab">OpenAlex</button>
+    </nav>
+    <div id="horizonSourceTools">
+      <strong id="horizonSourceName"></strong>
+      <label><input type="checkbox" id="horizonSourceEnabled"><span id="horizonPreference"></span></label>
+      <button type="button" id="horizonSync" aria-describedby="horizonSyncStatus">同步百科</button>
+    </div>
+    <p id="horizonSyncStatus" role="status"></p>
+    <div id="horizonList"></div>
+  </dialog>
+
+  <dialog class="hudDialog" id="horizonDialog" aria-labelledby="horizonHeading">
+    <header>
+      <h2 id="horizonHeading" aria-live="polite"></h2>
+      <span id="horizonNotice" role="status"></span>
+      <button type="button" id="horizonClose" autofocus>收起</button>
+    </header>
+    <article tabindex="0">
+      <p id="horizonDetailField"></p>
+      <p id="horizonDetailQuestion"></p>
+      <h3>简介</h3>
+      <p id="horizonIntro"></p>
+      <h3>推荐理由 <small id="horizonAiBadge" hidden>AI 生成</small></h3>
+      <p id="horizonReason"></p>
+      <div id="horizonExamples">
+        <h3>应用示例</h3>
+        <p id="horizonExample"></p>
+      </div>
+      <div id="horizonResearch" hidden>
+        <h3>研究关键词</h3>
+        <p id="horizonKeywords"></p>
+      </div>
+      <div id="horizonRelations" hidden>
+        <h3>关联概念 · Wikidata</h3>
+        <p id="horizonAliases"></p>
+        <div id="horizonLinks"></div>
+      </div>
+      <h3>问AI</h3>
+      <blockquote id="horizonPrompt"></blockquote>
+      <button type="button" id="horizonSource"></button>
+      <button type="button" id="horizonExtraSource" hidden></button>
+      <div id="horizonCredit" hidden>
+        简介节选自维基百科，由条目贡献者编写，已截短并整理空格。
+        <button type="button" id="horizonLicense">CC BY-SA 4.0 ↗</button>
+      </div>
+      <p id="horizonLinkError" role="status"></p>
+    </article>
+    <footer>
+      <button type="button" id="horizonDetailPrev" title="上一张（←）">← 上一张</button>
+      <span id="horizonDetailCount"></span>
+      <button type="button" id="horizonDetailNext" title="下一张（→）">下一张 →</button>
+      <button type="button" id="horizonDetailSave" aria-pressed="false">收藏</button>
+      <button type="button" id="horizonDetailAsk" aria-haspopup="dialog" aria-controls="questionDialog">问AI</button>
+    </footer>
+  </dialog>
+
+  <dialog class="hudDialog" id="trendDialog" aria-labelledby="trendTitle">
+    <header>
+      <h2 id="trendTitle">GitHub 热门仓库</h2>
+      <select id="trendPeriod" aria-label="趋势周期">
+        <option value="daily">今日</option><option value="weekly">本周</option><option value="monthly">本月</option>
+      </select>
+      <select id="trendLanguage" aria-label="在当前榜单内筛选语言"></select>
+      <span id="trendDetail" role="status"></span>
+      <button id="trendReload">刷新</button><button id="trendClose" autofocus>关闭</button>
+    </header>
+    <div id="trendTools">
+      <span id="trendCount"></span>
+      <select id="trendModel" aria-label="简介翻译模型"></select>
+      <button id="trendTranslate" title="将当前筛选结果的外文简介发送给所选模型，可能产生费用">翻译简介</button>
+      <span id="trendMessage" role="status"></span>
+    </div>
+    <div id="trendList" tabindex="0" aria-label="趋势仓库列表"></div>
+  </dialog>
+
+  <dialog class="hudDialog" id="newsDialog" aria-labelledby="newsTitle">
+    <header>
+      <h2 id="newsTitle">全部新闻</h2>
+      <span id="newsCount"></span>
+      <span id="expandedStatus" role="status"></span>
+      <button type="button" id="retryTranslation" hidden>重试翻译</button>
+      <button type="button" id="refreshExpanded">刷新</button>
+      <button type="button" id="closeNews" autofocus>关闭</button>
+    </header>
+    <ul id="expandedNews" tabindex="0" aria-label="全部新闻，按发布时间排列"></ul>
+  </dialog>
+
+  <dialog class="hudDialog" id="settingsDialog" aria-labelledby="settingsTitle">
+    <header><h2 id="settingsTitle">设置</h2><button type="button" id="closeSettings">关闭</button></header>
+    <nav id="settingsNav" aria-label="设置分类">
+      <button type="button" data-section="models" aria-controls="aiForm" aria-pressed="true">AI 模型</button>
+      <button type="button" data-section="feeds" aria-controls="feedSettings" aria-pressed="false">新闻资讯</button>
+      <button type="button" data-section="horizon" aria-controls="horizonSettings" aria-pressed="false">认知视界</button>
+    </nav>
+    <form id="aiForm" autocomplete="off">
+      <fieldset id="aiFields">
+        <div class="aiRow">
+          <label>模型配置<select id="aiProfiles"></select></label>
+          <button id="addAi" type="button">＋ 新增配置</button>
+        </div>
+        <label>配置名称<input id="aiName" maxlength="48" placeholder="选填，如日常对话、编程助手"></label>
+        <div class="aiRow">
+          <label>服务预设<select id="aiPreset"><option value="deepseek">DeepSeek</option><option value="custom">自定义</option></select></label>
+          <label>接口协议<select id="aiProtocol"><option value="chatCompletions">Chat Completions</option><option value="responses">Responses</option></select></label>
+        </div>
+        <label>API 基础地址<input id="aiUrl" type="url" required maxlength="2048" placeholder="https://api.deepseek.com" spellcheck="false"></label>
+        <label>模型 ID<input id="aiModel" required list="aiModels" maxlength="256" placeholder="deepseek-flash" spellcheck="false"></label>
+        <datalist id="aiModels"><option value="deepseek-flash"></option><option value="deepseek-v4-pro"></option></datalist>
+        <label>API Key<input id="aiKey" type="password" maxlength="4096" autocomplete="new-password" spellcheck="false"></label>
+        <p>密钥由当前 Windows 账户加密保存。测试会向上述地址发送“请只回复 OK”，可能产生少量费用。</p>
+        <div class="aiRow">
+          <button id="clearAi" type="button">删除此配置</button>
+          <button id="testAi" type="button">测试连接</button>
+          <button type="submit" id="saveAi">保存并使用</button>
+        </div>
+      </fieldset>
+      <p id="aiStatus" role="status"></p>
+    </form>
+    <form id="horizonSettings" autocomplete="off" hidden>
+      <div class="horizonEditor">
+        <label class="horizonSwitch"><input id="horizonAi" type="checkbox">启用 AI 智能推荐</label>
+        <p id="horizonPrivacy">默认仅在本机选卡。启用后，职业资料和候选卡片会发往所选模型，后台调用可能产生费用。不会读取聊天、文件或浏览记录。</p>
+        <div id="horizonAiOptions" hidden>
+          <label class="horizonJobRow">推荐模型<select id="horizonModel"></select></label>
+          <label class="horizonSwitch"><input id="horizonDiscovery" type="checkbox">允许 AI 发现新概念并联网核验</label>
+          <p>只用公开词条定位信息访问专业站点及 Wiki。通过核验后加入「阅读记录 → 已核验」。</p>
+          <label class="horizonSwitch"><input id="horizonFeedback" type="checkbox">允许向推荐模型发送领域统计和近期收藏、追问的概念名</label>
+          <label class="horizonJobRow">每日调用上限<select id="horizonBudget">
+            <option value="2">2 次</option><option value="4">4 次</option><option value="6">6 次</option><option value="8">8 次</option>
+          </select></label>
+          <p>手动操作和失败请求也计入上限。关闭开关并保存后停止后续调用。</p>
+        </div>
+        <div class="horizonJobRow">
+          <label for="horizonJob">职业（选填）</label>
+          <input id="horizonJob" maxlength="60" placeholder="例如 软件工程师、教师" spellcheck="false">
+          <button type="button" id="horizonClearJob">清空</button>
+        </div>
+        <div id="horizonWork" hidden>
+          <label class="horizonJobRow">工作内容<input id="horizonDuties" maxlength="240" placeholder="选填，描述你经常解决的问题"></label>
+          <label class="horizonJobRow">关注方向<input id="horizonFocus" maxlength="240" placeholder="选填，例如交互设计、系统性能"></label>
+        </div>
+        <details id="horizonProfilePanel">
+          <summary>职业认知画像</summary>
+          <div id="horizonProfile"></div>
+          <button type="button" id="horizonAnalyze">重新分析职业</button>
+        </details>
+        <label class="horizonJobRow">推荐模式<select id="horizonMode">
+          <option value="balanced">智能均衡</option><option value="custom">自定义推荐</option><option value="dynamic">AI 动态推荐</option>
+        </select></label>
+        <label class="horizonJobRow">每日数量<select id="horizonQuantity">
+          <option value="3">3 张</option><option value="5">5 张</option><option value="7">7 张</option>
+        </select></label>
+        <div id="horizonRatios" hidden></div>
+        <p id="horizonModeHint"></p>
+        <details id="horizonCustom">
+          <summary>领域权重管理</summary>
+          <p>选择「自动」跟随画像。其他选项锁定该领域，排除对所有推荐生效。点击评分查看理由。</p>
+          <div class="horizonFieldRow"><span>领域</span><span>AI 评分</span><span>权重</span></div>
+          <div id="horizonFields"></div>
+        </details>
+        <div id="horizonRunPanel" hidden>
+          <p id="horizonRunStatus" role="status"></p>
+          <button type="button" id="horizonPrepare">立即准备明日推荐</button>
+        </div>
+      </div>
+      <div class="horizonSummary">
+        <div id="horizonMix"></div>
+        <div id="horizonMixBar" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+        <p id="horizonEstimate"></p>
+        <div class="horizonSaveRow">
+          <span id="horizonSettingsStatus" role="status"></span>
+          <button type="button" id="horizonDefaults">恢复通识默认值</button>
+          <button type="submit" id="horizonApply">保存设置</button>
+        </div>
+      </div>
+    </form>
+    <section id="feedSettings" hidden>
+      <h3>新闻源</h3>
+      <p>每 6 小时自动更新。点击新闻标题，使用默认浏览器打开原文。</p>
+      <ul id="feedSources"></ul>
+      <form id="addFeed">
+        <input id="feedName" aria-label="新闻源名称" placeholder="名称" maxlength="24" required>
+        <input id="feedUrl" aria-label="订阅地址" placeholder="https://…  RSS 或 Atom" type="url" maxlength="2048" required>
+        <button type="submit">添加</button>
+      </form>
+      <h3>标题翻译</h3>
+      <label class="feedOption"><input type="checkbox" id="newsAi"> 使用 AI 将外文新闻标题翻译为简体中文</label>
+      <select id="newsModel" aria-label="标题翻译模型" disabled></select>
+      <p>仅向所选模型发送待翻译的标题，后台每 6 小时最多翻译 20 条。打开「全部新闻」会分批补译剩余标题，每批最多 20 条，可能产生额外费用。关闭大窗后停止追加请求。</p>
+      <div class="feedFooter">
+        <span id="feedMessage" role="status"></span>
+        <button type="button" id="saveFeeds">保存新闻设置</button>
+      </div>
+    </section>
+  </dialog>
+
+  <dialog class="hudDialog" id="projectDialog" aria-labelledby="projectDialogTitle">
+    <header>
+      <h2 id="projectDialogTitle">全部项目</h2>
+      <button type="button" id="closeProjects" autofocus>关闭</button>
+    </header>
+    <p id="projectListEmpty" hidden>还没有保存的项目</p>
+    <ul id="projectList"></ul>
+    <div id="projectRemoval" hidden>
+      <p id="projectRemovalPrompt"></p>
+      <p id="projectRemovalPath"></p>
+      <div class="projectRowActions">
+        <button type="button" id="cancelProjectRemoval">取消</button>
+        <button type="button" id="confirmProjectRemoval">确认移除</button>
+      </div>
+    </div>
+    <p id="projectDialogMessage" role="status" hidden></p>
+  </dialog>
+
+  <dialog class="hudDialog" id="wslDialog" aria-labelledby="wslDialogTitle">
+    <header>
+      <h2 id="wslDialogTitle">WSL 发行版</h2>
+      <div>
+        <button type="button" id="refreshWsl">刷新</button>
+        <button type="button" id="closeWsl" autofocus>关闭</button>
+      </div>
+    </header>
+    <ul id="wslList" aria-label="已安装的 WSL 发行版"></ul>
+    <p id="wslMessage" role="status" hidden></p>
+  </dialog>
+
+  <div id="vignette"></div>
+  <div id="scan"></div>
+  <div id="noise"></div>
+  <div id="flash"></div>
+  <div id="toasts" role="status"></div>
+
+  <script type="module" src="./src/main.ts"></script>
+</body>
+</html>

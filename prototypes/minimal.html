@@ -1,0 +1,705 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SCIFI DESK — PROTOTYPE · MINIMAL</title>
+<!-- ============================== CSS ============================== -->
+<style>
+:root{
+  --bg:#000; --fg:#f2f2f2; --mid:#9a9a9a; --dim:#555; --line:#2a2a2a; --line2:#1a1a1a;
+  --acc:#00ff88;
+  --mono:"JetBrains Mono","Cascadia Mono","SF Mono",Consolas,"Microsoft YaHei",monospace;
+  --sans:"Helvetica Neue","Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:100%;height:100%;background:#000;overflow:hidden;color:var(--fg);font-family:var(--mono);-webkit-font-smoothing:antialiased}
+::selection{background:var(--acc);color:#000}
+
+/* 1920x1080 设计舞台，按窗口等比缩放 */
+#stage{position:absolute;left:0;top:0;width:1920px;height:1080px;transform-origin:0 0;overflow:hidden;
+  background:
+    linear-gradient(var(--line2) 1px,transparent 1px) 0 0/40px 40px,
+    linear-gradient(90deg,var(--line2) 1px,transparent 1px) 0 0/40px 40px,#000;}
+#stage::after{/* 噪点 */content:"";position:absolute;inset:0;pointer-events:none;opacity:.07;mix-blend-mode:screen;
+  background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 .6 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");}
+#fx{position:absolute;left:0;top:0;width:1920px;height:1080px;pointer-events:none}
+
+.abs{position:absolute}
+.lbl{font-size:10px;letter-spacing:.18em;color:var(--dim);text-transform:uppercase}
+.lbl b{color:var(--mid);font-weight:400}
+.acc{color:var(--acc)}
+.dot{display:inline-block;width:5px;height:5px;border-radius:50%;background:var(--acc);vertical-align:middle;box-shadow:0 0 6px var(--acc)}
+.hair{height:1px;background:var(--line)}
+.sec-h{display:flex;justify-content:space-between;align-items:baseline;border-bottom:1px solid var(--line);padding-bottom:8px;margin-bottom:12px}
+.sec-h .n{font-size:10px;color:var(--dim);letter-spacing:.15em}
+.sec-h .t{font-size:11px;letter-spacing:.22em;color:var(--fg)}
+
+/* 角标 crop marks */
+.crop{position:absolute;width:14px;height:14px;border-color:var(--mid);border-style:solid;border-width:0;opacity:.7}
+.crop.tl{left:24px;top:24px;border-left-width:1px;border-top-width:1px}
+.crop.tr{right:24px;top:24px;border-right-width:1px;border-top-width:1px}
+.crop.bl{left:24px;bottom:24px;border-left-width:1px;border-bottom-width:1px}
+.crop.br{right:24px;bottom:24px;border-right-width:1px;border-bottom-width:1px}
+
+/* 顶栏 */
+#topbar{left:56px;right:56px;top:30px;display:flex;justify-content:space-between;font-size:10px;letter-spacing:.2em;color:var(--dim)}
+#topbar span+span{margin-left:28px}
+#proto{color:var(--mid)}
+
+/* 1 时钟 */
+#clock{left:56px;top:76px;width:460px}
+#clock .time{font-family:var(--sans);font-weight:100;font-size:150px;line-height:1;letter-spacing:-.02em;display:flex;align-items:flex-start;font-variant-numeric:tabular-nums}
+#clock .time .s{font-size:46px;color:var(--mid);margin:16px 0 0 10px;font-weight:200}
+#clock .time .colon{animation:blink 1s steps(1) infinite}
+#secRuler{display:flex;gap:3px;margin:14px 0 12px;height:10px;align-items:flex-end}
+#secRuler i{flex:1;height:4px;background:var(--line);transition:background .2s}
+#secRuler i:nth-child(5n+1){height:10px}
+#secRuler i.on{background:var(--fg)}
+#secRuler i.cur{background:var(--acc)}
+#clock .date{display:flex;justify-content:space-between;font-size:13px;letter-spacing:.2em;color:var(--fg)}
+#clock .meta{display:flex;justify-content:space-between;margin-top:8px}
+#dayBar{margin-top:10px;height:1px;background:var(--line);position:relative}
+#dayBar i{position:absolute;left:0;top:0;height:1px;background:var(--fg)}
+#dayBar i::after{content:"";position:absolute;right:-2px;top:-2px;width:5px;height:5px;background:var(--acc)}
+
+/* 2 系统状态 */
+#sys{right:56px;top:76px;width:420px}
+.metric{margin-bottom:18px}
+.metric .row{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:7px}
+.metric .k{font-size:11px;letter-spacing:.22em}
+.metric .k em{font-style:normal;color:var(--dim);margin-left:10px;font-size:10px;letter-spacing:.1em}
+.metric .v{font-family:var(--sans);font-weight:200;font-size:30px;font-variant-numeric:tabular-nums;line-height:1}
+.metric .v small{font-size:12px;color:var(--mid);margin-left:2px}
+.segs{display:flex;gap:2px;height:8px}
+.segs i{flex:1;background:#151515;transition:background .25s}
+.segs i.on{background:var(--fg)}
+.segs i.hot{background:var(--acc)}
+.metric .sub{display:flex;justify-content:space-between;margin-top:6px}
+.metric svg{display:block}
+.metric polyline{fill:none;stroke:var(--mid);stroke-width:1}
+
+/* 3 快捷格子 */
+#apps{left:56px;top:388px;width:320px}
+#grid{display:grid;grid-template-columns:repeat(3,96px);gap:12px}
+.cell{position:relative;width:96px;height:96px;border:1px solid var(--line);background:rgba(0,0,0,.6);cursor:pointer;
+  transition:border-color .25s,transform .25s cubic-bezier(.2,.8,.2,1),background .25s;user-select:none}
+.cell .idx{position:absolute;left:7px;top:6px;font-size:9px;color:var(--dim);letter-spacing:.1em}
+.cell .ic{position:absolute;left:50%;top:42%;transform:translate(-50%,-50%);width:30px;height:30px;stroke:var(--fg);fill:none;stroke-width:1;transition:transform .3s}
+.cell .nm{position:absolute;left:7px;right:7px;bottom:6px;font-size:10px;color:var(--mid);letter-spacing:.05em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cell .hint{position:absolute;right:6px;top:6px;font-size:8px;color:var(--acc);opacity:0;letter-spacing:.1em;transition:opacity .2s}
+.cell::after{content:"";position:absolute;right:-1px;bottom:-1px;width:6px;height:6px;background:var(--acc);opacity:0;transition:opacity .2s}
+.cell:hover{border-color:var(--fg);transform:translateY(-3px) scale(1.06);background:#070707;z-index:2;box-shadow:0 0 0 4px #000,0 0 24px rgba(255,255,255,.06)}
+.cell:hover::after,.cell:hover .hint{opacity:1}
+.cell:hover .ic{transform:translate(-50%,-50%) scale(1.12)}
+.cell:hover .nm{color:var(--fg)}
+.cell.empty{border-style:dashed;border-color:#262626}
+.cell.empty .plus{position:absolute;left:0;right:0;top:30px;text-align:center;font-family:var(--sans);font-weight:100;font-size:30px;color:var(--dim);line-height:1}
+.cell.empty .nm{text-align:center;color:var(--dim)}
+.cell.empty:hover .plus{color:var(--acc)}
+.cell.drag{border-color:var(--acc)!important}
+.cell.fire{animation:fire .5s}
+@keyframes fire{0%{background:var(--fg)}100%{background:#070707}}
+
+/* 4/5 AI 核心 + 项目轨道 */
+#coreHit{left:790px;top:280px;width:340px;height:340px;border-radius:50%;cursor:pointer}
+#coreInfo{left:660px;width:600px;top:676px;display:flex;justify-content:space-between;font-size:10px;letter-spacing:.18em;color:var(--dim)}
+#coreInfo b{color:var(--fg);font-weight:400}
+#coreState.think,#coreState.active{color:var(--acc)}
+#coreTag{left:660px;top:226px;width:600px;display:flex;justify-content:space-between}
+.proj{position:absolute;left:0;top:0;transform:translate(-50%,-50%);white-space:nowrap;cursor:pointer;padding:6px 10px;font-size:11px;letter-spacing:.06em;
+  border:1px solid transparent;transition:border-color .2s,background .2s,opacity .3s}
+.proj .pd{display:inline-block;width:5px;height:5px;border:1px solid var(--fg);margin-right:8px;vertical-align:1px;transition:background .2s}
+.proj .pn{color:var(--dim);margin-right:6px;font-size:9px}
+.proj .path{display:block;max-height:0;overflow:hidden;font-size:9px;color:var(--acc);letter-spacing:.08em;transition:max-height .25s,margin .25s}
+.proj:hover{border-color:var(--fg);background:#000;z-index:5}
+.proj:hover .pd{background:var(--acc);border-color:var(--acc)}
+.proj:hover .path{max-height:20px;margin-top:4px}
+
+/* 6 WSL 终端 */
+#wsl{left:56px;bottom:56px;width:460px;height:270px;border:1px solid var(--line);background:rgba(0,0,0,.85);cursor:pointer;transition:border-color .25s}
+#wsl:hover{border-color:var(--mid)}
+#wsl .bar{display:flex;justify-content:space-between;padding:9px 12px;border-bottom:1px solid var(--line);font-size:10px;letter-spacing:.18em;color:var(--dim)}
+#term{padding:10px 12px;font-size:11.5px;line-height:1.6;color:var(--mid);height:226px;overflow:hidden;white-space:pre}
+#term .c{color:var(--fg)}
+#term .p{color:var(--acc)}
+#term .ok{color:var(--acc)}
+.cur{display:inline-block;width:7px;height:13px;background:var(--fg);vertical-align:-2px;animation:blink 1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+
+/* 7 新闻 */
+#news{right:56px;top:356px;width:420px}
+#newsWin{height:276px;overflow:hidden;position:relative}
+#newsList{transition:transform .8s cubic-bezier(.6,0,.2,1)}
+.nw{height:69px;border-bottom:1px solid var(--line2);padding:9px 0 0 26px;position:relative}
+.nw .ni{position:absolute;left:0;top:11px;font-size:9px;color:var(--dim)}
+.nw .nt{font-size:12.5px;color:var(--mid);line-height:1.45;font-family:var(--sans);transition:color .4s;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.nw .ns{font-size:9px;color:var(--dim);letter-spacing:.12em;margin-top:4px}
+.nw.on .nt{color:var(--fg)}
+.nw.on .ni{color:var(--acc)}
+
+/* 8 GitHub Trending */
+#gh{right:56px;top:690px;width:420px}
+.repo{display:grid;grid-template-columns:26px 1fr auto;padding:7px 0;border-bottom:1px solid var(--line2);align-items:baseline}
+.repo .ri{font-size:9px;color:var(--dim)}
+.repo .rn{font-size:12px;color:var(--fg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.repo .rn span{color:var(--dim)}
+.repo .rd{grid-column:2/4;font-size:10.5px;color:var(--dim);font-family:var(--sans);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.repo .rs{font-size:11px;color:var(--mid);font-variant-numeric:tabular-nums;text-align:right}
+.repo .rs.bump{color:var(--acc)}
+.repo .rl{font-size:9px;color:var(--dim);margin-left:8px;letter-spacing:.1em}
+.repo .rl::before{content:"";display:inline-block;width:5px;height:5px;border:1px solid var(--mid);margin-right:5px}
+
+/* 9 命令栏 */
+#cmd{left:640px;width:640px;bottom:56px;height:50px;border:1px solid var(--line);background:#000;display:flex;align-items:center;transition:border-color .25s,box-shadow .25s}
+#cmd.focus{border-color:var(--fg);box-shadow:0 0 0 1px #000,0 0 30px rgba(0,255,136,.06)}
+#cmd .pr{width:46px;text-align:center;color:var(--acc);font-size:14px;border-right:1px solid var(--line);line-height:48px}
+#cmdIn{flex:1;height:48px;background:transparent;border:0;outline:0;color:var(--fg);font-family:var(--mono);font-size:13px;padding:0 16px;caret-color:var(--acc)}
+#cmdIn::placeholder{color:#4a4a4a}
+#cmd .kb{display:flex;gap:6px;padding-right:12px}
+#cmd .kb i{font-style:normal;font-size:9px;color:var(--dim);border:1px solid var(--line);padding:3px 6px;letter-spacing:.1em}
+#cmdProg{position:absolute;left:0;bottom:-1px;height:1px;width:0;background:var(--acc)}
+#cmd.busy #cmdProg{animation:prog 1.5s linear forwards}
+@keyframes prog{to{width:100%}}
+#cmdMeta{left:640px;width:640px;bottom:30px;display:flex;justify-content:space-between}
+#reply{left:640px;width:640px;bottom:118px;border:1px solid var(--line);background:rgba(0,0,0,.92);padding:14px 16px 12px;font-size:12px;line-height:1.75;
+  opacity:0;transform:translateY(8px);transition:opacity .3s,transform .3s;pointer-events:none}
+#reply.show{opacity:1;transform:none;pointer-events:auto}
+#reply .rh{display:flex;justify-content:space-between;font-size:10px;letter-spacing:.18em;color:var(--dim);margin-bottom:8px;border-bottom:1px solid var(--line);padding-bottom:8px}
+#replyBody div{white-space:pre-wrap;min-height:1.75em}
+#replyBody .q{color:var(--mid)}
+#replyBody .a{color:var(--fg)}
+#replyBody .a::first-letter{color:var(--acc)}
+#replyBody .d{color:var(--acc)}
+#replyBody .m{color:var(--dim)}
+
+/* toast */
+#toasts{left:50%;top:64px;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:8px;pointer-events:none;z-index:50}
+.toast{display:flex;align-items:center;gap:12px;background:#000;border:1px solid var(--fg);padding:10px 16px 10px 12px;font-size:12px;letter-spacing:.06em;
+  position:relative;overflow:hidden;animation:tin .35s cubic-bezier(.2,.8,.2,1)}
+.toast .tk{font-size:9px;color:#000;background:var(--acc);padding:2px 5px;letter-spacing:.12em}
+.toast .tt{font-size:9px;color:var(--dim)}
+.toast::after{content:"";position:absolute;left:0;bottom:0;height:1px;background:var(--acc);animation:tlife 2.5s linear forwards}
+.toast.out{animation:tout .3s forwards}
+@keyframes tin{from{opacity:0;transform:translateY(-10px)}}
+@keyframes tout{to{opacity:0;transform:translateY(-10px)}}
+@keyframes tlife{from{width:100%}to{width:0}}
+
+#foot{left:56px;right:56px;bottom:26px;display:flex;justify-content:space-between;pointer-events:none}
+</style>
+</head>
+<body>
+<!-- ============================== HTML ============================== -->
+<div id="stage">
+  <canvas id="fx"></canvas>
+  <i class="crop tl"></i><i class="crop tr"></i><i class="crop bl"></i><i class="crop br"></i>
+
+  <div id="topbar" class="abs">
+    <div><span>◼ SCIFI/DESK</span><span>NODE 01</span><span><i class="dot"></i>&nbsp; DEEPSEEK-V3 ONLINE</span><span id="uptime">UPTIME 00:00:00</span></div>
+    <div><span>LAT 31.23N · LON 121.47E</span><span id="proto">PROTOTYPE · MINIMAL</span></div>
+  </div>
+
+  <!-- 1 时钟 -->
+  <section id="clock" class="abs">
+    <div class="time"><span id="hh">00</span><span class="colon">:</span><span id="mm">00</span><span class="s" id="ss">00</span></div>
+    <div id="secRuler"></div>
+    <div class="date"><span id="date">2026 / 12 / 10</span><span id="week">THU 星期四</span></div>
+    <div class="meta lbl"><span id="doy">W50 · D344</span><span>UTC+08:00</span><span id="dayPct">DAY 00.0%</span></div>
+    <div id="dayBar"><i></i></div>
+  </section>
+
+  <!-- 2 系统状态 -->
+  <section id="sys" class="abs">
+    <div class="sec-h"><span class="t">系统状态 / SYSTEM</span><span class="n">02 · LIVE</span></div>
+    <div id="metrics"></div>
+  </section>
+
+  <!-- 3 快捷格子 -->
+  <section id="apps" class="abs">
+    <div class="sec-h"><span class="t">快捷 / LAUNCH</span><span class="n">03 · 6/9</span></div>
+    <div id="grid"></div>
+  </section>
+
+  <!-- 4 AI 核心 / 5 项目轨道 -->
+  <div id="coreTag" class="abs lbl"><span>04 · <b>AI CORE</b> 核心</span><span>DBL-CLICK → VS CODE</span></div>
+  <div id="coreHit" class="abs" title="双击启动 VS Code"></div>
+  <div id="orbit"></div>
+  <div id="coreInfo" class="abs"><span>STATE <b id="coreState">IDLE</b></span><span>PTS <b>0640</b></span><span>FREQ <b id="coreFreq">0.80Hz</b></span><span>ROT <b id="coreRot">000.0°</b></span><span>05 · ORBIT <b>5</b></span></div>
+
+  <!-- 6 WSL 终端 -->
+  <section id="wsl" class="abs" title="双击打开 WSL 终端">
+    <div class="bar"><span>06 · WSL — UBUNTU-24.04</span><span><i class="dot"></i>&nbsp; RUNNING</span></div>
+    <div id="term"></div>
+  </section>
+
+  <!-- 7 新闻 -->
+  <section id="news" class="abs">
+    <div class="sec-h"><span class="t">AI 资讯 / FEED</span><span class="n" id="newsIdx">07 · 01/06</span></div>
+    <div id="newsWin"><div id="newsList"></div></div>
+  </section>
+
+  <!-- 8 GitHub Trending -->
+  <section id="gh" class="abs">
+    <div class="sec-h"><span class="t">GITHUB TRENDING</span><span class="n">08 · TODAY</span></div>
+    <div id="repos"></div>
+  </section>
+
+  <!-- 9 命令栏 -->
+  <div id="reply" class="abs"><div class="rh"><span>DEEPSEEK · RESPONSE</span><span id="replyT">—</span></div><div id="replyBody"></div></div>
+  <div id="cmd" class="abs">
+    <div class="pr">›</div>
+    <input id="cmdIn" autocomplete="off" spellcheck="false" placeholder="对 DeepSeek 说点什么… 例如：打开 blog 项目并启动 dev server">
+    <div class="kb"><i>/</i><i>CTRL K</i></div>
+    <div id="cmdProg"></div>
+  </div>
+  <div id="cmdMeta" class="abs lbl"><span>09 · COMMAND</span><span>ENTER 执行 · ESC 取消</span></div>
+
+  <div id="toasts" class="abs"></div>
+  <div id="foot" class="abs lbl"><span id="mouse">X 0000 · Y 0000</span><span id="fps">60 FPS</span></div>
+</div>
+
+<!-- ============================== JS ============================== -->
+<script>
+(() => {
+'use strict';
+const $ = s => document.querySelector(s);
+const W = 1920, H = 1080;
+const stage = $('#stage'), cvs = $('#fx'), ctx = cvs.getContext('2d');
+const pad = (n, l = 2) => String(n).padStart(l, '0');
+const lerp = (a, b, t) => a + (b - a) * t;
+
+/* ---------- 舞台缩放 + DPR ---------- */
+let scale = 1;
+function fit() {
+  const dpr = window.devicePixelRatio || 1;
+  scale = Math.min(innerWidth / W, innerHeight / H);
+  stage.style.transform = `translate(${(innerWidth - W * scale) / 2}px,${(innerHeight - H * scale) / 2}px) scale(${scale})`;
+  cvs.width = Math.round(W * scale * dpr); cvs.height = Math.round(H * scale * dpr);
+  ctx.setTransform(scale * dpr, 0, 0, scale * dpr, 0, 0);
+}
+addEventListener('resize', fit); fit();
+
+/* ---------- Toast ---------- */
+function toast(msg, tag = 'EXEC') {
+  const el = document.createElement('div');
+  el.className = 'toast';
+  const d = new Date();
+  el.innerHTML = `<span class="tk">${tag}</span><span>${msg}</span><span class="tt">${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}</span>`;
+  $('#toasts').appendChild(el);
+  setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 300); }, 2500);
+}
+
+/* ---------- 1 时钟 ---------- */
+const ruler = $('#secRuler');
+for (let i = 0; i < 60; i++) ruler.appendChild(document.createElement('i'));
+const ticks = ruler.children;
+const WK = ['SUN 星期日', 'MON 星期一', 'TUE 星期二', 'WED 星期三', 'THU 星期四', 'FRI 星期五', 'SAT 星期六'];
+const t0 = Date.now();
+function tickClock() {
+  const d = new Date(), s = d.getSeconds();
+  $('#hh').textContent = pad(d.getHours()); $('#mm').textContent = pad(d.getMinutes()); $('#ss').textContent = pad(s);
+  for (let i = 0; i < 60; i++) ticks[i].className = i < s ? 'on' : i === s ? 'cur' : '';
+  $('#date').textContent = `${d.getFullYear()} / ${pad(d.getMonth() + 1)} / ${pad(d.getDate())}`;
+  $('#week').textContent = WK[d.getDay()];
+  const start = new Date(d.getFullYear(), 0, 1);
+  const doy = Math.floor((d - start) / 864e5) + 1;
+  const wk = Math.ceil((doy + start.getDay()) / 7);
+  $('#doy').textContent = `W${pad(wk)} · D${pad(doy, 3)}`;
+  const pct = (d.getHours() * 3600 + d.getMinutes() * 60 + s) / 864;
+  $('#dayPct').textContent = `DAY ${pct.toFixed(1).padStart(4, '0')}%`;
+  $('#dayBar i').style.width = pct + '%';
+  const up = Math.floor((Date.now() - t0) / 1000) + 3 * 3600 + 1234;
+  $('#uptime').textContent = `UPTIME ${pad(Math.floor(up / 3600))}:${pad(Math.floor(up / 60) % 60)}:${pad(up % 60)}`;
+}
+tickClock(); setInterval(tickClock, 1000);
+
+/* ---------- 2 系统状态（随机游走 + 平滑） ---------- */
+const METRICS = [
+  { k: 'CPU', sub: 'Ryzen 9 7950X', v: 34, t: 34, unit: '%', info: v => `${(3.6 + v / 100 * 1.6).toFixed(2)} GHz · 16C/32T` },
+  { k: 'MEM', sub: 'DDR5 32GB', v: 52, t: 52, unit: '%', info: v => `${(v / 100 * 32).toFixed(1)} / 32.0 GB` },
+  { k: 'GPU', sub: 'RTX 4080', v: 21, t: 21, unit: '%', info: v => `${Math.round(42 + v * .35)}°C · ${(v / 100 * 16).toFixed(1)}/16 GB` },
+];
+const SEG = 40;
+METRICS.forEach(m => {
+  const el = document.createElement('div'); el.className = 'metric';
+  el.innerHTML = `<div class="row"><span class="k">${m.k}<em>${m.sub}</em></span><span class="v"><span class="num">00.0</span><small>${m.unit}</small></span></div>
+    <div class="segs">${'<i></i>'.repeat(SEG)}</div>
+    <div class="sub"><span class="lbl info"></span><svg width="90" height="14"><polyline/></svg></div>`;
+  $('#metrics').appendChild(el);
+  m.num = el.querySelector('.num'); m.segs = el.querySelectorAll('.segs i'); m.infoEl = el.querySelector('.info');
+  m.line = el.querySelector('polyline'); m.hist = Array(30).fill(m.v); m.lit = -1;
+});
+setInterval(() => {
+  if (document.hidden) return;
+  METRICS.forEach(m => {
+    m.t = Math.max(4, Math.min(97, m.t + (Math.random() - .5) * 14 + (Math.random() < .06 ? 30 : 0) * (m.t < 60 ? 1 : -1)));
+    m.hist.push(m.t); m.hist.shift();
+    m.line.setAttribute('points', m.hist.map((v, i) => `${i * 3},${13 - v / 100 * 12}`).join(' '));
+  });
+}, 900);
+function drawMetrics() {
+  METRICS.forEach(m => {
+    m.v = lerp(m.v, m.t, .05);
+    m.num.textContent = m.v.toFixed(1).padStart(4, '0');
+    m.infoEl.textContent = m.info(m.v);
+    const lit = Math.round(m.v / 100 * SEG);
+    if (lit !== m.lit) {
+      m.lit = lit;
+      m.segs.forEach((s, i) => s.className = i < lit ? (i >= SEG * .8 ? 'hot' : 'on') : '');
+    }
+  });
+}
+
+/* ---------- 3 快捷格子 ---------- */
+const ICON = {
+  chrome: '<circle cx="15" cy="15" r="13"/><circle cx="15" cy="15" r="5"/><path d="M15 10h12M10.7 17.5 4.6 7.6M19.3 17.5l-6 10.3"/>',
+  wechat: '<ellipse cx="12" cy="12" rx="10" ry="8"/><path d="M7 19l-2 4 5-3"/><ellipse cx="20" cy="19" rx="8" ry="6.5"/><circle cx="9" cy="11" r=".8"/><circle cx="15" cy="11" r=".8"/>',
+  obsidian: '<path d="M15 2 25 10 22 26 10 28 5 16Z"/><path d="M15 2 13 15 22 26M13 15 5 16M13 15 10 28"/>',
+  figma: '<rect x="9" y="2" width="12" height="9" rx="4.5"/><rect x="9" y="11" width="6" height="8"/><circle cx="18" cy="15" r="4"/><path d="M15 19v3.5a3.5 3.5 0 1 1-6-2.5V19h6"/>',
+  steam: '<circle cx="15" cy="15" r="13"/><circle cx="20" cy="11" r="4"/><circle cx="20" cy="11" r="1.5"/><circle cx="11" cy="20" r="3"/><path d="M2.5 17 11 20M13.5 18.5 17 13.5"/>',
+  music: '<circle cx="15" cy="15" r="13"/><path d="M13 9.5a6.2 6.2 0 1 0 6 1.5"/><path d="M13 9.5l1.4 6"/><path d="M14 6.5c1.5-1.2 3.3-.6 3.8.6"/>',
+};
+const APPS = [
+  { n: 'Chrome', i: 'chrome' }, { n: '微信', i: 'wechat' }, { n: 'Obsidian', i: 'obsidian' },
+  { n: 'Figma', i: 'figma' }, { n: 'Steam', i: 'steam' }, { n: '网易云音乐', i: 'music' },
+  null, null, null,
+];
+APPS.forEach((a, k) => {
+  const c = document.createElement('div');
+  c.className = 'cell' + (a ? '' : ' empty');
+  c.innerHTML = a
+    ? `<span class="idx">${pad(k + 1)}</span><span class="hint">DBL ↵</span><svg class="ic" viewBox="0 0 30 30">${ICON[a.i]}</svg><span class="nm">${a.n}</span>`
+    : `<span class="idx">${pad(k + 1)}</span><span class="plus">+</span><span class="nm">拖入应用</span>`;
+  c.addEventListener('dblclick', () => {
+    c.classList.remove('fire'); void c.offsetWidth; c.classList.add('fire');
+    if (a) toast(`启动 ${a.n}`, 'LAUNCH'); else toast('空槽 · 将应用拖入以绑定', 'SLOT');
+  });
+  if (!a) {
+    c.addEventListener('dragover', e => { e.preventDefault(); c.classList.add('drag'); });
+    c.addEventListener('dragleave', () => c.classList.remove('drag'));
+    c.addEventListener('drop', e => { e.preventDefault(); c.classList.remove('drag'); toast('已绑定 (mock)', 'SLOT'); });
+  }
+  $('#grid').appendChild(c);
+});
+
+/* ---------- 4 AI 核心（点阵呼吸几何体） ---------- */
+const CX = 960, CY = 450, R = 150;
+const N = 640, pts = [];
+for (let i = 0; i < N; i++) { // Fibonacci 球
+  const y = 1 - (i / (N - 1)) * 2, r = Math.sqrt(1 - y * y), th = i * Math.PI * (3 - Math.sqrt(5));
+  pts.push({ x: Math.cos(th) * r, y, z: Math.sin(th) * r, ph: Math.random() * 6.28, acc: Math.random() < .025 });
+}
+// 二十面体线框
+const g = (1 + Math.sqrt(5)) / 2;
+const IV = [[-1, g, 0], [1, g, 0], [-1, -g, 0], [1, -g, 0], [0, -1, g], [0, 1, g], [0, -1, -g], [0, 1, -g], [g, 0, -1], [g, 0, 1], [-g, 0, -1], [-g, 0, 1]]
+  .map(v => { const l = Math.hypot(...v); return v.map(c => c / l); });
+const IE = [];
+for (let i = 0; i < 12; i++) for (let j = i + 1; j < 12; j++) {
+  const d = Math.hypot(IV[i][0] - IV[j][0], IV[i][1] - IV[j][1], IV[i][2] - IV[j][2]);
+  if (d < 1.1) IE.push([i, j]);
+}
+const core = { hover: 0, hoverT: 0, think: 0, thinkT: 0, act: 0, rot: 0, shock: [] };
+function rotP(x, y, z, ay, ax) {
+  const cy = Math.cos(ay), sy = Math.sin(ay), cx = Math.cos(ax), sx = Math.sin(ax);
+  const x1 = x * cy + z * sy, z1 = -x * sy + z * cy;
+  const y1 = y * cx - z1 * sx, z2 = y * sx + z1 * cx;
+  return [x1, y1, z2];
+}
+const FOV = 900;
+function proj(x, y, z) { const s = FOV / (FOV + z); return [CX + x * s, CY + y * s, s]; }
+
+function drawCore(t, dt) {
+  core.hover = lerp(core.hover, core.hoverT, .08);
+  core.think = lerp(core.think, core.thinkT, .1);
+  core.act = Math.max(0, core.act - dt * .7);
+  const e = core.hover, th = core.think, a = core.act;
+  const aE = a * a * (3 - 2 * a);
+  core.rot += dt * (.18 + e * .25 + th * 1.6 + aE * 3);
+  const breath = Math.sin(t * .8 * Math.PI * 2 / 2.2) * .5 + .5; // ~0.36Hz 呼吸
+  const Rb = R * (1 + breath * .06 + e * .05 + aE * .55);
+  const ay = core.rot, ax = -.35 + Math.sin(t * .15) * .1;
+
+  // 十字准线 + 刻度环
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = 'rgba(255,255,255,.07)';
+  ctx.beginPath(); ctx.moveTo(CX - 330, CY + .5); ctx.lineTo(CX + 330, CY + .5); ctx.moveTo(CX + .5, CY - 230); ctx.lineTo(CX + .5, CY + 220); ctx.stroke();
+  const rr = R * 1.42;
+  ctx.strokeStyle = `rgba(255,255,255,${.18 + e * .15})`;
+  ctx.beginPath(); ctx.arc(CX, CY, rr, 0, Math.PI * 2); ctx.stroke();
+  ctx.beginPath();
+  const tick = t * .05 + th * t * .6;
+  for (let i = 0; i < 120; i++) {
+    const an = i / 120 * Math.PI * 2 - tick, l = i % 10 === 0 ? 9 : i % 5 === 0 ? 5 : 2.5;
+    ctx.moveTo(CX + Math.cos(an) * rr, CY + Math.sin(an) * rr);
+    ctx.lineTo(CX + Math.cos(an) * (rr + l), CY + Math.sin(an) * (rr + l));
+  }
+  ctx.stroke();
+  // 强调色弧段（极少量）
+  ctx.strokeStyle = '#00ff88'; ctx.lineWidth = 2;
+  const as = t * (.4 + th * 3) % (Math.PI * 2);
+  ctx.beginPath(); ctx.arc(CX, CY, rr + 14, as, as + .2 + th * .6); ctx.stroke();
+  ctx.lineWidth = 1;
+  // 内虚线环
+  ctx.setLineDash([2, 6]); ctx.strokeStyle = 'rgba(255,255,255,.12)';
+  ctx.beginPath(); ctx.arc(CX, CY, R * 1.18 + breath * 4, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
+
+  // 线框二十面体（反向旋转）
+  const wr = Rb * (.52 + breath * .04 + th * .08);
+  const iv = IV.map(v => { const r = rotP(v[0] * wr, v[1] * wr, v[2] * wr, -ay * .7 + 1, ax + t * .1); return proj(...r); });
+  ctx.strokeStyle = `rgba(255,255,255,${.28 + e * .25 + th * .2})`;
+  ctx.beginPath();
+  IE.forEach(([i, j]) => { ctx.moveTo(iv[i][0], iv[i][1]); ctx.lineTo(iv[j][0], iv[j][1]); });
+  ctx.stroke();
+  ctx.fillStyle = '#fff';
+  iv.forEach(p => ctx.fillRect(p[0] - 1.5, p[1] - 1.5, 3, 3));
+
+  // 点阵球
+  const band = Math.sin(t * 5) * 1.05;
+  for (let i = 0; i < N; i++) {
+    const p = pts[i];
+    let rad = 1 + Math.sin(p.ph + t * 1.3) * .015 * (1 + e * 2) + Math.sin(p.y * 6 + t * 2) * .02 * e;
+    let hot = false;
+    if (th > .05) { const d = Math.abs(p.y - band); if (d < .12) { rad += (.12 - d) * 1.2 * th; hot = true; } }
+    if (aE > 0) rad += Math.sin(p.ph * 3) * .25 * aE;
+    const r = rotP(p.x * Rb * rad, p.y * Rb * rad, p.z * Rb * rad, ay, ax);
+    const q = proj(r[0], r[1], r[2]);
+    const depth = (1 - r[2] / Rb) * .5; // 0 后 → 1 前
+    const al = .12 + depth * .75 + e * .1;
+    const sz = (depth > .7 ? 2 : 1.2) * q[2];
+    if (hot || (p.acc && depth > .45) || (aE > .3 && p.acc)) ctx.fillStyle = `rgba(0,255,136,${Math.min(1, al + .2)})`;
+    else ctx.fillStyle = `rgba(235,235,235,${al})`;
+    ctx.fillRect(q[0] - sz / 2, q[1] - sz / 2, sz, sz);
+  }
+
+  // 激活冲击波
+  core.shock = core.shock.filter(s => (s.p += dt * .9) < 1);
+  core.shock.forEach(s => {
+    if (s.p < 0) return;
+    const k = 1 - Math.pow(1 - s.p, 3);
+    ctx.strokeStyle = s.g ? `rgba(0,255,136,${1 - s.p})` : `rgba(255,255,255,${(1 - s.p) * .7})`;
+    ctx.beginPath(); ctx.arc(CX, CY, R + k * 520, 0, Math.PI * 2); ctx.stroke();
+  });
+  if (aE > .02) { // 激活时的方框锁定
+    const b = R * 1.7 + (1 - a) * 40, l = 22;
+    ctx.strokeStyle = `rgba(0,255,136,${a})`;
+    ctx.beginPath();
+    [[-1, -1], [1, -1], [1, 1], [-1, 1]].forEach(([sx, sy]) => {
+      ctx.moveTo(CX + sx * b, CY + sy * b + -sy * l); ctx.lineTo(CX + sx * b, CY + sy * b); ctx.lineTo(CX + sx * b - sx * l, CY + sy * b);
+    });
+    ctx.stroke();
+    ctx.fillStyle = `rgba(0,255,136,${a})`; ctx.font = '10px Consolas, monospace';
+    ctx.fillText('ACTIVATE › VS CODE', CX - b, CY - b - 8);
+  }
+  $('#coreRot').textContent = ((ay * 180 / Math.PI) % 360).toFixed(1).padStart(5, '0') + '°';
+  $('#coreFreq').textContent = (0.36 + e * .2 + th * 2.4).toFixed(2) + 'Hz';
+}
+function setCoreState(s) {
+  const el = $('#coreState'); el.textContent = s; el.className = s === 'THINKING' ? 'think' : s === 'ACTIVE' ? 'active' : '';
+}
+const hit = $('#coreHit');
+hit.addEventListener('mouseenter', () => core.hoverT = 1);
+hit.addEventListener('mouseleave', () => core.hoverT = 0);
+hit.addEventListener('dblclick', () => {
+  core.act = 1;
+  core.shock.push({ p: 0, g: true }, { p: -.15, g: false }, { p: -.3, g: false });
+  setCoreState('ACTIVE'); setTimeout(() => setCoreState('IDLE'), 1600);
+  toast('正在启动 VS Code…', 'CORE');
+});
+
+/* ---------- 5 项目轨道 ---------- */
+const PROJ = [
+  ['scifi_wallpaper', 'D:/scifi_wallpaper'], ['blog-next', 'D:/code/blog-next'], ['rust-playground', 'D:/code/rust-playground'],
+  ['llm-agent', 'D:/code/llm-agent'], ['dotfiles', '\\\\wsl$/Ubuntu-24.04/home/dev/dotfiles'],
+];
+const ORX = 400, ORY = 120, OTILT = -0.12;
+let orbA = 0, orbHover = false;
+const projEls = PROJ.map(([n, p], i) => {
+  const el = document.createElement('div');
+  el.className = 'proj';
+  el.innerHTML = `<span class="pd"></span><span class="pn">P${pad(i + 1)}</span>${n}<span class="path">${p}</span>`;
+  el.addEventListener('mouseenter', () => orbHover = true);
+  el.addEventListener('mouseleave', () => orbHover = false);
+  el.addEventListener('dblclick', () => toast(`VS Code 打开 ${p}`, 'OPEN'));
+  $('#orbit').appendChild(el);
+  return el;
+});
+function orbitPos(an) {
+  const x = Math.cos(an) * ORX, y = Math.sin(an) * ORY;
+  return [CX + x * Math.cos(OTILT) - y * Math.sin(OTILT), CY + 10 + x * Math.sin(OTILT) + y * Math.cos(OTILT), Math.sin(an)];
+}
+function drawOrbit(dt) {
+  if (!orbHover) orbA += dt * .06;
+  ctx.strokeStyle = 'rgba(255,255,255,.16)'; ctx.setLineDash([1, 4]);
+  ctx.beginPath();
+  for (let i = 0; i <= 180; i++) { const p = orbitPos(i / 180 * Math.PI * 2); i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]); }
+  ctx.stroke(); ctx.setLineDash([]);
+  projEls.forEach((el, i) => {
+    const [x, y, d] = orbitPos(orbA + i / PROJ.length * Math.PI * 2);
+    el.style.left = x + 'px'; el.style.top = y + 'px';
+    el.style.opacity = el.matches(':hover') ? 1 : (.35 + (d + 1) * .325).toFixed(2);
+    el.style.zIndex = d > 0 ? 3 : 1;
+    // 节点 + 连线到核心
+    ctx.fillStyle = d > 0 ? '#fff' : '#555';
+    ctx.fillRect(x - 2, y - 2, 4, 4);
+    ctx.strokeStyle = `rgba(255,255,255,${.03 + Math.max(0, d) * .05})`;
+    ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(CX, CY); ctx.stroke();
+  });
+}
+
+/* ---------- 6 WSL 终端（打字机） ---------- */
+const term = $('#term');
+const SCRIPT = [
+  ['c', 'wsl -l -v'],
+  ['o', '  NAME              STATE           VERSION\n* Ubuntu-24.04      <span class="ok">Running</span>         2\n  docker-desktop    Stopped         2'],
+  ['c', 'uname -sr'],
+  ['o', 'Linux 5.15.167.4-microsoft-standard-WSL2'],
+  ['c', 'cd ~/code/blog-next && git status -sb'],
+  ['o', '## main...origin/main\n M src/app/page.tsx\n?? content/posts/scifi-desk.md'],
+  ['c', 'nvidia-smi --query-gpu=name,util --format=csv'],
+  ['o', 'name, utilization.gpu\nNVIDIA GeForce RTX 4080, 21 %'],
+  ['c', 'free -h | head -2'],
+  ['o', '        total   used   free\nMem:     15Gi  4.2Gi  9.8Gi'],
+];
+const PROMPT = '<span class="p">dev@ubuntu</span>:<span class="c">~</span>$ ';
+let tLines = [], sIdx = 0, cIdx = 0, typing = '';
+function renderTerm(cur) {
+  const all = tLines.concat(cur !== undefined ? [PROMPT + '<span class="c">' + cur + '</span><span class="cur"></span>'] : []);
+  let flat = all.join('\n').split('\n');
+  if (flat.length > 13) flat = flat.slice(flat.length - 13);
+  term.innerHTML = flat.join('\n');
+}
+function termStep() {
+  if (document.hidden) return setTimeout(termStep, 500);
+  const step = SCRIPT[sIdx];
+  if (step[0] === 'c') {
+    if (cIdx < step[1].length) { typing = step[1].slice(0, ++cIdx); renderTerm(typing); return setTimeout(termStep, 40 + Math.random() * 70); }
+    tLines.push(PROMPT + '<span class="c">' + step[1] + '</span>'); cIdx = 0; sIdx++;
+    renderTerm(); return setTimeout(termStep, 260);
+  }
+  tLines.push(step[1]); sIdx++;
+  if (sIdx >= SCRIPT.length) { sIdx = 0; renderTerm(''); setTimeout(() => { tLines.push('<span class="m" style="color:#444">— clear —</span>'); termStep(); }, 4000); return; }
+  renderTerm(''); setTimeout(termStep, 1100);
+}
+termStep();
+$('#wsl').addEventListener('dblclick', () => toast('打开 WSL 终端 (Ubuntu-24.04)', 'WSL'));
+
+/* ---------- 7 AI 新闻 feed ---------- */
+const NEWS = [
+  ['DeepSeek 发布 V3.5，推理成本再降 40%，开源权重同步上线', 'DEEPSEEK BLOG', '12 分钟前'],
+  ['OpenAI 推出面向开发者的实时 Agent SDK，支持本地工具调用', 'THE VERGE', '38 分钟前'],
+  ['Google DeepMind：新一代多模态模型在长视频理解上刷新 SOTA', 'DEEPMIND', '1 小时前'],
+  ['Anthropic 公布模型可解释性新进展：可视化百万级特征', 'ANTHROPIC', '2 小时前'],
+  ['Meta 开源 4B 端侧模型，可在手机上离线运行代码补全', 'META AI', '3 小时前'],
+  ['Hugging Face 月活突破千万，开源模型下载量同比增长 3 倍', '机器之心', '5 小时前'],
+];
+const nl = $('#newsList');
+nl.innerHTML = NEWS.concat(NEWS).map((n, i) => `<div class="nw"><span class="ni">${pad(i % 6 + 1)}</span><div class="nt">${n[0]}</div><div class="ns">${n[1]} · ${n[2]}</div></div>`).join('');
+let nIdx = 0;
+function newsTick(anim = true) {
+  const items = nl.children;
+  [...items].forEach((el, i) => el.classList.toggle('on', i === nIdx));
+  nl.style.transition = anim ? '' : 'none';
+  nl.style.transform = `translateY(${-Math.max(0, nIdx - 1) * 69}px)`;
+  $('#newsIdx').textContent = `07 · ${pad(nIdx % 6 + 1)}/06`;
+}
+newsTick();
+setInterval(() => {
+  if (document.hidden) return;
+  nIdx++;
+  if (nIdx > 7) { nIdx = 1; newsTick(false); void nl.offsetWidth; nIdx = 2; } // 无缝循环
+  newsTick();
+}, 3200);
+
+/* ---------- 8 GitHub Trending ---------- */
+const REPOS = [
+  ['deepseek-ai', 'DeepSeek-V3.5', '开源 MoE 大模型，推理与代码能力全面升级', 'Python', 3412],
+  ['astral-sh', 'uv', '用 Rust 编写的极速 Python 包与项目管理器', 'Rust', 1287],
+  ['browser-use', 'browser-use', '让 AI Agent 像人一样操作浏览器', 'Python', 986],
+  ['zed-industries', 'zed', '高性能多人协作代码编辑器', 'Rust', 742],
+  ['vercel', 'ai', 'TypeScript AI 工具包：流式 UI 与多模型统一接口', 'TypeScript', 518],
+];
+$('#repos').innerHTML = REPOS.map((r, i) => `<div class="repo"><span class="ri">${pad(i + 1)}</span><span class="rn"><span>${r[0]} / </span>${r[1]}</span><span class="rs" data-i="${i}">★ +${r[4].toLocaleString()}</span><span class="rd">${r[2]}<span class="rl">${r[3]}</span></span></div>`).join('');
+setInterval(() => {
+  if (document.hidden) return;
+  const i = Math.floor(Math.random() * 5); REPOS[i][4] += 1 + Math.floor(Math.random() * 4);
+  const el = document.querySelector(`.rs[data-i="${i}"]`);
+  el.textContent = `★ +${REPOS[i][4].toLocaleString()}`; el.classList.add('bump');
+  setTimeout(() => el.classList.remove('bump'), 700);
+}, 1800);
+
+/* ---------- 9 命令栏 ---------- */
+const cmdIn = $('#cmdIn'), cmdBox = $('#cmd'), reply = $('#reply'), rBody = $('#replyBody');
+cmdIn.addEventListener('focus', () => cmdBox.classList.add('focus'));
+cmdIn.addEventListener('blur', () => cmdBox.classList.remove('focus'));
+addEventListener('keydown', e => {
+  if ((e.key === 'k' || e.key === 'K') && (e.ctrlKey || e.metaKey)) { e.preventDefault(); cmdIn.focus(); return; }
+  if (e.key === '/' && document.activeElement !== cmdIn) { e.preventDefault(); cmdIn.focus(); return; }
+  if (e.key === 'Escape') { cmdIn.blur(); reply.classList.remove('show'); }
+});
+function plan(q) {
+  if (/blog/i.test(q)) return { intent: '打开 blog-next 并启动开发服务器', acts: ['open_vscode("D:/code/blog-next")', 'run_in_wsl("cd ~/code/blog-next && pnpm dev")', 'open_url("http://localhost:3000")'], res: 'blog-next dev server 已启动 · :3000' };
+  if (/rust/i.test(q)) return { intent: '打开 rust-playground 并编译运行', acts: ['open_vscode("D:/code/rust-playground")', 'run_in_wsl("cargo run --release")'], res: 'cargo build 完成 · 0 warnings' };
+  if (/wsl|终端|terminal/i.test(q)) return { intent: '打开 WSL 终端', acts: ['open_terminal("Ubuntu-24.04")'], res: 'WSL 终端已打开 (Ubuntu-24.04)' };
+  if (/新闻|news|资讯/i.test(q)) return { intent: '汇总今日 AI 资讯', acts: ['fetch_feed("ai-news", limit=6)', 'summarize(lang="zh")'], res: '已生成 6 条资讯摘要' };
+  return { intent: '理解指令并匹配最近项目', acts: ['open_vscode("D:/scifi_wallpaper")', 'run_in_wsl("git pull --rebase")'], res: '2 个动作执行成功' };
+}
+let busy = false;
+cmdIn.addEventListener('keydown', e => {
+  if (e.key !== 'Enter' || busy) return;
+  const q = cmdIn.value.trim() || '打开 blog 项目并启动 dev server';
+  busy = true; cmdIn.value = ''; cmdIn.placeholder = 'DeepSeek 思考中…';
+  cmdBox.classList.remove('busy'); void cmdBox.offsetWidth; cmdBox.classList.add('busy');
+  core.thinkT = 1; setCoreState('THINKING');
+  reply.classList.remove('show');
+  const tStart = performance.now();
+  setTimeout(() => {
+    core.thinkT = 0; setCoreState('IDLE'); cmdBox.classList.remove('busy');
+    const p = plan(q);
+    const lines = [
+      ['q', `» ${q}`],
+      ['m', `意图 · ${p.intent}`],
+      ...p.acts.map(a => ['a', `> ${a}`]),
+      ['d', `✓ ${p.acts.length} 个动作已执行 · ${((performance.now() - tStart) / 1000).toFixed(2)}s`],
+    ];
+    $('#replyT').textContent = `${p.acts.length} ACTIONS · ${new Date().toTimeString().slice(0, 8)}`;
+    rBody.innerHTML = ''; reply.classList.add('show');
+    let li = 0, ci = 0, div = null;
+    const iv = setInterval(() => {
+      if (!div) { div = document.createElement('div'); div.className = lines[li][0]; rBody.appendChild(div); }
+      div.textContent = lines[li][1].slice(0, ++ci);
+      if (ci >= lines[li][1].length) { li++; ci = 0; div = null; }
+      if (li >= lines.length) {
+        clearInterval(iv); busy = false;
+        cmdIn.placeholder = '对 DeepSeek 说点什么… 例如：打开 blog 项目并启动 dev server';
+        toast(p.res, 'DONE');
+      }
+    }, 16);
+  }, 1500);
+});
+
+/* ---------- 鼠标坐标 / 主循环 ---------- */
+stage.addEventListener('mousemove', e => {
+  const r = stage.getBoundingClientRect();
+  $('#mouse').textContent = `X ${pad(Math.round((e.clientX - r.left) / scale), 4)} · Y ${pad(Math.round((e.clientY - r.top) / scale), 4)}`;
+});
+let last = performance.now(), raf = 0, fpsAcc = 0, fpsN = 0;
+function frame(now) {
+  const dt = Math.min(.05, (now - last) / 1000); last = now;
+  const t = now / 1000;
+  ctx.clearRect(0, 0, W, H);
+  drawOrbit(dt);
+  drawCore(t, dt);
+  drawMetrics();
+  fpsAcc += dt; fpsN++;
+  if (fpsAcc > .5) { $('#fps').textContent = `${Math.round(fpsN / fpsAcc)} FPS · DPR ${(window.devicePixelRatio || 1).toFixed(1)}`; fpsAcc = 0; fpsN = 0; }
+  raf = requestAnimationFrame(frame);
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) cancelAnimationFrame(raf);
+  else { last = performance.now(); raf = requestAnimationFrame(frame); }
+});
+raf = requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

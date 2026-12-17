@@ -1,0 +1,31 @@
+name: Windows test installer
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-nsis:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: ./--package-manager
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - name: Select Windows x64 Rust toolchain
+        run: rustup default stable-x86_64-pc-windows-msvc
+      - name: Install frontend dependencies
+        run: npm ci
+      - name: Build NSIS installer
+        run: npm run bundle:windows
+      - name: Upload test installer
+        uses: actions/upload-artifact@v7
+        with:
+          name: jarvis-desktop-windows-x64-nsis
+          path: ./--package-manager/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe
+          if-no-files-found: error

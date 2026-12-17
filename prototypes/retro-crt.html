@@ -1,0 +1,736 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MU-TH-UR 6000 · RETRO-CRT PROTOTYPE</title>
+<style>
+/* ============================== CSS ============================== */
+:root{
+  --amber:#ffb000;
+  --amber-hi:#ffd27a;
+  --dim:rgba(255,176,0,.42);
+  --faint:rgba(255,176,0,.16);
+  --glow:0 0 3px rgba(255,176,0,.9),0 0 10px rgba(255,140,0,.45);
+  --font:"Consolas","Lucida Console","Courier New","SimHei","Microsoft YaHei",monospace;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:100%;height:100%;background:#000;overflow:hidden;cursor:default}
+body{font-family:var(--font);color:var(--amber);text-shadow:var(--glow);user-select:none}
+
+/* ---- 1920x1080 stage, scaled to fit ---- */
+#stage{position:absolute;left:50%;top:50%;width:1920px;height:1080px;transform-origin:50% 50%;
+  display:grid;grid-template-columns:420px 1fr 440px;grid-template-rows:44px 1fr 118px;
+  gap:18px;padding:18px 26px 20px;animation:flicker 6s infinite steps(1)}
+@keyframes flicker{0%{opacity:1}31%{opacity:.965}32%{opacity:1}57%{opacity:.98}58%{opacity:1}83%{opacity:.955}84%{opacity:1}}
+
+/* ---- CRT overlays (outside stage, full window) ---- */
+.ov{position:fixed;inset:0;pointer-events:none}
+#scan{z-index:50;background:repeating-linear-gradient(to bottom,rgba(0,0,0,0) 0,rgba(0,0,0,0) 2px,rgba(0,0,0,.38) 3px,rgba(0,0,0,0) 4px)}
+#band{z-index:51;background:linear-gradient(to bottom,transparent 0%,rgba(255,176,0,.05) 48%,rgba(255,200,80,.09) 50%,rgba(255,176,0,.05) 52%,transparent 100%);
+  height:22vh;animation:band 7s linear infinite}
+@keyframes band{from{transform:translateY(-25vh)}to{transform:translateY(110vh)}}
+#noise{z-index:52;width:100%;height:100%;opacity:.075;image-rendering:pixelated;mix-blend-mode:screen}
+#vig{z-index:53;background:radial-gradient(ellipse 75% 70% at 50% 50%,transparent 55%,rgba(0,0,0,.55) 82%,rgba(0,0,0,.95) 100%);
+  box-shadow:inset 0 0 160px 40px #000;border-radius:3.5vw/5vh}
+#glass{z-index:54;background:radial-gradient(ellipse 60% 40% at 30% 18%,rgba(255,220,160,.035),transparent 70%)}
+#styletag{position:fixed;top:6px;right:14px;z-index:60;font-size:10px;letter-spacing:2px;opacity:.6}
+
+/* ---- header ---- */
+header{grid-column:1/4;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--dim);
+  font-size:15px;letter-spacing:3px;padding:0 4px}
+header .blink{animation:blink 1.1s steps(1) infinite}
+header .dim{color:var(--dim);text-shadow:none}
+@keyframes blink{50%{opacity:0}}
+
+/* ---- columns & panels ---- */
+.col{display:flex;flex-direction:column;gap:22px;min-height:0}
+.panel{position:relative;border:1px solid var(--dim);padding:22px 16px 12px;min-height:0;overflow:hidden;
+  background:linear-gradient(rgba(255,176,0,.025),rgba(255,176,0,.01));transition:border-color .2s,box-shadow .2s}
+.panel:hover{border-color:var(--amber);box-shadow:0 0 18px rgba(255,160,0,.18),inset 0 0 22px rgba(255,160,0,.06)}
+.panel .ttl{position:absolute;top:-1px;left:10px;font-size:13px;letter-spacing:2px;background:#000;padding:0 6px;transform:translateY(-50%);white-space:nowrap}
+.panel .ttl b{color:#000;background:var(--amber);text-shadow:none;padding:0 4px;margin-right:6px;font-weight:normal}
+.panel .cn{position:absolute;font-size:14px;line-height:1;color:var(--amber)}
+.cn.tl{top:-8px;left:-5px}.cn.tr{top:-8px;right:-5px}.cn.bl{bottom:-7px;left:-5px}.cn.br{bottom:-7px;right:-5px}
+.panel .tag{position:absolute;top:4px;right:10px;font-size:10px;color:var(--dim);text-shadow:none;letter-spacing:1px}
+
+/* clock */
+#p-clock{flex:0 0 206px}
+#bigclock{font-size:15px;line-height:15px;letter-spacing:0;white-space:pre;margin-top:6px;
+  text-shadow:0 0 4px rgba(255,176,0,.9),0 0 16px rgba(255,140,0,.6)}
+#bigclock .sec{font-size:11px;line-height:11px}
+.clockrow{display:flex;align-items:flex-end;gap:12px}
+#secs{font-size:30px;line-height:1;margin-bottom:2px}
+#datel{margin-top:12px;font-size:14px;letter-spacing:2px}
+#stardate{font-size:11px;color:var(--dim);text-shadow:none;margin-top:6px;letter-spacing:1px}
+
+/* sys */
+#p-sys{flex:0 0 236px}
+.meter{margin:8px 0 12px;font-size:14px;white-space:pre}
+.meter .lbl{display:inline-block;width:42px}
+.meter .bar{letter-spacing:-1px}
+.meter .spark{display:block;font-size:13px;color:var(--dim);text-shadow:none;letter-spacing:-1px;margin-top:2px}
+.meter.hot .bar,.meter.hot .val{animation:blink .5s steps(1) infinite}
+
+/* shortcuts */
+#p-apps{flex:1}
+.app{display:flex;align-items:center;gap:10px;height:31px;padding:0 8px;font-size:14px;cursor:pointer;position:relative;white-space:nowrap;
+  transition:background .12s,padding .15s}
+.app .ico{width:22px;height:22px;border:1px solid var(--amber);display:grid;place-items:center;font-size:12px;box-shadow:0 0 6px rgba(255,176,0,.4)}
+.app .nm{flex:0 0 auto}
+.app .dots{flex:1;overflow:hidden;color:var(--dim);text-shadow:none}
+.app .st{font-size:12px}
+.app .ex{display:none;font-size:11px}
+.app:hover{background:var(--amber);color:#000;text-shadow:none;padding-left:16px}
+.app:hover .ico{border-color:#000;box-shadow:none}
+.app:hover .dots{color:#000}
+.app:hover .st{display:none}.app:hover .ex{display:inline}
+.app.empty{color:var(--dim);text-shadow:none}
+.app.empty .ico{border-style:dashed;border-color:var(--dim);box-shadow:none}
+.app.empty:hover{background:transparent;color:var(--amber);text-shadow:var(--glow);outline:1px dashed var(--amber)}
+.app.empty:hover .dots{color:var(--dim)}
+
+/* core area */
+#center{position:relative;min-height:0}
+#coreCanvas{position:absolute;inset:0;width:100%;height:100%}
+.proj{position:absolute;transform:translate(-50%,-50%);font-size:14px;padding:6px 10px;border:1px solid var(--dim);background:rgba(0,0,0,.82);
+  cursor:pointer;white-space:nowrap;transition:border-color .15s,box-shadow .15s;z-index:5}
+.proj .meta{font-size:10px;color:var(--dim);text-shadow:none;margin-top:2px}
+.proj .path{max-height:0;overflow:hidden;font-size:11px;transition:max-height .2s;color:var(--amber-hi)}
+.proj:hover{border-color:var(--amber);box-shadow:0 0 16px rgba(255,170,0,.45);z-index:6}
+.proj:hover .path{max-height:20px}
+.proj::before{content:"";position:absolute;left:-4px;top:50%;width:7px;height:7px;background:var(--amber);transform:translateY(-50%) rotate(45deg);box-shadow:0 0 8px var(--amber)}
+
+/* wsl */
+#p-wsl{flex:0 0 292px;cursor:pointer}
+#wsl{font-size:12.5px;line-height:17px;white-space:pre;height:100%;overflow:hidden}
+#wsl .pr{color:var(--amber-hi)}
+.cur{display:inline-block;width:8px;height:14px;background:var(--amber);vertical-align:-2px;animation:blink .8s steps(1) infinite;box-shadow:0 0 8px var(--amber)}
+
+/* news */
+#p-news{flex:0 0 232px}
+.vwin{height:100%;overflow:hidden;-webkit-mask-image:linear-gradient(transparent,#000 12%,#000 88%,transparent)}
+#newsList{animation:vscroll 34s linear infinite}
+#p-news:hover #newsList{animation-play-state:paused}
+@keyframes vscroll{from{transform:translateY(0)}to{transform:translateY(-50%)}}
+.news{padding:7px 0;border-bottom:1px dashed var(--faint);font-size:13px}
+.news .h{line-height:18px}
+.news .m{font-size:11px;color:var(--dim);text-shadow:none;margin-top:2px}
+
+/* github */
+#p-gh{flex:1}
+.repo{padding:5px 0 6px;border-bottom:1px dashed var(--faint);font-size:13px}
+.repo .r1{display:flex;justify-content:space-between}
+.repo .d{font-size:11px;color:var(--dim);text-shadow:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
+.repo .rk{color:#000;background:var(--amber);text-shadow:none;padding:0 4px;margin-right:6px;font-size:11px}
+
+/* footer / command bar */
+footer{grid-column:1/4;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;position:relative}
+#cmdbox{width:980px;display:flex;align-items:center;border:1px solid var(--amber);padding:12px 16px;background:rgba(255,176,0,.04);
+  box-shadow:0 0 22px rgba(255,160,0,.18),inset 0 0 18px rgba(255,160,0,.07)}
+#cmdbox .pfx{font-size:16px;margin-right:12px;white-space:nowrap}
+#cmd{flex:1;background:transparent;border:0;outline:0;color:var(--amber);font:16px var(--font);text-shadow:var(--glow);caret-color:var(--amber)}
+#cmd::placeholder{color:rgba(255,176,0,.38);text-shadow:none}
+#cmdbox.focus{box-shadow:0 0 34px rgba(255,170,0,.4),inset 0 0 24px rgba(255,160,0,.12)}
+#cmdbox .kbd{font-size:11px;color:var(--dim);text-shadow:none;border:1px solid var(--dim);padding:1px 6px;margin-left:8px}
+#hint{font-size:11px;color:var(--dim);text-shadow:none;letter-spacing:2px}
+
+#reply{position:absolute;left:50%;bottom:150px;width:980px;transform:translateX(-50%) scaleY(0);transform-origin:bottom;
+  border:1px solid var(--amber);background:rgba(8,4,0,.94);padding:14px 18px 16px;z-index:20;transition:transform .25s cubic-bezier(.2,.9,.3,1.2);
+  box-shadow:0 0 30px rgba(255,160,0,.25)}
+#reply.show{transform:translateX(-50%) scaleY(1)}
+#reply .rh{font-size:12px;letter-spacing:2px;border-bottom:1px dashed var(--dim);padding-bottom:6px;margin-bottom:8px;display:flex;justify-content:space-between}
+#replyText{font-size:14.5px;line-height:22px;white-space:pre-wrap;min-height:44px}
+
+/* toast */
+#toasts{position:absolute;right:30px;bottom:150px;display:flex;flex-direction:column;gap:10px;align-items:flex-end;z-index:30}
+.toast{border:1px solid var(--amber);background:#000;padding:10px 16px;font-size:14px;min-width:300px;
+  box-shadow:0 0 20px rgba(255,160,0,.35);animation:tin .25s steps(4),tout .3s steps(3) 2.2s forwards}
+.toast .tk{color:#000;background:var(--amber);text-shadow:none;padding:0 5px;margin-right:8px}
+@keyframes tin{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0 0 0 0)}}
+@keyframes tout{to{opacity:0;transform:translateX(30px)}}
+
+/* boot overlay */
+#boot{position:fixed;inset:0;z-index:40;background:#000;padding:8vh 10vw;font-size:18px;line-height:28px;white-space:pre;transition:opacity .5s}
+#boot.off{opacity:0;pointer-events:none}
+</style>
+</head>
+<body>
+<!-- ============================== HTML ============================== -->
+<div id="stage">
+  <header>
+    <span>WEYLAND-YUTANI CORP ▌ MU-TH-UR 6000 ▌ USCSS NOSTROMO <span class="dim">180924609</span></span>
+    <span><span class="blink">●</span> 主机链路已建立 // LINK ESTABLISHED</span>
+    <span class="dim" id="hdrRight">INTERFACE 2037 · TERM 03</span>
+  </header>
+
+  <!-- left column -->
+  <div class="col">
+    <section class="panel" id="p-clock" data-module="clock">
+      <span class="cn tl">┌</span><span class="cn tr">┐</span><span class="cn bl">└</span><span class="cn br">┘</span>
+      <div class="ttl"><b>01</b>船载时钟 // CHRONO</div><div class="tag">UTC+08</div>
+      <div class="clockrow"><pre id="bigclock"></pre><div id="secs">00</div></div>
+      <div id="datel">----.--.-- // 星期-</div>
+      <div id="stardate">MISSION ELAPSED 000:00:00:00</div>
+    </section>
+
+    <section class="panel" id="p-sys" data-module="sys">
+      <span class="cn tl">┌</span><span class="cn tr">┐</span><span class="cn bl">└</span><span class="cn br">┘</span>
+      <div class="ttl"><b>02</b>系统状态 // SYS.DIAG</div><div class="tag">POLL 1.0s</div>
+      <div class="meter" id="m-cpu"></div>
+      <div class="meter" id="m-mem"></div>
+      <div class="meter" id="m-gpu"></div>
+    </section>
+
+    <section class="panel" id="p-apps" data-module="shortcuts">
+      <span class="cn tl">┌</span><span class="cn tr">┐</span><span class="cn bl">└</span><span class="cn br">┘</span>
+      <div class="ttl"><b>03</b>程序目录 // EXEC.LIST</div><div class="tag">DBL-CLICK = RUN</div>
+      <div id="apps"></div>
+    </section>
+  </div>
+
+  <!-- center: AI core + project orbit -->
+  <div id="center" data-module="ai-core">
+    <canvas id="coreCanvas"></canvas>
+    <div id="projs" data-module="projects"></div>
+  </div>
+
+  <!-- right column -->
+  <div class="col">
+    <section class="panel" id="p-wsl" data-module="wsl">
+      <span class="cn tl">┌</span><span class="cn tr">┐</span><span class="cn bl">└</span><span class="cn br">┘</span>
+      <div class="ttl"><b>04</b>WSL 子系统 // TTY1</div><div class="tag">Ubuntu-24.04</div>
+      <div id="wsl"></div>
+    </section>
+
+    <section class="panel" id="p-news" data-module="news">
+      <span class="cn tl">┌</span><span class="cn tr">┐</span><span class="cn bl">└</span><span class="cn br">┘</span>
+      <div class="ttl"><b>05</b>情报截获 // AI.FEED</div><div class="tag">INCOMING ▼</div>
+      <div class="vwin"><div id="newsList"></div></div>
+    </section>
+
+    <section class="panel" id="p-gh" data-module="github">
+      <span class="cn tl">┌</span><span class="cn tr">┐</span><span class="cn bl">└</span><span class="cn br">┘</span>
+      <div class="ttl"><b>06</b>GITHUB TRENDING // 今日</div><div class="tag">★ DAILY</div>
+      <div id="gh"></div>
+    </section>
+  </div>
+
+  <footer data-module="cmdbar">
+    <div id="cmdbox">
+      <span class="pfx">MU-TH-UR&gt;</span>
+      <input id="cmd" autocomplete="off" spellcheck="false" placeholder="对 DeepSeek 说点什么… 例如：打开 blog 项目并启动 dev server">
+      <span class="kbd">/</span><span class="kbd">CTRL+K</span>
+    </div>
+    <div id="hint">ENTER 发送 · ESC 关闭回复 · 所有指令将记录于飞行日志 · SPECIAL ORDER 937</div>
+  </footer>
+
+  <div id="reply">
+    <div class="rh"><span>◤ MU-TH-UR 6000 :: RESPONSE</span><span id="replyId">#0000</span></div>
+    <div id="replyText"></div>
+  </div>
+  <div id="toasts"></div>
+</div>
+
+<!-- CRT overlays -->
+<canvas id="noise" class="ov"></canvas>
+<div id="scan" class="ov"></div>
+<div id="band" class="ov"></div>
+<div id="vig" class="ov"></div>
+<div id="glass" class="ov"></div>
+<div id="styletag">PROTOTYPE · RETRO-CRT</div>
+<div id="boot"></div>
+
+<script>
+/* ============================== JS ============================== */
+'use strict';
+const $ = s => document.querySelector(s);
+const rand = (a, b) => a + Math.random() * (b - a);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const pad = (n, l = 2) => String(n).padStart(l, '0');
+
+/* ---------- stage scaling ---------- */
+const stage = $('#stage');
+let SCALE = 1;
+function fit() {
+  SCALE = Math.min(innerWidth / 1920, innerHeight / 1080);
+  stage.style.transform = `translate(-50%,-50%) scale(${SCALE})`;
+  resizeCore();
+}
+
+/* ---------- toast ---------- */
+function toast(msg, tag = 'OK') {
+  const el = document.createElement('div');
+  el.className = 'toast';
+  el.innerHTML = `<span class="tk">${tag}</span>${msg}`;
+  $('#toasts').appendChild(el);
+  setTimeout(() => el.remove(), 2500);
+}
+
+/* ---------- boot sequence ---------- */
+(function boot() {
+  const lines = ['MU-TH-UR 6000 ... BIOS v2.1.7', 'WEYLAND-YUTANI CORP — BUILDING BETTER WORLDS', '',
+    '> 内存自检 ............ 4096 KW  OK', '> 神经核心 ............ ONLINE', '> 船员档案 ............ 7 RECORDS',
+    '> 链接 TERM 03 ........ ESTABLISHED', '', 'INTERFACE READY_'];
+  const el = $('#boot'); let i = 0;
+  const iv = setInterval(() => {
+    el.textContent += lines[i++] + '\n';
+    if (i >= lines.length) { clearInterval(iv); setTimeout(() => el.classList.add('off'), 350); setTimeout(() => el.remove(), 900); }
+  }, 85);
+})();
+
+/* ---------- 1. clock ---------- */
+const GLYPH = {
+  '0': ['███', '█ █', '█ █', '█ █', '███'], '1': [' █ ', '██ ', ' █ ', ' █ ', '███'],
+  '2': ['███', '  █', '███', '█  ', '███'], '3': ['███', '  █', '███', '  █', '███'],
+  '4': ['█ █', '█ █', '███', '  █', '  █'], '5': ['███', '█  ', '███', '  █', '███'],
+  '6': ['███', '█  ', '███', '█ █', '███'], '7': ['███', '  █', '  █', '  █', '  █'],
+  '8': ['███', '█ █', '███', '█ █', '███'], '9': ['███', '█ █', '███', '  █', '███'],
+  ':': [' ', '█', ' ', '█', ' ']
+};
+const WEEK = ['日', '一', '二', '三', '四', '五', '六'];
+const T0 = Date.now() - (3 * 86400 + 4 * 3600 + 12 * 60) * 1000;
+let lastClock = '';
+function renderBig(str) {
+  // each glyph cell is doubled horizontally for chunkier pixels
+  const rows = [];
+  for (let r = 0; r < 5; r++) rows.push([...str].map(c => GLYPH[c][r].replace(/./g, ch => ch + ch)).join('  '));
+  return rows.join('\n');
+}
+function tickClock() {
+  const d = new Date();
+  const hm = pad(d.getHours()) + ':' + pad(d.getMinutes());
+  const blinkHm = d.getSeconds() % 2 ? hm : hm.replace(':', ' ');
+  if (blinkHm !== lastClock) {
+    lastClock = blinkHm;
+    GLYPH[' '] = [' ', ' ', ' ', ' ', ' '];
+    $('#bigclock').textContent = renderBig(blinkHm);
+  }
+  $('#secs').textContent = pad(d.getSeconds());
+  $('#datel').textContent = `${d.getFullYear()}.${pad(d.getMonth() + 1)}.${pad(d.getDate())} // 星期${WEEK[d.getDay()]}`;
+  const e = Math.floor((Date.now() - T0) / 1000);
+  $('#stardate').textContent = `MISSION ELAPSED ${pad(Math.floor(e / 86400), 3)}:${pad(Math.floor(e / 3600) % 24)}:${pad(Math.floor(e / 60) % 60)}:${pad(e % 60)}`;
+}
+tickClock(); setInterval(tickClock, 250);
+
+/* ---------- 2. system meters (random walk + smoothing) ---------- */
+const SPARK = '▁▂▃▄▅▆▇█';
+const meters = [
+  { id: 'm-cpu', lbl: 'CPU', target: 38, val: 0, hist: [], sub: 'i9-14900K · 24C/32T' },
+  { id: 'm-mem', lbl: 'MEM', target: 61, val: 0, hist: [], sub: '39.0 / 64 GB' },
+  { id: 'm-gpu', lbl: 'GPU', target: 27, val: 0, hist: [], sub: 'RTX 4090 · 54°C' }
+];
+setInterval(() => meters.forEach(m => {
+  m.target = clamp(m.target + rand(-9, 9) + (Math.random() < .06 ? rand(15, 30) : 0), 6, 97);
+  m.hist.push(m.target); if (m.hist.length > 30) m.hist.shift();
+}), 1000);
+function renderMeters() {
+  meters.forEach(m => {
+    m.val += (m.target - m.val) * 0.06;
+    const n = 22, f = Math.round(m.val / 100 * n);
+    const bar = '█'.repeat(f) + '░'.repeat(n - f);
+    const sp = m.hist.map(v => SPARK[clamp(Math.floor(v / 100 * 8), 0, 7)]).join('').padStart(30, '▁');
+    const el = document.getElementById(m.id);
+    el.classList.toggle('hot', m.val > 85);
+    el.innerHTML = `<span class="lbl">${m.lbl}</span>[<span class="bar">${bar}</span>] <span class="val">${pad(Math.round(m.val), 3)}%</span>` +
+      `<span class="spark">${sp}  ${m.sub}</span>`;
+  });
+}
+
+/* ---------- 3. shortcuts (terminal exec list) ---------- */
+const APPS = [
+  { n: 'Chrome', i: 'C', exe: 'chrome.exe' }, { n: '微信', i: '微', exe: 'WeChat.exe' },
+  { n: 'Obsidian', i: 'O', exe: 'Obsidian.exe' }, { n: 'Figma', i: 'F', exe: 'Figma.exe' },
+  { n: 'Steam', i: 'S', exe: 'steam.exe' }, { n: '网易云音乐', i: '♪', exe: 'cloudmusic.exe' },
+  { n: 'Windows Terminal', i: '>', exe: 'wt.exe' },
+  null, null
+];
+$('#apps').innerHTML = APPS.map((a, k) => a
+  ? `<div class="app" data-app="${a.n}"><span>[${pad(k + 1)}]</span><span class="ico">${a.i}</span><span class="nm">${a.n}</span>` +
+    `<span class="dots">${'.'.repeat(60)}</span><span class="st">READY</span><span class="ex">&gt; EXEC ${a.exe}</span></div>`
+  : `<div class="app empty"><span>[${pad(k + 1)}]</span><span class="ico">+</span><span class="nm">+ 拖入应用</span>` +
+    `<span class="dots">${'.'.repeat(60)}</span><span>EMPTY</span></div>`).join('');
+$('#apps').addEventListener('dblclick', e => {
+  const el = e.target.closest('.app'); if (!el) return;
+  if (el.dataset.app) toast(`启动 ${el.dataset.app}`, 'EXEC');
+  else toast('空槽位 — 请拖入应用程序', 'SLOT');
+});
+
+/* ---------- 4/5. AI core canvas + project orbit ---------- */
+const cv = $('#coreCanvas'), ctx = cv.getContext('2d');
+const center = $('#center');
+let CW = 1000, CH = 800;
+function resizeCore() {
+  CW = center.clientWidth; CH = center.clientHeight;
+  const k = (window.devicePixelRatio || 1) * SCALE;
+  cv.width = Math.round(CW * k); cv.height = Math.round(CH * k);
+  ctx.setTransform(k, 0, 0, k, 0, 0);
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, CW, CH);
+}
+const core = { hoverT: 0, hover: 0, rot: 0, act: -1, thinkUntil: 0 };
+const RAMP = ' .,:;=+*#%@';
+const GLITCH = '01<>/\\{}[]#$&?';
+const AMB = a => `rgba(255,176,0,${a})`;
+const RAMP_STYLE = [...RAMP].map((_, i) => AMB((0.2 + 0.8 * i / (RAMP.length - 1)).toFixed(3)));
+
+const PROJ = [
+  { n: 'scifi_wallpaper', p: 'D:/code/scifi_wallpaper', m: 'main · 2 分钟前' },
+  { n: 'blog-next', p: 'D:/code/blog-next', m: 'dev · 3 小时前' },
+  { n: 'rust-playground', p: '~/code/rust-playground (WSL)', m: 'main · 昨天' },
+  { n: 'llm-agent', p: 'D:/code/llm-agent', m: 'feat/tools · 2 天前' },
+  { n: 'dotfiles', p: '~/dotfiles (WSL)', m: 'master · 5 天前' }
+];
+const projWrap = $('#projs');
+PROJ.forEach((p, i) => {
+  const el = document.createElement('div');
+  el.className = 'proj';
+  el.innerHTML = `<div>[${pad(i + 1)}] ${p.n}</div><div class="meta">${p.m}</div><div class="path">PATH: ${p.p}</div>`;
+  el.addEventListener('mouseenter', () => { p.hover = true; });
+  el.addEventListener('mouseleave', () => { p.hover = false; });
+  el.addEventListener('dblclick', e => { e.stopPropagation(); toast(`VS Code 打开 ${p.p}`, 'CODE'); });
+  projWrap.appendChild(el);
+  p.el = el; p.base = i / PROJ.length * Math.PI * 2 - Math.PI / 2;
+});
+let orbitAng = 0;
+
+function coreGeom() { return { cx: CW / 2, cy: CH / 2 - 14, R: Math.min(CW, CH) * 0.21 }; }
+function localXY(e) {
+  const r = cv.getBoundingClientRect();
+  return [(e.clientX - r.left) / r.width * CW, (e.clientY - r.top) / r.height * CH];
+}
+cv.addEventListener('mousemove', e => {
+  const [x, y] = localXY(e), g = coreGeom();
+  core.hoverT = Math.hypot(x - g.cx, y - g.cy) < g.R + 70 ? 1 : 0;
+  cv.style.cursor = core.hoverT ? 'pointer' : 'default';
+});
+cv.addEventListener('mouseleave', () => { core.hoverT = 0; });
+cv.addEventListener('dblclick', e => {
+  const [x, y] = localXY(e), g = coreGeom();
+  if (Math.hypot(x - g.cx, y - g.cy) < g.R + 70) activateCore();
+});
+function activateCore() { core.act = performance.now(); toast('正在启动 VS Code…', 'CORE'); }
+
+function drawCore(t, dt) {
+  const { cx, cy } = coreGeom();
+  let R = coreGeom().R;
+  const thinking = t < core.thinkUntil;
+  core.hover += (core.hoverT - core.hover) * 0.08;
+  let actP = core.act >= 0 ? (t - core.act) / 1600 : -1;
+  if (actP > 1) { core.act = -1; actP = -1; }
+  const actE = actP >= 0 ? 1 - actP : 0;              // activation energy, decays
+  core.rot += dt * (0.32 + core.hover * 0.5 + (thinking ? 2.6 : 0) + actE * 4);
+  R *= 1 + (actP >= 0 ? Math.sin(actP * Math.PI) * 0.16 : 0);
+
+  // phosphor persistence: fade previous frame instead of clearing
+  ctx.fillStyle = `rgba(0,0,0,${thinking ? 0.22 : 0.3})`;
+  ctx.fillRect(0, 0, CW, CH);
+  if (actP >= 0 && actP < 0.12) { ctx.fillStyle = AMB(0.25 * (1 - actP / 0.12)); ctx.fillRect(0, 0, CW, CH); }
+
+  const ts = t / 1000;
+
+  // --- faint grid crosshair
+  ctx.strokeStyle = AMB(0.07); ctx.lineWidth = 1; ctx.beginPath();
+  for (let x = cx % 40; x < CW; x += 40) { ctx.moveTo(x, 0); ctx.lineTo(x, CH); }
+  for (let y = cy % 40; y < CH; y += 40) { ctx.moveTo(0, y); ctx.lineTo(CW, y); }
+  ctx.stroke();
+  ctx.strokeStyle = AMB(0.18); ctx.beginPath();
+  ctx.moveTo(cx, 0); ctx.lineTo(cx, CH); ctx.moveTo(0, cy); ctx.lineTo(CW, cy); ctx.stroke();
+
+  // --- project orbit ellipse + links
+  const rx = CW * 0.40, ry = CH * 0.39;
+  if (!PROJ.some(p => p.hover)) orbitAng += dt * 0.035;
+  ctx.setLineDash([3, 7]); ctx.strokeStyle = AMB(0.28); ctx.beginPath();
+  ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
+  PROJ.forEach(p => {
+    const a = p.base + orbitAng, px = cx + Math.cos(a) * rx, py = cy + Math.sin(a) * ry;
+    p.el.style.left = px + 'px'; p.el.style.top = py + 'px';
+    const ang = Math.atan2(py - cy, px - cx);
+    ctx.strokeStyle = AMB(p.hover ? 0.9 : 0.18); ctx.lineWidth = p.hover ? 1.5 : 1;
+    ctx.setLineDash(p.hover ? [] : [2, 5]); ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(ang) * (R + 95), cy + Math.sin(ang) * (R + 95)); ctx.lineTo(px, py); ctx.stroke();
+    ctx.setLineDash([]);
+    if (p.hover) { // travelling data packet
+      const f = (ts * 1.2) % 1, sx = cx + Math.cos(ang) * (R + 95);
+      const sy = cy + Math.sin(ang) * (R + 95);
+      ctx.fillStyle = AMB(1); ctx.fillRect(sx + (px - sx) * f - 2, sy + (py - sy) * f - 2, 4, 4);
+    }
+  });
+
+  ctx.shadowColor = 'rgba(255,150,0,0.9)';
+
+  // --- rotating tick ring
+  const tr = R + 78;
+  ctx.save(); ctx.translate(cx, cy); ctx.rotate(-core.rot * 0.25);
+  ctx.strokeStyle = AMB(0.55); ctx.lineWidth = 1; ctx.beginPath();
+  for (let i = 0; i < 120; i++) {
+    const a = i / 120 * Math.PI * 2, l = i % 10 === 0 ? 12 : i % 5 === 0 ? 7 : 3;
+    ctx.moveTo(Math.cos(a) * tr, Math.sin(a) * tr); ctx.lineTo(Math.cos(a) * (tr + l), Math.sin(a) * (tr + l));
+  }
+  ctx.stroke();
+  ctx.font = '10px Consolas, monospace'; ctx.fillStyle = AMB(0.6); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  for (let i = 0; i < 12; i++) {
+    const a = i / 12 * Math.PI * 2;
+    ctx.fillText(pad(i * 30, 3), Math.cos(a) * (tr + 24), Math.sin(a) * (tr + 24));
+  }
+  ctx.restore();
+
+  // --- counter-rotating arc segments
+  ctx.save(); ctx.translate(cx, cy); ctx.rotate(core.rot * 0.6);
+  ctx.strokeStyle = AMB(0.85); ctx.lineWidth = 3; ctx.shadowBlur = 10;
+  for (let i = 0; i < 3; i++) {
+    ctx.beginPath(); ctx.arc(0, 0, R + 112, i * Math.PI * 2 / 3, i * Math.PI * 2 / 3 + 0.5 + core.hover * 0.4); ctx.stroke();
+  }
+  ctx.restore(); ctx.shadowBlur = 0;
+
+  // --- oscilloscope ring (polar waveform)
+  const amp = 5 + core.hover * 10 + (thinking ? 16 : 0) + actE * 30;
+  for (let pass = 0; pass < 2; pass++) {
+    ctx.beginPath();
+    for (let i = 0; i <= 240; i++) {
+      const a = i / 240 * Math.PI * 2;
+      let r = R + 36 + pass * 14 + amp * Math.sin(6 * a + ts * (2 + pass)) * Math.sin(3 * a - ts * 1.3 + pass);
+      if (thinking) r += rand(-6, 6);
+      const x = cx + Math.cos(a) * r, y = cy + Math.sin(a) * r;
+      i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+    }
+    ctx.strokeStyle = AMB(pass ? 0.35 : 0.95); ctx.lineWidth = pass ? 1 : 1.6; ctx.shadowBlur = pass ? 0 : 12; ctx.stroke();
+  }
+  ctx.shadowBlur = 0;
+
+  // --- ASCII rotating sphere
+  const cw = 9, chh = 14;
+  ctx.font = 'bold 13px Consolas, "Courier New", monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  const ca = Math.cos(core.rot), sa = Math.sin(core.rot), tilt = 0.42, ct = Math.cos(tilt), st = Math.sin(tilt);
+  const ni = Math.ceil(R / cw), nj = Math.ceil(R / chh);
+  ctx.shadowBlur = 6;
+  for (let j = -nj; j <= nj; j++) {
+    for (let i = -ni; i <= ni; i++) {
+      const nx = i * cw / R, ny = j * chh / R, d = nx * nx + ny * ny;
+      if (d > 1) continue;
+      const nz = Math.sqrt(1 - d);
+      // rotate (Y axis) then tilt (X axis)
+      const px = nx * ca + nz * sa, pz = -nx * sa + nz * ca;
+      const py2 = ny * ct - pz * st, pz2 = ny * st + pz * ct;
+      const lat = Math.asin(clamp(py2, -1, 1)), lon = Math.atan2(px, pz2);
+      const land = Math.sin(lon * 3 + 1.3) * Math.cos(lat * 2.2) + 0.55 * Math.sin(lon * 7 - lat * 5) + 0.3 * Math.cos(lat * 9 + lon * 2);
+      const gridLon = Math.abs(((lon / (Math.PI / 8)) % 1 + 1) % 1 - 0.5) > 0.42;
+      const gridLat = Math.abs(((lat / (Math.PI / 10)) % 1 + 1) % 1 - 0.5) > 0.42;
+      const diff = clamp(-0.42 * nx - 0.5 * ny + 0.76 * nz, 0, 1);
+      let lum = 0.12 + 0.88 * diff;
+      lum *= land > 0.45 ? 1 : 0.42;
+      lum = clamp(lum + actE * 0.9 + core.hover * 0.08, 0, 1);
+      let idx = Math.round(lum * (RAMP.length - 1));
+      let ch = RAMP[idx];
+      if ((gridLon || gridLat) && land <= 0.45) { ch = gridLon && gridLat ? '+' : gridLon ? '|' : '-'; idx = Math.max(idx, 4); }
+      if (thinking && Math.random() < 0.18) { ch = GLITCH[(Math.random() * GLITCH.length) | 0]; idx = 9; }
+      if (ch === ' ') continue;
+      ctx.fillStyle = actE > 0.5 ? '#ffe2a8' : RAMP_STYLE[idx];
+      ctx.fillText(ch, cx + i * cw, cy + j * chh);
+    }
+  }
+  ctx.shadowBlur = 0;
+
+  // --- activation shockwaves
+  if (actP >= 0) {
+    for (let k = 0; k < 3; k++) {
+      const p = actP - k * 0.12; if (p <= 0) continue;
+      ctx.strokeStyle = AMB(Math.max(0, 1 - p) * 0.9); ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(cx, cy, R + p * Math.max(CW, CH) * 0.6, 0, Math.PI * 2); ctx.stroke();
+    }
+    ctx.font = 'bold 22px Consolas, monospace'; ctx.fillStyle = AMB(actE);
+    ctx.fillText('>> 激活序列 ACTIVATION SEQUENCE <<', cx, cy - R - 150);
+  }
+
+  // --- bottom oscilloscope trace
+  const wy = cy + R + 150, ww = Math.min(560, CW * 0.6), wx = cx - ww / 2;
+  ctx.strokeStyle = AMB(0.25); ctx.lineWidth = 1; ctx.strokeRect(wx, wy - 30, ww, 60);
+  ctx.beginPath();
+  for (let i = 0; i <= 8; i++) { ctx.moveTo(wx + ww * i / 8, wy - 30); ctx.lineTo(wx + ww * i / 8, wy + 30); }
+  ctx.moveTo(wx, wy); ctx.lineTo(wx + ww, wy); ctx.strokeStyle = AMB(0.1); ctx.stroke();
+  ctx.beginPath();
+  for (let x = 0; x <= ww; x += 2) {
+    const u = x / ww * Math.PI * 2;
+    let y = Math.sin(u * 4 + ts * 5) * 10 * (1 + core.hover) + Math.sin(u * 11 - ts * 9) * 4;
+    if (thinking) y += rand(-14, 14);
+    y += actE * Math.sin(u * 30 + ts * 40) * 22;
+    y = clamp(y, -28, 28);
+    x ? ctx.lineTo(wx + x, wy + y) : ctx.moveTo(wx + x, wy + y);
+  }
+  ctx.strokeStyle = AMB(1); ctx.lineWidth = 1.5; ctx.shadowBlur = 10; ctx.stroke(); ctx.shadowBlur = 0;
+
+  // --- labels
+  ctx.font = '12px Consolas, monospace'; ctx.fillStyle = AMB(0.7); ctx.textAlign = 'left';
+  ctx.fillText('CH1 2.0V/DIV   TIME 5ms/DIV', wx, wy + 44);
+  ctx.textAlign = 'right';
+  ctx.fillText(`FREQ ${(42.7 + Math.sin(ts) * 0.6 + (thinking ? rand(0, 30) : 0)).toFixed(1)} Hz`, wx + ww, wy + 44);
+  ctx.textAlign = 'center';
+  ctx.font = 'bold 16px Consolas, monospace'; ctx.fillStyle = AMB(0.95);
+  ctx.fillText('MU-TH-UR 6000 // 神经核心', cx, cy - R - 120);
+  const state = actP >= 0 ? '状态: 激活中 ▲ ACTIVATING' : thinking ? '状态: 运算中 ' + '▮'.repeat(1 + ((ts * 6) | 0) % 6) : core.hover > 0.5 ? '状态: 待命 · 双击启动 VS CODE' : '状态: 待命 STANDBY';
+  ctx.font = '13px Consolas, monospace'; ctx.fillStyle = AMB(thinking || actP >= 0 ? 1 : 0.65);
+  ctx.fillText(state, cx, cy - R - 98);
+}
+
+/* ---------- 6. WSL terminal (typewriter) ---------- */
+const PROMPT = 'ripley@Ubuntu-24.04:~$ ';
+const WSL_SCRIPT = [
+  { c: 'wsl.exe -l -v' },
+  { o: '  NAME              STATE           VERSION' },
+  { o: '* Ubuntu-24.04      Running         2' },
+  { o: '  docker-desktop    Stopped         2' },
+  { o: '  Debian            Stopped         2' },
+  { c: 'uname -r' },
+  { o: '5.15.167.4-microsoft-standard-WSL2' },
+  { c: 'uptime' },
+  { o: ' up 3 days,  4:12,  load avg: 0.42 0.37 0.31' },
+  { c: 'df -h / | tail -1' },
+  { o: '/dev/sdc   1007G  214G  742G  23% /' },
+  { c: 'git -C ~/code/blog-next status -sb' },
+  { o: '## dev...origin/dev [ahead 2]' },
+  { o: ' M src/pages/index.tsx' }
+];
+const wslEl = $('#wsl');
+let wslDone = '', wslLine = 0, wslChar = 0;
+function wslStep() {
+  if (wslLine >= WSL_SCRIPT.length) {
+    wslEl.innerHTML = wslDone + `<span class="pr">${PROMPT}</span><span class="cur"></span>`;
+    setTimeout(() => { wslDone = ''; wslLine = 0; wslChar = 0; wslStep(); }, 5000);
+    return;
+  }
+  const L = WSL_SCRIPT[wslLine];
+  if (L.o !== undefined) {
+    wslDone += esc(L.o) + '\n'; wslLine++;
+    wslEl.innerHTML = wslDone + '<span class="cur"></span>';
+    trimWsl();
+    return setTimeout(wslStep, 90);
+  }
+  wslChar++;
+  const typed = L.c.slice(0, wslChar);
+  wslEl.innerHTML = wslDone + `<span class="pr">${PROMPT}</span>${esc(typed)}<span class="cur"></span>`;
+  if (wslChar >= L.c.length) {
+    wslDone += `<span class="pr">${PROMPT}</span>${esc(L.c)}\n`; wslLine++; wslChar = 0;
+    trimWsl();
+    return setTimeout(wslStep, 420);
+  }
+  setTimeout(wslStep, rand(35, 110));
+}
+function trimWsl() { // keep last ~14 lines
+  const parts = wslDone.split('\n');
+  if (parts.length > 14) wslDone = parts.slice(parts.length - 14).join('\n');
+}
+function esc(s) { return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+setTimeout(wslStep, 900);
+$('#p-wsl').addEventListener('dblclick', () => toast('打开 WSL 终端 (Ubuntu-24.04)', 'TTY'));
+
+/* ---------- 7. AI news feed ---------- */
+const NEWS = [
+  ['DeepSeek 发布 V4 推理模型，长上下文扩展至 1M token', 'DeepSeek Blog', '12 分钟前'],
+  ['OpenAI 推出新一代代码代理，可自主完成多仓库重构', 'The Verge', '41 分钟前'],
+  ['Google DeepMind 公布 Gemini 新版本，多模态基准刷新纪录', 'DeepMind', '1 小时前'],
+  ['Anthropic 发布 Claude 新模型，工具调用延迟下降 40%', 'TechCrunch', '2 小时前'],
+  ['Meta 开源 Llama 新权重，支持端侧 4-bit 量化部署', 'Meta AI', '3 小时前'],
+  ['研究：小模型 + 检索在专业领域问答上逼近 GPT 级表现', 'arXiv', '5 小时前']
+];
+const newsHTML = NEWS.map(([h, s, t], i) =>
+  `<div class="news"><div class="h">&gt; ${h}</div><div class="m">[SRC:${s}] · ${t} · PKT#${pad(4100 + i * 37, 5)}</div></div>`).join('');
+$('#newsList').innerHTML = newsHTML + newsHTML;
+
+/* ---------- 8. GitHub trending ---------- */
+const GH = [
+  ['deepseek-ai/DeepSeek-V4', '开源 MoE 推理模型与训练代码', 'Python', 3412],
+  ['astral-sh/uv', '极速 Python 包与项目管理器，Rust 编写', 'Rust', 1287],
+  ['vercel/next.js', 'The React Framework for the Web', 'TypeScript', 864],
+  ['ollama/ollama', '本地运行大模型的一站式工具', 'Go', 742],
+  ['zed-industries/zed', '高性能多人协作代码编辑器', 'Rust', 519]
+];
+$('#gh').innerHTML = GH.map(([n, d, l, s], i) =>
+  `<div class="repo"><div class="r1"><span><span class="rk">${pad(i + 1)}</span>${n}</span><span>★ +${s.toLocaleString()}</span></div>` +
+  `<div class="d">[${l}] ${d}</div></div>`).join('');
+
+/* ---------- 9. command bar ---------- */
+const cmd = $('#cmd'), cmdbox = $('#cmdbox'), reply = $('#reply'), replyText = $('#replyText');
+let streamTimer = null, hideTimer = null, replyN = 0;
+cmd.addEventListener('focus', () => cmdbox.classList.add('focus'));
+cmd.addEventListener('blur', () => cmdbox.classList.remove('focus'));
+document.addEventListener('keydown', e => {
+  if ((e.key === '/' && document.activeElement !== cmd) || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k')) {
+    e.preventDefault(); cmd.focus();
+  } else if (e.key === 'Escape') {
+    reply.classList.remove('show'); cmd.blur();
+  }
+});
+cmd.addEventListener('keydown', e => {
+  if (e.key !== 'Enter') return;
+  const q = cmd.value.trim(); if (!q) return;
+  cmd.value = '';
+  runCommand(q);
+});
+function planFor(q) {
+  const lower = q.toLowerCase();
+  const proj = PROJ.find(p => lower.includes(p.n.split(/[-_]/)[0])) || null;
+  if (proj && /dev|启动|run|server/.test(lower)) {
+    return { intent: `打开项目 ${proj.n} 并启动开发服务器`, acts: [`open_vscode("${proj.p}")`, `run_in_wsl("cd ~/code/${proj.n} && pnpm dev")`, 'wait_port(3000)'],
+      done: `${proj.n} dev server 已就绪 @ localhost:3000` };
+  }
+  if (proj) return { intent: `打开项目 ${proj.n}`, acts: [`open_vscode("${proj.p}")`], done: `已在 VS Code 打开 ${proj.n}` };
+  if (/wsl|终端|terminal/.test(lower)) return { intent: '打开 WSL 终端', acts: ['open_terminal("Ubuntu-24.04")'], done: 'WSL 终端已打开 (Ubuntu-24.04)' };
+  return { intent: '通用查询', acts: [`ask_llm("deepseek-chat", ${JSON.stringify(q.slice(0, 40))})`, 'render_answer(panel="reply")'], done: '查询完成，结果已显示' };
+}
+function runCommand(q) {
+  clearInterval(streamTimer); clearTimeout(hideTimer);
+  reply.classList.remove('show');
+  core.thinkUntil = performance.now() + 1500;
+  toast('指令已接收，神经核心运算中…', 'RECV');
+  setTimeout(() => {
+    const plan = planFor(q);
+    $('#replyId').textContent = '#' + pad(++replyN * 137 % 10000, 4) + ' · DEEPSEEK';
+    const text = `USER    : ${q}\nINTENT  : ${plan.intent}\nACTIONS :\n` + plan.acts.map(a => `  > ${a}`).join('\n') +
+      `\nSTATUS  : ${plan.acts.length} 项动作已排队 ... 执行中 ... OK`;
+    replyText.textContent = '';
+    reply.classList.add('show');
+    let i = 0;
+    streamTimer = setInterval(() => {
+      i += 2;
+      replyText.innerHTML = esc(text.slice(0, i)) + '<span class="cur"></span>';
+      if (i >= text.length) {
+        clearInterval(streamTimer);
+        replyText.innerHTML = esc(text);
+        toast(plan.done, 'DONE');
+        hideTimer = setTimeout(() => reply.classList.remove('show'), 9000);
+      }
+    }, 22);
+  }, 1500);
+}
+
+/* ---------- noise overlay ---------- */
+const nz = $('#noise'), nctx = nz.getContext('2d');
+nz.width = 320; nz.height = 180;
+const nimg = nctx.createImageData(320, 180);
+function drawNoise() {
+  const d = nimg.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const v = Math.random() * 255;
+    d[i] = v; d[i + 1] = v * 0.7; d[i + 2] = v * 0.1; d[i + 3] = 255;
+  }
+  nctx.putImageData(nimg, 0, 0);
+}
+
+/* ---------- main loop (paused when hidden) ---------- */
+let last = performance.now(), frame = 0, rafId = 0;
+function loop(t) {
+  const dt = Math.min(0.05, (t - last) / 1000); last = t; frame++;
+  drawCore(t, dt);
+  renderMeters();
+  if (frame % 3 === 0) drawNoise();
+  rafId = requestAnimationFrame(loop);
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) cancelAnimationFrame(rafId);
+  else { last = performance.now(); rafId = requestAnimationFrame(loop); }
+});
+addEventListener('resize', fit);
+fit();
+rafId = requestAnimationFrame(loop);
+</script>
+</body>
+</html>

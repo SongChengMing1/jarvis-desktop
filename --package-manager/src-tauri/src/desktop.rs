@@ -1,0 +1,183 @@
+use std::{io, ptr::null_mut};
+
+use tauri::{
+    App, Emitter, Manager, WebviewWindow, WindowEvent,
+    menu::{Menu, MenuItem},
+};
+use winapi::{
+    shared::{windef::HWND, winerror::ERROR_ALREADY_EXISTS},
+    um::{
+        errhandlingapi::{GetLastError, SetLastError},
+        handleapi::CloseHandle,
+        synchapi::CreateMutexW,
+        winnt::HANDLE,
+        winuser::{
+            FindWindowExW, GetShellWindow, GetWindowThreadProcessId, IsWindowVisible, SW_HIDE,
+            SW_SHOWNA, ShowWindowAsync,
+        },
+    },
+};
+
+mod fullscreen;
+mod layer;
+
+pub use fullscreen::FullscreenMonitor;
+
+pub fn setup(app: &App, window: &WebviewWindow) -> tauri::Result<()> {
+    window.set_minimizable(false)?;
+    fit_workspace(window)?;
+
+    let hud = window.clone();
+    window.on_window_event(move |event| {
+        if matches!(event, WindowEvent::ScaleFactorChanged { .. })
+            && let Err(error) = fit_workspace(&hud)
+        {
+            eprintln!("[desktop] 无法调整 HUD 尺寸：{error}");
+        }
+    });
+
+    let settings = MenuItem::with_id(app, "settings", "设置", true, None::<&str>)?;
+    let exit = MenuItem::with_id(app, "exit", "退出", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&settings, &exit])?;
+    let mut tray = tauri::tray::TrayIconBuilder::new()
+        .menu(&menu)
+        .tooltip("J.A.R.V.I.S. Desktop")
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            "settings" => {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = restore_hud(&window);
+                    let _ = window.set_focus();
+                    let _ = window.emit("open-settings", ());
+                }
+            }
+            "exit" => app.exit(0),
+            _ => {}
+        });
+    if let Some(icon) = app.default_window_icon() {
+        tray = tray.icon(icon.clone());
+    }
+    tray.build(app)?;
+    layer::install(window.hwnd()?.0.cast())?;
+    Ok(())
+}
+
+fn fit_workspace(window: &WebviewWindow) -> tauri::Result<()> {
+    if let Some(monitor) = window.primary_monitor()? {
+        let area = monitor.work_area();
+        window.set_position(area.position)?;
+        window.set_size(area.size)?;
+        println!(
+            "[desktop] 主屏工作区 {}×{}，缩放 {:.0}%",
+            area.size.width,
+            area.size.height,
+            monitor.scale_factor() * 100.0,
+        );
+    }
+    Ok(())
+}
+
+fn restore_hud(window: &WebviewWindow) -> tauri::Result<()> {
+    layer::refresh(window.hwnd()?.0.cast())?;
+    fit_workspace(window)
+}
+
+pub struct SingleInstance(HANDLE);
+
+impl SingleInstance {
+    pub fn acquire() -> io::Result<Option<Self>> {
+        let name = wide("Local\\Scm.JarvisDesktop");
+        // A named mutex exists until the last handle closes, including after a process crash.
+        unsafe {
+            SetLastError(0);
+            let handle = CreateMutexW(null_mut(), 0, name.as_ptr());
+            if handle.is_null() {
+                return Err(io::Error::last_os_error());
+            }
+            let already_running = GetLastError() == ERROR_ALREADY_EXISTS;
+            let instance = Self(handle);
+            Ok((!already_running).then_some(instance))
+        }
+    }
+}
+
+impl Drop for SingleInstance {
+    fn drop(&mut self) {
+        unsafe { CloseHandle(self.0) };
+    }
+}
+
+pub struct HiddenIcons(HWND);
+
+impl HiddenIcons {
+    pub fn hide() -> Option<Self> {
+        let Some(icons) = desktop_icons() else {
+            eprintln!("[desktop] 找不到 Explorer 桌面图标列表");
+            return None;
+        };
+        if unsafe { IsWindowVisible(icons) } == 0 {
+            println!("[desktop] 桌面图标原本已隐藏");
+            return None;
+        }
+        if unsafe { ShowWindowAsync(icons, SW_HIDE) } == 0 {
+            eprintln!("[desktop] 无法隐藏桌面图标");
+            return None;
+        }
+        println!("[desktop] 已请求隐藏桌面图标");
+        Some(Self(icons))
+    }
+}
+
+impl Drop for HiddenIcons {
+    fn drop(&mut self) {
+        // Explorer can restart during a session. Restore only the view we hid.
+        if desktop_icons() == Some(self.0) && unsafe { ShowWindowAsync(self.0, SW_SHOWNA) } == 0 {
+            eprintln!("[desktop] 无法恢复桌面图标");
+        }
+    }
+}
+
+fn desktop_icons() -> Option<HWND> {
+    let view_class = wide("SHELLDLL_DefView");
+    let list_class = wide("SysListView32");
+    let worker_class = wide("WorkerW");
+    let icon_list = |parent| {
+        let view = unsafe { FindWindowExW(parent, null_mut(), view_class.as_ptr(), null_mut()) };
+        if view.is_null() {
+            return None;
+        }
+        let list = unsafe { FindWindowExW(view, null_mut(), list_class.as_ptr(), null_mut()) };
+        (!list.is_null()).then_some(list)
+    };
+
+    unsafe {
+        let shell = GetShellWindow();
+        if shell.is_null() {
+            return None;
+        }
+        let mut shell_process = 0;
+        if GetWindowThreadProcessId(shell, &mut shell_process) == 0 {
+            return None;
+        }
+        if let Some(list) = icon_list(shell) {
+            return Some(list);
+        }
+        let mut worker = null_mut();
+        loop {
+            worker = FindWindowExW(null_mut(), worker, worker_class.as_ptr(), null_mut());
+            if worker.is_null() {
+                return None;
+            }
+            let mut process = 0;
+            if GetWindowThreadProcessId(worker, &mut process) != 0
+                && process == shell_process
+                && let Some(list) = icon_list(worker)
+            {
+                return Some(list);
+            }
+        }
+    }
+}
+
+fn wide(value: &str) -> Vec<u16> {
+    value.encode_utf16().chain([0]).collect()
+}
