@@ -1,40 +1,39 @@
-# Repository Guidelines
+# AGENTS.md — JARVIS Desktop HUD
 
-## Project Structure
+Single-screen Windows desktop HUD (Tauri 2 + Rust + TypeScript + Vite). Borderless bottom-layered window with ice-blue Canvas HUD, Chinese UI copy, and full browser-preview fallback.
 
-This repository builds a single-screen Windows JARVIS HUD with Tauri 2, Rust, TypeScript, and Vite. The app lives in `--package-manager/`. Its `index.html`, `src/main.ts`, and `src/styles.css` define the HUD. Browser assets live in `src/assets/`, and desktop icons live in `src-tauri/icons/`. The native entry point, Windows integration, and capabilities live under `src-tauri/`. `prototypes/` contains standalone HTML designs and `SPEC.md`. See [the development roadmap](docs/development/README.md) for the current milestone and stage records.
+## Project Map
 
-## Build and Development
+- **App root**: `./--package-manager/` (leading `--`: always prefix with `./` or pass `--` in shell/Git commands).
+- **Frontend**: `index.html`, `src/styles.css`, `src/main.ts` (HUD shell, metrics, projects, WSL), `src/chat*.ts` + `src/markdown.ts` + `src/math.ts` (AI chat, Markdown/KaTeX/SVG), `src/news*.ts`, `src/trending*.ts`, `src/horizon*.ts` (Cognitive Horizon), `src/settings.ts`.
+- **Native (Rust)**: `src-tauri/src/` — `lib.rs` (command registration), `desktop*` (bottom layer, fullscreen pause, tray, icon restore), `projects.rs`, `wsl.rs`, `system_metrics*`, `ai*` (WinHTTP + DPAPI), `news.rs`, `trending.rs`, `horizon*`, `hud_config.rs`, `http.rs`, `shell.rs`.
+- **Tests**: `./--package-manager/tests/*.test.mjs` (`node:test` suites with mocked DOM/host) and Rust unit tests (`cargo test --lib`).
+- **Docs**: `docs/development/README.md` (roadmap & current stage), `docs/development/stages/` (per-stage records), `docs/design/` (specs), `prototypes/` (HTML designs & `SPEC.md`).
 
-Run these commands from `cd ./--package-manager`. Install dependencies separately on Windows and WSL so each environment gets the right native modules.
+## Commands & Environment
 
-- `npm ci` installs the locked dependencies for the current environment.
-- `npm run dev` starts the Vite HUD preview at `http://localhost:1420`.
-- `npm run build` runs TypeScript checks and builds the frontend into `dist/`.
-- `npm run tauri -- dev` starts the native app on Windows with the Vite dev server.
-- `npm run bundle:windows` builds the Windows x64 NSIS installer using the locked Rust dependencies.
+Run frontend commands from `cd ./--package-manager`. Keep Windows and WSL `node_modules/` separate (native modules differ; do not overwrite Windows `node_modules/` from WSL—use an isolated dir if installing Linux deps in WSL).
 
-## Coding Style
+- **Frontend preview / build**: `npm ci`, `npm run dev` (`http://localhost:1420`), `npm run build` (`tsc && vite build`).
+- **Frontend tests**: `node --test tests/*.test.mjs` (Node 22+ TS stripping).
+- **Rust checks** (in `./--package-manager/src-tauri`): `cargo fmt --check`, `cargo check --locked --offline`, `cargo test --lib --locked --offline`.
+- **Windows desktop run / package**: `.\dev-windows.ps1` (or `npm run tauri -- dev`), `npm run bundle:windows` (x64 NSIS installer, locked Rust deps).
 
-Use two-space indentation and `camelCase` for TypeScript functions and variables. Follow `rustfmt` for Rust with four-space indentation and `snake_case` functions and modules. Keep Windows-specific code behind `#[cfg(target_os = "windows")]` and preserve the HUD's browser preview with simulated data. Preserve the ice-blue visual design and use Chinese for user-facing text where practical.
+## Coding & Architecture Rules
 
-## Testing
+- **Style**: TypeScript uses 2-space indent and `camelCase`; Rust follows `rustfmt` (4-space indent, `snake_case`).
+- **Platform boundary**: Gate Windows-only Rust code behind `#[cfg(target_os = "windows")]`. Preserve browser preview with simulated data for every HUD feature.
+- **UI & compatibility**: Preserve the ice-blue HUD visual language and use Chinese for user-facing text where practical. Maintain backward compatibility when reading existing `hud.json`, AI profiles, and local reading/settings data.
+- **Security & privacy**: Never commit or log API keys; keep secrets encrypted via Windows DPAPI and require explicit user authorization before invoking AI models or external discovery requests.
 
-Current checks are the frontend build and manual validation. Preview layout and interactions in a browser. Use a real Windows desktop session to verify changes to `Win+D`, focus, Chinese input, drag and drop, animation pause and resume, or tray exit and desktop icon restoration.
+## Verification & Milestone Docs
 
-## Milestone Documentation
+- **Before finishing code changes**: Run frontend build + `tests/*.test.mjs` and (if Rust changed) `cargo fmt --check` + `cargo test --lib`. Clearly note what was verified locally vs. what still requires a real Windows desktop session (`Win+D`, focus, IME, DPI scaling, fullscreen pause/resume, tray exit & desktop icon restore, real network/model calls).
+- **Milestone records**: Update the active file in `docs/development/stages/` when decisions land, deliverables finish, or verification status changes (record date, environment, observed result, open items). When starting a new stage, create its numbered file and update `docs/development/README.md`.
 
-Update the active record in `docs/development/stages/` when a milestone decision is made, a deliverable lands, or verification changes. Record the date, test environment, observed result, and any open items. When a new stage starts, add its numbered record and update the current stage, status, and links in `docs/development/README.md`.
+## Git Workflow
 
-## Git Version Control
-
-This repository is tracked with Git on the `main` branch.
-
-- Check `git status` and `git diff` before staging and committing. Keep commits focused on a single logical change (feature, fix, or milestone update).
-- Keep lockfiles (`--package-manager/package-lock.json` and `--package-manager/src-tauri/Cargo.lock`) tracked, and never commit dependencies, build outputs, local caches, or secrets (`node_modules/`, `dist/`, `src-tauri/target/`, `src-tauri/gen/schemas/`, `.env*`, `*.log`).
-- Because the app directory starts with `--`, prefix paths with `./` or use `--` in Git and shell commands (for example, `git diff -- --package-manager/`).
-- Do not run destructive Git commands (such as `git reset --hard`, `git clean -fd`, or force-pushing) or discard unrelated local changes without explicit user approval.
-
-## Commits and Pull Requests
-
-Prefer short imperative commit subjects such as `Restore desktop icons on exit`. In pull requests, summarize the behavior change, link the relevant issue or milestone when available, and list the checks you ran. Include a screenshot or short recording for visible HUD changes.
+- Branch: `main`. Check `git status` and `git diff` before staging; keep commits focused on one logical change with short imperative subjects (e.g., `Restore desktop icons on exit`).
+- Track lockfiles (`./--package-manager/package-lock.json`, `./--package-manager/src-tauri/Cargo.lock`). Never commit `node_modules/`, `dist/`, `src-tauri/target/`, `src-tauri/gen/schemas/`, `.env*`, or `*.log`.
+- Use `--` or `./` when targeting the app directory (e.g., `git diff -- --package-manager/`).
+- Never run destructive Git commands (`git reset --hard`, `git clean -fd`, force-push) or discard unrelated local changes without explicit user approval.
