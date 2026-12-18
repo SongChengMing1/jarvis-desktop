@@ -1,5 +1,6 @@
 import type { HorizonCard, ReadingState } from './horizonData.ts';
 import { modelKey, type Advisor } from './horizonAi.ts';
+import { registerSectionReset, setSectionDirty } from './settings.ts';
 import { domains, labels, lanes, mix, planDay, preferences, validShares, weights, type Preferences } from './horizonRecommendations.ts';
 
 export function setupHorizonSettings(state: ReadingState, candidates: () => HorizonCard[], advisor: Advisor) {
@@ -103,6 +104,7 @@ export function setupHorizonSettings(state: ReadingState, candidates: () => Hori
 
   function update(changed = true) {
     if (changed) dirty = true;
+    setSectionDirty('horizon', dirty);
     const profile = currentProfile();
     const share = mix(draft, profile);
     const valid = validShares(share);
@@ -156,6 +158,17 @@ export function setupHorizonSettings(state: ReadingState, candidates: () => Hori
     update();
   }
 
+  function syncModelOptions(preferred?: Preferences['model']) {
+    const selectedKey = modelKey(preferred);
+    model.replaceChildren();
+    model.add(new Option('请选择模型', ''));
+    for (const m of advisor.models()) {
+      model.add(new Option(m.name === '浏览器模拟' ? m.name : (m.name || m.model) + ' · ' + new URL(m.baseUrl).host, modelKey(m)));
+    }
+    draft.model = advisor.models().find(m => modelKey(m) === selectedKey);
+    model.value = modelKey(draft.model) ?? '';
+  }
+
   function render(value: Preferences) {
     draft = preferences(value);
     job.value = draft.job;
@@ -167,16 +180,11 @@ export function setupHorizonSettings(state: ReadingState, candidates: () => Hori
     mode.value = draft.mode;
     budget.value = String(draft.budget);
     count.value = String(draft.count);
-    model.replaceChildren();
-    model.add(new Option('请选择模型', ''));
-    for (const m of advisor.models()) {
-      model.add(new Option(m.name === '浏览器模拟' ? m.name : (m.name || m.model) + ' · ' + new URL(m.baseUrl).host, modelKey(m)));
-    }
-    draft.model = advisor.models().find(m => modelKey(m) === modelKey(value.model));
-    model.value = modelKey(draft.model) ?? '';
+    syncModelOptions(value.model);
     displayProfile();
     ratios();
     update(false);
+    setSectionDirty('horizon', dirty);
   }
 
   for (const input of [job, work, focus]) {
@@ -200,11 +208,19 @@ export function setupHorizonSettings(state: ReadingState, candidates: () => Hori
       if (changed) void advisor.run('save');
     } catch { status.textContent = '保存失败，请检查存储空间'; }
   };
-  el('settingsDialog').addEventListener('prepare-settings', () => {
+  const prepareHorizon = () => {
     dirty = false;
     el<HTMLDetailsElement>('horizonCustom').open = false;
     render(advisor.prefs);
+  };
+  const settingsDialog = el<HTMLDialogElement>('settingsDialog');
+  settingsDialog.addEventListener('prepare-settings', prepareHorizon);
+  settingsDialog.addEventListener('models-changed', () => {
+    if (!settingsDialog.open || !draft) return;
+    syncModelOptions(draft.model);
+    update(false);
   });
+  registerSectionReset('horizon', prepareHorizon);
   advisor.onUpdate(() => {
     if (!draft) return;
     if (!dirty && !advisor.busy) { displayProfile(); update(false); }

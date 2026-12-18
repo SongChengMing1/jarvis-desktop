@@ -1,9 +1,12 @@
 export type HudVisibility = 'active' | 'throttled' | 'paused';
 export type MetricSource = 'system' | 'gpu';
+export type PerformanceMode = 'standard' | 'eco' | 'static';
 
 export const ACTIVE_FPS = 30;
+export const ECO_FPS = 15;
 export const THROTTLED_FPS = 12;
 export const ACTIVE_FRAME_MS = 1000 / ACTIVE_FPS;
+export const ECO_FRAME_MS = 1000 / ECO_FPS;
 export const THROTTLED_FRAME_MS = 1000 / THROTTLED_FPS;
 export const FRAME_JITTER_MS = 1.5;
 
@@ -19,14 +22,29 @@ export function normalizeVisibility(value: unknown): HudVisibility {
   return 'active';
 }
 
-export function effectiveVisibility(documentHidden: boolean, hostVisibility: HudVisibility): HudVisibility {
-  if (documentHidden || hostVisibility === 'paused') return 'paused';
+export function normalizePerformanceMode(value: unknown): PerformanceMode {
+  if (value === 'eco' || value === 'static') return value;
+  return 'standard';
+}
+
+export function effectiveVisibility(
+  documentHidden: boolean,
+  hostVisibility: HudVisibility,
+  autoOcclusionPause = true,
+): HudVisibility {
+  if (documentHidden) return 'paused';
+  if (!autoOcclusionPause) return 'active';
+  if (hostVisibility === 'paused') return 'paused';
   return hostVisibility;
 }
 
-export function targetFrameIntervalMs(visibility: HudVisibility): number {
-  if (visibility === 'paused') return Infinity;
-  return visibility === 'throttled' ? THROTTLED_FRAME_MS : ACTIVE_FRAME_MS;
+export function targetFrameIntervalMs(
+  visibility: HudVisibility,
+  mode: PerformanceMode = 'standard',
+): number {
+  if (visibility === 'paused' || mode === 'static') return Infinity;
+  if (visibility === 'throttled') return THROTTLED_FRAME_MS;
+  return mode === 'eco' ? ECO_FRAME_MS : ACTIVE_FRAME_MS;
 }
 
 export function shouldRenderFrame(now: number, lastDraw: number, minIntervalMs: number): boolean {

@@ -61,6 +61,7 @@ pub fn run() {
     #[cfg(target_os = "windows")]
     let builder = builder
         .manage(system_metrics::native::Metrics::default())
+        .manage(desktop::DesktopIconsState::default())
         .invoke_handler(tauri::generate_handler![
             ai::native::ai_settings,
             ai::native::save_ai_settings,
@@ -82,6 +83,7 @@ pub fn run() {
             hud_visibility,
             fullscreen_covered,
             hud_config::load_hud_config,
+            hud_config::save_hud_preferences,
             projects::open_vscode,
             projects::pick_vscode_project,
             projects::open_vscode_project,
@@ -109,15 +111,17 @@ pub fn run() {
         .expect("error while building tauri application");
 
     #[cfg(target_os = "windows")]
-    let mut hidden_icons = None;
-    #[cfg(target_os = "windows")]
     let mut fullscreen_monitor = None;
 
     app.run(move |_app, _event| {
         #[cfg(target_os = "windows")]
         match _event {
             tauri::RunEvent::Ready => {
-                hidden_icons = desktop::HiddenIcons::hide();
+                let hide_icons = hud_config::config_path(_app)
+                    .and_then(|path| hud_config::HudConfig::load(&path))
+                    .map_or(true, |config| config.preferences.hide_desktop_icons);
+                _app.state::<desktop::DesktopIconsState>()
+                    .set_hidden(hide_icons);
                 let hud_hwnd = _app
                     .get_webview_window("main")
                     .and_then(|window| window.hwnd().ok())
@@ -129,7 +133,7 @@ pub fn run() {
             }
             tauri::RunEvent::Exit => {
                 drop(fullscreen_monitor.take());
-                drop(hidden_icons.take());
+                _app.state::<desktop::DesktopIconsState>().restore_on_exit();
             }
             _ => {}
         }

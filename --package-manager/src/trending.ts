@@ -2,7 +2,18 @@ import { invoke } from '@tauri-apps/api/core';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import type { Settings } from './chat';
 import { parseTranslations } from './newsData';
+import { registerSectionReset, setSectionDirty } from './settings';
 import { needsRefresh, periods, previewRepos, validSnapshot, type Period, type Repo, type Snapshot } from './trendingData';
+
+export interface TrendingPreferences {
+  trendingPeriod: Period;
+  trendingModelId: string;
+}
+
+export interface TrendingPreferencesBridge {
+  get: () => TrendingPreferences;
+  save: (patch: TrendingPreferences) => Promise<void>;
+}
 
 const colors = new Map(Object.entries({
   Python: '#3572A5', Rust: '#dea584', TypeScript: '#3178c6', JavaScript: '#f1e05a', Go: '#00ADD8',
@@ -18,15 +29,26 @@ function save(key: string, value: unknown) {
   catch { return false; }
 }
 
-export function setupTrending(native: boolean, models: () => Settings[], toast: (text: string) => void) {
+export function setupTrending(
+  native: boolean,
+  models: () => Settings[],
+  toast: (text: string) => void,
+  prefsBridge?: TrendingPreferencesBridge,
+) {
   const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
   const dialog = el<HTMLDialogElement>('trendDialog');
+  const settingsDialog = el<HTMLDialogElement>('settingsDialog');
   const period = el<HTMLSelectElement>('trendPeriod');
   const language = el<HTMLSelectElement>('trendLanguage');
   const model = el<HTMLSelectElement>('trendModel');
   const translate = el<HTMLButtonElement>('trendTranslate');
   const message = el('trendMessage');
   const refresh = ['trendRefresh', 'trendReload'].map(id => el<HTMLButtonElement>(id));
+  const settingsForm = el<HTMLFormElement>('trendingSettings');
+  const defaultPeriodSelect = el<HTMLSelectElement>('trendDefaultPeriod');
+  const defaultModelSelect = el<HTMLSelectElement>('trendDefaultModel');
+  const settingsStatus = el('trendingSettingsStatus');
+  const saveSettingsBtn = el<HTMLButtonElement>('saveTrendingSettings');
   const cacheKey = (p: Period) => 'trending.v1.' + p;
   const translationKey = 'trending.translations.v1';
   const snapshots = new Map<Period, Snapshot>();
@@ -34,9 +56,17 @@ export function setupTrending(native: boolean, models: () => Settings[], toast: 
   const failures = new Map<Period, number>();
   const errors = new Map<Period, string>();
   const translations = new Map<string, string>();
-  let current: Period = 'daily';
+  const initialPrefs = prefsBridge?.get() ?? {
+    trendingPeriod: 'daily' as Period,
+    trendingModelId: load('trending.model.v1', ''),
+  };
+  let defaultPeriod: Period = initialPrefs.trendingPeriod;
+  let defaultModelId = initialPrefs.trendingModelId || load('trending.model.v1', '');
+  let current: Period = defaultPeriod;
+  period.value = current;
   let running = false;
   let translating = false;
+  let savingPrefs = false;
   let timer: number;
   if (native) {
     for (const p of Object.keys(periods) as Period[]) {
@@ -50,7 +80,43 @@ export function setupTrending(native: boolean, models: () => Settings[], toast: 
   }
 
   function selectedModel() {
-    return models().find(m => m.id === model.value);
+    const id = model.value || defaultModelId;
+    return models().find(m => m.id === id);
+  }
+
+  function populateModelSelect(select: HTMLSelectElement, emptyLabel: string, preferredId: string) {
+    select.replaceChildren(new Option(emptyLabel, ''));
+    for (const item of models()) {
+      const host = (() => {
+        try { return new URL(item.baseUrl).host; }
+        catch { return ''; }
+      })();
+      const label = host && item.name !== '浏览器模拟' ? `${item.name || item.model} · ${host}` : (item.name || item.model);
+      select.add(new Option(label, item.id));
+    }
+    select.value = models().some(m => m.id === preferredId) ? preferredId : '';
+  }
+
+  function savedModelOptionValue() {
+    return models().some(m => m.id === defaultModelId) ? defaultModelId : '';
+  }
+
+  function syncTrendingDirty() {
+    const dirty = defaultPeriodSelect.value !== defaultPeriod
+      || defaultModelSelect.value !== savedModelOptionValue();
+    setSectionDirty('trending', dirty);
+    if (dirty && !savingPrefs) settingsStatus.textContent = '修改后请保存趋势设置';
+  }
+
+  function prepareTrendingSettings() {
+    defaultPeriodSelect.value = defaultPeriod;
+    populateModelSelect(defaultModelSelect, '不预设翻译模型', defaultModelId);
+    const missing = !!defaultModelId && !models().some(m => m.id === defaultModelId);
+    settingsStatus.classList.toggle('error', missing);
+    settingsStatus.textContent = missing
+      ? '原翻译模型已不存在，请重新选择并保存。'
+      : '修改后请保存趋势设置。';
+    setSectionDirty('trending', false);
   }
 
   function key(m: Settings, text: string) {
@@ -195,9 +261,9 @@ export function setupTrending(native: boolean, models: () => Settings[], toast: 
 
   for (const button of refresh) button.onclick = () => void update(true);
   el('trendExpand').onclick = () => {
-    const previous = model.value || load('trending.model.v1', '');
-    model.replaceChildren(new Option('选择翻译模型', ''), ...models().map(m => new Option(m.name || m.model, m.id)));
-    if (models().some(m => m.id === previous)) model.value = previous;
+    const previous = model.value || defaultModelId || load('trending.model.v1', '');
+    populateModelSelect(model, '选择翻译模型', previous);
+    period.value = current;
     if (!translating) message.textContent = '';
     dialog.showModal();
     render();
@@ -211,20 +277,93 @@ export function setupTrending(native: boolean, models: () => Settings[], toast: 
     render();
     void update();
   };
-  language.onchange = model.onchange = () => {
-    if (native) save('trending.model.v1', model.value);
+  language.onchange = () => {
     if (!translating) message.textContent = '';
     el('trendList').scrollTop = 0;
     render();
   };
-  return (active: boolean) => {
-    if (running === active) return;
-    running = active;
-    window.clearInterval(timer);
-    if (running) {
-      render();
-      void update();
-      if (native) timer = window.setInterval(() => void update(), 60_000);
+  model.onchange = () => {
+    defaultModelId = model.value;
+    if (native) save('trending.model.v1', model.value);
+    if (prefsBridge) {
+      void prefsBridge.save({ trendingPeriod: defaultPeriod, trendingModelId: defaultModelId }).catch(() => {});
     }
+    if (!translating) message.textContent = '';
+    el('trendList').scrollTop = 0;
+    render();
+  };
+
+  if (settingsForm && settingsDialog) {
+    defaultPeriodSelect.onchange = syncTrendingDirty;
+    defaultModelSelect.onchange = syncTrendingDirty;
+    settingsDialog.addEventListener('prepare-settings', prepareTrendingSettings);
+    settingsDialog.addEventListener('models-changed', () => {
+      if (dialog.open) populateModelSelect(model, '选择翻译模型', model.value || defaultModelId);
+      if (!settingsDialog.open) return;
+      populateModelSelect(defaultModelSelect, '不预设翻译模型', defaultModelSelect.value || defaultModelId);
+      syncTrendingDirty();
+    });
+    registerSectionReset('trending', prepareTrendingSettings);
+    settingsForm.onsubmit = async event => {
+      event.preventDefault();
+      if (savingPrefs) return;
+      const nextPeriod = defaultPeriodSelect.value as Period;
+      const nextModelId = defaultModelSelect.value;
+      savingPrefs = true;
+      saveSettingsBtn.disabled = true;
+      settingsStatus.classList.remove('error');
+      settingsStatus.textContent = '正在保存…';
+      try {
+        if (prefsBridge) {
+          await prefsBridge.save({ trendingPeriod: nextPeriod, trendingModelId: nextModelId });
+        }
+        defaultPeriod = nextPeriod;
+        defaultModelId = nextModelId;
+        if (native) save('trending.model.v1', nextModelId);
+        current = nextPeriod;
+        period.value = current;
+        language.value = '';
+        if (dialog.open) populateModelSelect(model, '选择翻译模型', nextModelId);
+        setSectionDirty('trending', false);
+        settingsStatus.textContent = '趋势设置已保存';
+        toast('GitHub 趋势设置已保存');
+        render();
+        void update();
+      } catch (error) {
+        settingsStatus.classList.add('error');
+        settingsStatus.textContent = typeof error === 'string' ? error : '保存趋势设置失败';
+      } finally {
+        savingPrefs = false;
+        saveSettingsBtn.disabled = false;
+      }
+    };
+  }
+
+  return {
+    sync(active: boolean) {
+      if (running === active) return;
+      running = active;
+      window.clearInterval(timer);
+      if (running) {
+        render();
+        void update();
+        if (native) timer = window.setInterval(() => void update(), 60_000);
+      }
+    },
+    applyPreferences(prefs: TrendingPreferences) {
+      const periodChanged = prefs.trendingPeriod !== defaultPeriod;
+      defaultPeriod = prefs.trendingPeriod;
+      defaultModelId = prefs.trendingModelId || defaultModelId;
+      if (periodChanged && !dialog.open) {
+        current = defaultPeriod;
+        period.value = current;
+        language.value = '';
+      }
+      if (dialog.open) populateModelSelect(model, '选择翻译模型', model.value || defaultModelId);
+      if (running) {
+        render();
+        void update();
+      }
+    },
   };
 }

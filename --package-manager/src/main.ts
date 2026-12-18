@@ -1,5 +1,5 @@
 import { setupTrending } from './trending';
-import { setupSettings } from './settings';
+import { registerSectionReset, setSectionDirty, setupSettings } from './settings';
 import { setupNews } from './news';
 import { setupChat } from './chat';
 import { invoke, isTauri } from '@tauri-apps/api/core';
@@ -15,7 +15,16 @@ import {
   targetFrameIntervalMs,
   type HudVisibility,
   type MetricSource,
+  type PerformanceMode,
 } from './hudPerf';
+import {
+  defaultPreferences,
+  loadPreviewPreferences,
+  normalizePreferences,
+  sameDesktopPreferences,
+  savePreviewPreferences,
+  type HudPreferences,
+} from './preferences';
 
 (() => {
 'use strict';
@@ -25,6 +34,15 @@ const rand = (a, b) => a + Math.random() * (b - a);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const nativeWindows = isTauri() && /Windows/i.test(navigator.userAgent);
 let currentVisibility: HudVisibility = 'active';
+const legacyTrendingModel = (() => {
+  try {
+    const raw = JSON.parse(localStorage.getItem('trending.model.v1') ?? '""');
+    return typeof raw === 'string' ? raw : '';
+  } catch { return ''; }
+})();
+let savedPreferences: HudPreferences = nativeWindows
+  ? normalizePreferences(null, legacyTrendingModel)
+  : loadPreviewPreferences(legacyTrendingModel);
 
 document.addEventListener('contextmenu', event => {
   if (event.target instanceof HTMLElement && event.target.matches('input, textarea, [contenteditable="true"]')) return;
@@ -39,6 +57,10 @@ function fit() {
   const ox = (innerWidth - 1920 * scale) / 2, oy = (innerHeight - 1080 * scale) / 2;
   stage.style.transform = `translate(${ox}px,${oy}px) scale(${scale})`;
   resizeBg(); resizeCore();
+  if (savedPreferences.performanceMode === 'static' && currentVisibility !== 'paused') {
+    drawBg(animationTime, 0);
+    drawCore(animationTime, 0);
+  }
 }
 
 /* ---------- Toast ---------- */
@@ -137,7 +159,7 @@ function drawBg(t, dt) {
     bgx.fillRect(0, 0, W, H);
     bgx.globalAlpha = 1;
   }
-  if (currentVisibility === 'throttled') return;
+  if (currentVisibility === 'throttled' || !savedPreferences.backgroundEffects || savedPreferences.performanceMode === 'static') return;
   // 扫描带（复用离屏渐变条，零每帧对象分配）
   const sy = (t * 60) % (H + 300) - 150;
   bgx.drawImage(scanStrip, 0, sy - 120, W, 125);
@@ -748,6 +770,9 @@ function syncProjectOrbit() {
   orbitNodes.forEach((node, index) => node.i = index);
   orbitDirty = true;
   drawOrbit(0);
+  if (savedPreferences.performanceMode === 'static' && currentVisibility !== 'paused') {
+    drawCore(animationTime, 0);
+  }
 }
 
 function showProjectMessage(message: string, label = '全部项目') {
@@ -920,11 +945,16 @@ if (!nativeWindows) {
 
 interface HudConfig {
   projects: Project[];
+  preferences?: Partial<HudPreferences>;
 }
 
+let applyTrendingPreferences: ((prefs: Pick<HudPreferences, 'trendingPeriod' | 'trendingModelId'>) => void) | undefined;
 const hudReady = nativeWindows ? invoke<HudConfig>('load_hud_config').then(config => {
   savedProjects = config.projects;
+  savedPreferences = normalizePreferences(config.preferences, legacyTrendingModel);
   syncProjectOrbit();
+  applyHudPreferences(savedPreferences);
+  applyTrendingPreferences?.(savedPreferences);
 }).catch(error => {
   toast(typeof error === 'string' ? error : '无法读取 HUD 配置');
 }) : Promise.resolve();
@@ -933,7 +963,10 @@ let orbitDirty = true;
 function drawOrbit(dt) {
   if (!orbitNodes.length) return;
   const focused = document.activeElement;
-  const steady = projectDialog.open || orbitNodes.some(p => p.hover || (p.el === focused && p.el.matches(':focus-visible')));
+  const steady = !savedPreferences.orbitRotation
+    || savedPreferences.performanceMode === 'static'
+    || projectDialog.open
+    || orbitNodes.some(p => p.hover || (p.el === focused && p.el.matches(':focus-visible')));
   const tgt = steady ? 0 : .06 * (1 + core.boost);
   orbitSp += (tgt - orbitSp) * Math.min(1, dt * 4);
   if (Math.abs(orbitSp) < 1e-4 && tgt === 0) orbitSp = 0;
@@ -1116,19 +1149,158 @@ if (!nativeWindows) {
 }
 void refreshWslDistributions();
 
+/* ---------- 桌面与性能偏好管理 ---------- */
+async function savePreferences(patch: Partial<HudPreferences>): Promise<HudPreferences> {
+  const next = normalizePreferences({ ...savedPreferences, ...patch }, legacyTrendingModel);
+  if (nativeWindows) {
+    const persisted = await invoke<HudPreferences>('save_hud_preferences', { preferences: next });
+    savedPreferences = normalizePreferences(persisted, legacyTrendingModel);
+  } else {
+    if (!savePreviewPreferences(next)) throw '浏览器本地存储不可用，未能保存偏好';
+    savedPreferences = next;
+  }
+  applyHudPreferences(savedPreferences);
+  return savedPreferences;
+}
+
+function applyHudPreferences(prefs: HudPreferences) {
+  const isStatic = prefs.performanceMode === 'static';
+  document.documentElement.classList.toggle('hud-static', isStatic);
+  const scanEl = $('#scan') as HTMLElement | null;
+  const noiseEl = $('#noise') as HTMLElement | null;
+  if (scanEl) scanEl.hidden = !prefs.backgroundEffects;
+  if (noiseEl) noiseEl.hidden = !prefs.backgroundEffects;
+  orbitDirty = true;
+  syncAnimationState();
+  if (currentVisibility !== 'paused') {
+    drawBg(animationTime, 0);
+    drawOrbit(0);
+    drawCore(animationTime, 0);
+  }
+}
+
+function setupDesktopSettings() {
+  const settingsDialog = document.getElementById('settingsDialog') as HTMLDialogElement | null;
+  const form = document.getElementById('desktopSettings') as HTMLFormElement | null;
+  const perfMode = document.getElementById('prefPerfMode') as HTMLSelectElement | null;
+  const autoOcclusion = document.getElementById('prefAutoOcclusion') as HTMLInputElement | null;
+  const hideIcons = document.getElementById('prefHideIcons') as HTMLInputElement | null;
+  const orbitRotation = document.getElementById('prefOrbitRotation') as HTMLInputElement | null;
+  const bgEffects = document.getElementById('prefBgEffects') as HTMLInputElement | null;
+  const defaultsBtn = document.getElementById('desktopDefaults') as HTMLButtonElement | null;
+  const saveBtn = document.getElementById('saveDesktopSettings') as HTMLButtonElement | null;
+  const statusEl = document.getElementById('desktopSettingsStatus');
+  if (!settingsDialog || !form || !perfMode || !autoOcclusion || !hideIcons || !orbitRotation || !bgEffects || !defaultsBtn || !saveBtn || !statusEl) return;
+
+  let saving = false;
+  const readDraft = (): HudPreferences => ({
+    ...savedPreferences,
+    performanceMode: perfMode.value as PerformanceMode,
+    autoOcclusionPause: autoOcclusion.checked,
+    hideDesktopIcons: hideIcons.checked,
+    orbitRotation: orbitRotation.checked,
+    backgroundEffects: bgEffects.checked,
+  });
+
+  const fillDesktopForm = (prefs: HudPreferences) => {
+    perfMode.value = prefs.performanceMode;
+    autoOcclusion.checked = prefs.autoOcclusionPause;
+    hideIcons.checked = prefs.hideDesktopIcons;
+    orbitRotation.checked = prefs.orbitRotation;
+    bgEffects.checked = prefs.backgroundEffects;
+  };
+
+  const syncDesktopDirty = () => {
+    const dirty = !sameDesktopPreferences(readDraft(), savedPreferences);
+    setSectionDirty('desktop', dirty);
+    statusEl.classList.remove('error');
+    if (dirty && !saving) statusEl.textContent = '修改后请保存桌面设置';
+  };
+
+  const prepareDesktopSettings = () => {
+    fillDesktopForm(savedPreferences);
+    setSectionDirty('desktop', false);
+    statusEl.classList.remove('error');
+    statusEl.textContent = nativeWindows
+      ? '修改后立即生效并持久保存到本机配置。'
+      : '浏览器预览会保存到本地存储；隐藏桌面图标仅在 Windows 桌面版生效。';
+  };
+
+  for (const control of [perfMode, autoOcclusion, hideIcons, orbitRotation, bgEffects]) {
+    control.onchange = syncDesktopDirty;
+  }
+  defaultsBtn.onclick = () => {
+    fillDesktopForm({ ...savedPreferences, ...defaultPreferences(), trendingPeriod: savedPreferences.trendingPeriod, trendingModelId: savedPreferences.trendingModelId });
+    syncDesktopDirty();
+  };
+  settingsDialog.addEventListener('prepare-settings', prepareDesktopSettings);
+  registerSectionReset('desktop', prepareDesktopSettings);
+  form.onsubmit = async event => {
+    event.preventDefault();
+    if (saving) return;
+    const draft = readDraft();
+    saving = true;
+    saveBtn.disabled = true;
+    defaultsBtn.disabled = true;
+    statusEl.classList.remove('error');
+    statusEl.textContent = '正在保存…';
+    try {
+      await savePreferences(draft);
+      setSectionDirty('desktop', false);
+      statusEl.textContent = '桌面与性能设置已保存';
+      toast('桌面与性能设置已保存');
+    } catch (error) {
+      statusEl.classList.add('error');
+      statusEl.textContent = typeof error === 'string' ? error : '保存桌面设置失败';
+    } finally {
+      saving = false;
+      saveBtn.disabled = false;
+      defaultsBtn.disabled = false;
+    }
+  };
+}
+
 /* ---------- AI 对话与各面板 ---------- */
 setupSettings(nativeWindows, toast);
 const { getModels, askQuestion } = setupChat(nativeWindows, busy => setCoreState(busy ? 'thinking' : 'idle'), toast);
 const syncHorizon = setupHorizon(nativeWindows, toast, askQuestion, getModels);
-const syncTrending = setupTrending(nativeWindows, getModels, toast);
+const trendingController = setupTrending(nativeWindows, getModels, toast, {
+  get: () => ({
+    trendingPeriod: savedPreferences.trendingPeriod,
+    trendingModelId: savedPreferences.trendingModelId,
+  }),
+  save: async patch => {
+    await savePreferences(patch);
+  },
+});
+const syncTrending = trendingController.sync;
+applyTrendingPreferences = trendingController.applyPreferences;
 const syncNews = setupNews(nativeWindows, getModels, toast);
+setupDesktopSettings();
 
-/* ---------- 主循环与可见状态（30fps 封顶 / 部分遮挡 12fps / 全遮挡暂停） ---------- */
+/* ---------- 主循环与可见状态（30fps 标准 / 15fps 省电 / 静态节能 / 部分遮挡 12fps / 全遮挡暂停） ---------- */
 let hostVisibility: HudVisibility = 'active';
 let raf: number | null = null;
+let staticTimer: number | null = null;
+let metricsActive = false;
 let lastDraw = 0, clockAcc = 0, animationTime = 0;
+
+function renderStaticFrame() {
+  drawBg(animationTime, 0);
+  orbitDirty = true;
+  drawOrbit(0);
+  drawCore(animationTime, 0);
+  drawStats(1);
+  tickClock();
+}
+
 function loop(now) {
-  const minInterval = targetFrameIntervalMs(currentVisibility);
+  const minInterval = targetFrameIntervalMs(currentVisibility, savedPreferences.performanceMode);
+  if (!Number.isFinite(minInterval)) {
+    raf = null;
+    lastDraw = 0;
+    return;
+  }
   if (!shouldRenderFrame(now, lastDraw, minInterval)) {
     raf = requestAnimationFrame(loop);
     return;
@@ -1148,39 +1320,58 @@ function loop(now) {
 }
 
 function syncAnimationState() {
-  const nextVisibility = effectiveVisibility(document.hidden, hostVisibility);
-  const wasPaused = currentVisibility === 'paused' || raf === null;
+  const nextVisibility = effectiveVisibility(
+    document.hidden,
+    hostVisibility,
+    savedPreferences.autoOcclusionPause,
+  );
   currentVisibility = nextVisibility;
   const paused = nextVisibility === 'paused';
   const throttled = nextVisibility === 'throttled';
+  const isStatic = savedPreferences.performanceMode === 'static';
   document.documentElement.classList.toggle('hud-paused', paused);
   document.documentElement.classList.toggle('hud-throttled', throttled);
+  document.documentElement.classList.toggle('hud-static', isStatic);
   syncHorizon(!paused);
   syncNews(!paused);
   syncTrending(!paused);
 
   if (nativeWindows) {
-    if (!paused && wasPaused) {
+    if (!paused && !metricsActive) {
       for (const s of stats) setMetric(s, null, '正在采样');
     }
+    metricsActive = !paused;
     pollSystem(!paused);
     pollGpu(!paused);
   }
 
   if (paused) {
-    if (raf !== null) cancelAnimationFrame(raf);
-    raf = null;
+    if (raf !== null) { cancelAnimationFrame(raf); raf = null; }
+    if (staticTimer !== null) { window.clearInterval(staticTimer); staticTimer = null; }
     lastDraw = 0;
     if (flashAnimation?.playState === 'running') flashAnimation.pause();
-  } else if (raf === null) {
-    if (flashAnimation?.playState === 'paused') flashAnimation.play();
-    clockAcc = 0;
-    tickClock();
+  } else if (isStatic) {
+    if (raf !== null) { cancelAnimationFrame(raf); raf = null; }
     lastDraw = 0;
-    raf = requestAnimationFrame(loop);
-  } else if (nextVisibility === 'active') {
-    clockAcc = 0;
-    tickClock();
+    renderStaticFrame();
+    if (staticTimer === null) {
+      staticTimer = window.setInterval(() => {
+        tickClock();
+        drawStats(1);
+      }, 1000);
+    }
+  } else {
+    if (staticTimer !== null) { window.clearInterval(staticTimer); staticTimer = null; }
+    if (raf === null) {
+      if (flashAnimation?.playState === 'paused') flashAnimation.play();
+      clockAcc = 0;
+      tickClock();
+      lastDraw = 0;
+      raf = requestAnimationFrame(loop);
+    } else if (nextVisibility === 'active') {
+      clockAcc = 0;
+      tickClock();
+    }
   }
 }
 
@@ -1210,7 +1401,7 @@ async function watchHudVisibility() {
 document.addEventListener('visibilitychange', syncAnimationState);
 addEventListener('resize', fit);
 fit();
-syncAnimationState();
+applyHudPreferences(savedPreferences);
 if (isTauri()) {
   void watchHudVisibility().catch(error => console.error('无法读取窗口遮挡状态', error));
 }

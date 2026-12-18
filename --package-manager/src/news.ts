@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import type { Settings } from './chat';
-import { openSettings } from './settings';
+import { openSettings, registerSectionReset, setSectionDirty } from './settings';
 import { builtins, collect, feedAddress, migrateSources, nextRefreshAt, parseTranslations, translatedStories, translationBatches, untranslatedTitles, refreshPeriod as period, uniqueStories, type RawStory, type Source, type Story } from './newsData';
 
 interface Options {
@@ -112,7 +112,7 @@ export function setupNews(native: boolean, models: () => Settings[], toast: (tex
       const toggle = document.createElement('input');
       toggle.type = 'checkbox';
       toggle.checked = source.enabled;
-      toggle.onchange = () => { source.enabled = toggle.checked; };
+      toggle.onchange = () => { source.enabled = toggle.checked; syncFeedDirty(); };
       label.title = source.url;
       toggle.setAttribute('aria-label', source.name);
       label.append(toggle, source.name);
@@ -128,6 +128,7 @@ export function setupNews(native: boolean, models: () => Settings[], toast: (tex
         remove.onclick = () => {
           draft = draft.filter(s => s !== source);
           sourceRows();
+          syncFeedDirty();
         };
         row.append(remove);
       }
@@ -135,24 +136,58 @@ export function setupNews(native: boolean, models: () => Settings[], toast: (tex
     }
   }
 
-  dialog.addEventListener('prepare-settings', () => {
+  function isFeedsDirty() {
+    if (name.value.trim() || url.value.trim()) return true;
+    if (draft.length !== options.sources.length) return true;
+    for (let i = 0; i < draft.length; i++) {
+      if (draft[i].url !== options.sources[i].url
+        || draft[i].name !== options.sources[i].name
+        || draft[i].enabled !== options.sources[i].enabled) return true;
+    }
+    const savedValid = !!(options.model && models().some(m => modelKey(m) === modelKey(options.model)));
+    if (ai.checked !== savedValid) return true;
+    if (ai.checked && selector.value !== (options.model?.id ?? '')) return true;
+    return false;
+  }
+
+  function syncFeedDirty() {
+    setSectionDirty('feeds', isFeedsDirty());
+  }
+
+  function populateFeedModels(selectedId?: string) {
+    selector.replaceChildren();
+    for (const model of models()) selector.add(new Option(`${model.name || model.model} · ${new URL(model.baseUrl).host}`, model.id));
+    if (selectedId && models().some(m => m.id === selectedId)) selector.value = selectedId;
+  }
+
+  function prepareFeeds() {
     draft = options.sources.map(s => ({ ...s }));
     name.value = url.value = '';
     sourceRows();
-    selector.replaceChildren();
-    for (const model of models()) selector.add(new Option(`${model.name || model.model} · ${new URL(model.baseUrl).host}`, model.id));
     const chosen = options.model;
     const valid = chosen && models().some(m => modelKey(m) === modelKey(chosen));
+    populateFeedModels(valid ? chosen.id : undefined);
     ai.checked = !!valid;
-    if (valid) selector.value = chosen.id;
     selector.disabled = !ai.checked;
+    setSectionDirty('feeds', false);
     feedback(chosen && !valid ? '翻译模型已变更，请重新选择并保存。' : '修改后请保存新闻设置。', !!chosen && !valid);
+  }
+
+  dialog.addEventListener('prepare-settings', prepareFeeds);
+  dialog.addEventListener('models-changed', () => {
+    if (!dialog.open) return;
+    populateFeedModels(selector.value || options.model?.id);
+    syncFeedDirty();
   });
+  registerSectionReset('feeds', prepareFeeds);
   ai.onchange = () => {
     selector.disabled = !ai.checked;
     if (ai.checked && !selector.value) feedback('请先在「AI 模型」保存一套配置。', true);
     else feedback('修改后请保存新闻设置。');
+    syncFeedDirty();
   };
+  selector.onchange = syncFeedDirty;
+  name.oninput = url.oninput = syncFeedDirty;
   el('addFeed').onsubmit = event => {
     event.preventDefault();
     try {
@@ -163,6 +198,7 @@ export function setupNews(native: boolean, models: () => Settings[], toast: (tex
       name.value = url.value = '';
       sourceRows();
       sourceList.scrollTop = sourceList.scrollHeight;
+      syncFeedDirty();
       feedback('已加入列表，保存后开始更新。');
     } catch { feedback('请使用有效的 HTTPS RSS 或 Atom 地址。', true); }
   };
@@ -175,6 +211,7 @@ export function setupNews(native: boolean, models: () => Settings[], toast: (tex
     catch { return feedback('本地存储不可用，未能保存。', true); }
     options = updated;
     aiError = '';
+    setSectionDirty('feeds', false);
     pruneCache();
     saveCache();
     dialog.close();

@@ -1,4 +1,4 @@
-use std::{io, ptr::null_mut};
+use std::{io, ptr::null_mut, sync::Mutex};
 
 use tauri::{
     App, Emitter, Manager, WebviewWindow, WindowEvent,
@@ -107,6 +107,31 @@ impl Drop for SingleInstance {
 }
 
 pub struct HiddenIcons(HWND);
+
+// HWND is an opaque OS handle used only with thread-safe ShowWindowAsync/IsWindowVisible.
+unsafe impl Send for HiddenIcons {}
+
+#[derive(Default)]
+pub struct DesktopIconsState(Mutex<Option<HiddenIcons>>);
+
+impl DesktopIconsState {
+    pub fn set_hidden(&self, hidden: bool) {
+        let Ok(mut guard) = self.0.lock() else {
+            return;
+        };
+        if hidden {
+            if guard.is_none() {
+                *guard = HiddenIcons::hide();
+            }
+        } else {
+            drop(guard.take());
+        }
+    }
+
+    pub fn restore_on_exit(&self) {
+        self.set_hidden(false);
+    }
+}
 
 impl HiddenIcons {
     pub fn hide() -> Option<Self> {

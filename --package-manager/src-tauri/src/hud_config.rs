@@ -27,11 +27,71 @@ pub(crate) struct Project {
     pub(crate) location: ProjectLocation,
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum PerformanceMode {
+    #[default]
+    Standard,
+    Eco,
+    Static,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum TrendingPeriod {
+    #[default]
+    Daily,
+    Weekly,
+    Monthly,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(default, rename_all = "camelCase")]
+pub(crate) struct HudPreferences {
+    pub(crate) performance_mode: PerformanceMode,
+    #[serde(default = "default_true")]
+    pub(crate) auto_occlusion_pause: bool,
+    #[serde(default = "default_true")]
+    pub(crate) hide_desktop_icons: bool,
+    #[serde(default = "default_true")]
+    pub(crate) orbit_rotation: bool,
+    #[serde(default = "default_true")]
+    pub(crate) background_effects: bool,
+    pub(crate) trending_period: TrendingPeriod,
+    pub(crate) trending_model_id: String,
+}
+
+impl Default for HudPreferences {
+    fn default() -> Self {
+        Self {
+            performance_mode: PerformanceMode::Standard,
+            auto_occlusion_pause: true,
+            hide_desktop_icons: true,
+            orbit_rotation: true,
+            background_effects: true,
+            trending_period: TrendingPeriod::Daily,
+            trending_model_id: String::new(),
+        }
+    }
+}
+
+impl HudPreferences {
+    pub(crate) fn sanitized(mut self) -> Self {
+        self.trending_model_id = self.trending_model_id.trim().chars().take(128).collect();
+        self
+    }
+}
+
 #[derive(Default, Deserialize, Serialize)]
 #[serde(default)]
 pub(crate) struct HudConfig {
     // Oldest first, so existing configurations start in the order projects were added.
     pub(crate) projects: Vec<Project>,
+    pub(crate) preferences: HudPreferences,
 }
 
 #[cfg(target_os = "windows")]
@@ -48,6 +108,27 @@ pub(crate) async fn load_hud_config(app: AppHandle) -> Result<HudConfig, String>
     tauri::async_runtime::spawn_blocking(move || HudConfig::load(&config_path(&app)?))
         .await
         .map_err(|error| format!("无法读取 HUD 配置（{error}）"))?
+}
+
+#[cfg(target_os = "windows")]
+#[tauri::command]
+pub(crate) async fn save_hud_preferences(
+    app: AppHandle,
+    icons: tauri::State<'_, crate::desktop::DesktopIconsState>,
+    preferences: HudPreferences,
+) -> Result<HudPreferences, String> {
+    let normalized = preferences.sanitized();
+    let to_save = normalized.clone();
+    let saved = tauri::async_runtime::spawn_blocking(move || {
+        HudConfig::update(&config_path(&app)?, |config| {
+            config.preferences = to_save.clone();
+            Ok(to_save)
+        })
+    })
+    .await
+    .map_err(|error| format!("无法保存 HUD 偏好（{error}）"))??;
+    icons.set_hidden(saved.hide_desktop_icons);
+    Ok(saved)
 }
 
 impl HudConfig {
@@ -211,6 +292,65 @@ mod tests {
         fs::write(&path, b"{broken json").unwrap();
         assert!(HudConfig::update(&path, |_| Ok(())).is_err());
         assert_eq!(fs::read(&path).unwrap(), b"{broken json");
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn preferences_default_on_legacy_config_and_persist_with_projects() {
+        let stamp = SystemTime::UNIX_EPOCH.elapsed().unwrap().as_nanos();
+        let directory =
+            std::env::temp_dir().join(format!("jarvis-prefs-{}-{stamp}", std::process::id()));
+        let path = directory.join("hud.json");
+        fs::create_dir_all(&directory).unwrap();
+
+        let legacy = serde_json::json!({
+            "projects": [
+                {"name": "demo", "location": {"kind": "windows", "path": r"D:\demo"}}
+            ]
+        });
+        fs::write(&path, legacy.to_string()).unwrap();
+        let loaded = HudConfig::load(&path).unwrap();
+        assert_eq!(loaded.projects.len(), 1);
+        assert_eq!(loaded.preferences, HudPreferences::default());
+
+        let partial = serde_json::json!({
+            "projects": [
+                {"name": "demo", "location": {"kind": "windows", "path": r"D:\demo"}}
+            ],
+            "preferences": {
+                "performanceMode": "eco"
+            }
+        });
+        fs::write(&path, partial.to_string()).unwrap();
+        let merged = HudConfig::load(&path).unwrap();
+        assert_eq!(merged.preferences.performance_mode, PerformanceMode::Eco);
+        assert!(merged.preferences.auto_occlusion_pause);
+        assert!(merged.preferences.hide_desktop_icons);
+        assert!(merged.preferences.orbit_rotation);
+        assert!(merged.preferences.background_effects);
+        assert_eq!(merged.preferences.trending_period, TrendingPeriod::Daily);
+
+        let updated = HudPreferences {
+            performance_mode: PerformanceMode::Static,
+            auto_occlusion_pause: false,
+            hide_desktop_icons: false,
+            orbit_rotation: false,
+            background_effects: false,
+            trending_period: TrendingPeriod::Weekly,
+            trending_model_id: "  model-123  ".into(),
+        }
+        .sanitized();
+
+        HudConfig::update(&path, |config| {
+            config.preferences = updated.clone();
+            Ok(())
+        })
+        .unwrap();
+
+        let reloaded = HudConfig::load(&path).unwrap();
+        assert_eq!(reloaded.projects.len(), 1);
+        assert_eq!(reloaded.preferences, updated);
+        assert_eq!(reloaded.preferences.trending_model_id, "model-123");
         fs::remove_dir_all(directory).unwrap();
     }
 }

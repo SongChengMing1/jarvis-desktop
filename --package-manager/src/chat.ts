@@ -1,6 +1,6 @@
 import { copyButton, renderMarkdown } from './markdown.ts';
 import { Channel, invoke } from '@tauri-apps/api/core';
-import { openSettings } from './settings.ts';
+import { notifyModelsChanged, openSettings, registerSectionReset, setSectionDirty } from './settings.ts';
 
 export interface Settings {
   id: string;
@@ -144,20 +144,43 @@ export function setupChat(native: boolean, thinking: (busy: boolean) => void, to
     }
   }
 
-  profiles.onchange = () => fill(configs.find(c => c.id === profiles.value));
-  el('addAi').onclick = () => { fill(); profileName.focus(); };
+  let modelSnapshot = '';
+  const currentModelSnapshot = () => JSON.stringify([
+    profiles.value, profileName.value.trim(), preset.value, protocol.value, url.value.trim(), model.value.trim(),
+  ]);
+  const syncModelDirty = () => {
+    const dirty = !fields.disabled && (currentModelSnapshot() !== modelSnapshot || key.value.length > 0);
+    setSectionDirty('models', dirty);
+  };
 
-  dialog.addEventListener('prepare-settings', () => {
+  function prepareModels() {
     profileOptions(profiles);
     profiles.add(new Option('＋ 新配置', ''));
     fill(saved);
+    modelSnapshot = currentModelSnapshot();
     fields.disabled = !native || !ready || !!active || configuring;
+    setSectionDirty('models', false);
     feedback(!native ? '浏览器预览不读取或保存密钥，请在 Windows 桌面版配置。'
       : !ready ? '正在加载配置，请稍后重新打开。'
       : active ? '请在本次回复结束后修改设置。'
       : saved ? '已保存密钥。更改 API 地址时请重新填写。' : '填写 DeepSeek 密钥，或使用自定义服务。');
-  });
-  dialog.onclose = () => { key.value = ''; };
+  }
+
+  profiles.onchange = () => {
+    fill(configs.find(c => c.id === profiles.value));
+    modelSnapshot = currentModelSnapshot();
+    setSectionDirty('models', false);
+  };
+  el('addAi').onclick = () => {
+    fill();
+    modelSnapshot = '';
+    syncModelDirty();
+    profileName.focus();
+  };
+
+  dialog.addEventListener('prepare-settings', prepareModels);
+  registerSectionReset('models', prepareModels);
+  dialog.onclose = () => { key.value = ''; setSectionDirty('models', false); };
   preset.onchange = () => {
     if (preset.value === 'deepseek') {
       url.value = deepSeek.baseUrl;
@@ -168,12 +191,16 @@ export function setupChat(native: boolean, thinking: (busy: boolean) => void, to
       url.value = model.value = key.value = '';
       url.focus();
     }
+    syncModelDirty();
   };
   url.oninput = () => {
     preset.value = url.value.trim().replace(/\/+$/, '') === deepSeek.baseUrl ? 'deepseek' : 'custom';
     key.value = '';
     if (profiles.value) key.placeholder = '更换地址请重新输入密钥';
+    syncModelDirty();
   };
+  for (const field of [profileName, model, key]) field.oninput = syncModelDirty;
+  protocol.onchange = syncModelDirty;
 
   function updateConfigs(items: Settings[]) {
     const oldAddress = saved?.baseUrl;
@@ -191,6 +218,7 @@ export function setupChat(native: boolean, thinking: (busy: boolean) => void, to
     if (ready && saved && oldAddress !== saved.baseUrl) {
       selectChat(chats.find(c => c.baseUrl === saved.baseUrl), true);
     }
+    notifyModelsChanged();
   }
 
   function setConfiguring(value: boolean) {
@@ -235,6 +263,7 @@ export function setupChat(native: boolean, thinking: (busy: boolean) => void, to
         const items = action === 'save'
           ? await invoke<Settings[]>('save_ai_settings', args)
           : await invoke<Settings[]>('clear_ai_settings', { id: profiles.value });
+        setSectionDirty('models', false);
         updateConfigs(items);
         dialog.close();
         toast(action === 'save' ? 'AI 设置已保存' : '已删除选中的模型配置');
