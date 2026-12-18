@@ -9,23 +9,21 @@
 *{box-sizing:border-box;margin:0;padding:0}
 html,body{width:100%;height:100%;overflow:hidden;background:var(--bg);color:var(--c2);font-family:var(--sans);user-select:none}
 .hud-paused *,.hud-paused *::before,.hud-paused *::after{animation-play-state:paused!important}
+.hud-throttled #news ul.rolling,.hud-throttled .panel .hd i,.hud-throttled #cmd svg,.hud-throttled #term .cur{animation-play-state:paused!important}
 #bg{position:fixed;inset:0;width:100%;height:100%;z-index:0}
 #scan{position:fixed;inset:0;z-index:50;pointer-events:none;
-  background:repeating-linear-gradient(to bottom,rgba(120,240,255,.035) 0 1px,transparent 1px 3px);
-  animation:scanMove 8s linear infinite}
-@keyframes scanMove{to{background-position:0 300px}}
-#noise{position:fixed;inset:-50px;z-index:51;pointer-events:none;opacity:.06;animation:noiseJump .4s steps(4) infinite}
-@keyframes noiseJump{0%{transform:translate(0,0)}25%{transform:translate(-20px,12px)}50%{transform:translate(14px,-18px)}75%{transform:translate(-8px,-6px)}}
+  background:repeating-linear-gradient(to bottom,rgba(120,240,255,.035) 0 1px,transparent 1px 3px)}
+#noise{position:fixed;inset:0;z-index:51;pointer-events:none;opacity:.045}
 #vignette{position:fixed;inset:0;z-index:49;pointer-events:none;background:radial-gradient(ellipse at 50% 45%,transparent 45%,rgba(0,0,0,.65) 100%)}
 #flash{position:fixed;inset:0;z-index:60;pointer-events:none;opacity:0;background:radial-gradient(circle at 50% 42%,rgba(190,250,255,.55),rgba(60,200,255,.12) 40%,transparent 70%)}
 #tag{position:fixed;top:6px;right:10px;z-index:70;font:10px var(--mono);letter-spacing:3px;color:rgba(95,244,255,.45)}
 
 /* ---- 1920x1080 stage, scaled to fit ---- */
 #stage{position:absolute;left:0;top:0;width:1920px;height:1080px;transform-origin:0 0;z-index:5}
-.panel{position:absolute;background:linear-gradient(160deg,rgba(10,40,64,.42),rgba(2,14,26,.28));
-  border:1px solid var(--line);backdrop-filter:blur(3px);
+.panel{position:absolute;background:linear-gradient(160deg,rgba(8,34,56,.62),rgba(2,13,25,.52));
+  border:1px solid var(--line);
   box-shadow:inset 0 0 30px rgba(40,200,255,.06),0 0 18px rgba(30,180,255,.05)}
-.panel::before,.panel::after{content:"";position:absolute;width:16px;height:16px;border:2px solid var(--c);pointer-events:none;filter:drop-shadow(0 0 4px var(--c))}
+.panel::before,.panel::after{content:"";position:absolute;width:16px;height:16px;border:2px solid var(--c);pointer-events:none;box-shadow:0 0 5px rgba(95,244,255,.45)}
 .panel::before{left:-2px;top:-2px;border-right:none;border-bottom:none}
 .panel::after{right:-2px;bottom:-2px;border-left:none;border-top:none}
 .panel .hd{display:flex;align-items:center;gap:10px;height:30px;padding:0 14px;border-bottom:1px solid rgba(95,244,255,.14);
@@ -42,7 +40,7 @@ body.jolt .panel{animation:jolt .5s}
 #clock .body{display:flex;align-items:center;gap:22px;padding:14px 18px}
 #clock svg{flex:none}
 #clock .t{font:300 64px/1 var(--mono);color:#e8fdff;letter-spacing:2px;text-shadow:0 0 12px rgba(95,244,255,.8),0 0 30px rgba(30,160,255,.5)}
-#clock .t span{animation:blink 1s steps(1) infinite}
+#clock .t .colon{animation:blink 1s steps(1) infinite}
 #clock .d{margin-top:8px;font:14px var(--mono);color:var(--c);letter-spacing:3px}
 #clock .w{margin-top:6px;font-size:13px;color:var(--dim);letter-spacing:2px}
 
@@ -216,8 +214,8 @@ body:has(#newsDialog[open]) #news ul{animation-play-state:paused}
 #projectActions button{padding:6px 13px;border:0;background:none;color:var(--c2);font:12px var(--sans);white-space:nowrap;cursor:pointer}
 #projectActions button+button{border-left:1px solid rgba(95,244,255,.18)}
 #projectActions button:is(:hover,:focus-visible){background:rgba(95,244,255,.13);color:#effdff}
-.proj{position:absolute;width:156px;margin-left:-78px;margin-top:-22px;padding:6px 10px 6px 26px;border:1px solid var(--line);
-  background:rgba(3,20,36,.72);font:12.5px var(--mono);color:#e8fdff;text-align:left;cursor:pointer;transition:border-color .2s,box-shadow .2s;z-index:6}
+.proj{position:absolute;left:0;top:0;width:156px;margin-left:-78px;margin-top:-22px;padding:6px 10px 6px 26px;border:1px solid var(--line);
+  background:rgba(3,20,36,.76);font:12.5px var(--mono);color:#e8fdff;text-align:left;cursor:pointer;transition:border-color .2s,box-shadow .2s;z-index:6}
 .proj::before{content:"";position:absolute;left:9px;top:12px;width:8px;height:8px;border:1px solid var(--c);transform:rotate(45deg);box-shadow:0 0 6px var(--c)}
 .proj span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .proj .pi{font-size:10px;color:var(--c2);letter-spacing:1px}

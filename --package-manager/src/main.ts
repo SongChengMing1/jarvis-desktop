@@ -5,15 +5,26 @@ import { setupChat } from './chat';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { setupHorizon } from './horizon';
+import {
+  bgDpr,
+  coreDpr,
+  effectiveVisibility,
+  metricPollInterval,
+  normalizeVisibility,
+  shouldRenderFrame,
+  targetFrameIntervalMs,
+  type HudVisibility,
+  type MetricSource,
+} from './hudPerf';
 
 (() => {
 'use strict';
 const $ = s => document.querySelector(s);
 const TAU = Math.PI * 2;
-const DPR = () => Math.min(window.devicePixelRatio || 1, 2);
 const rand = (a, b) => a + Math.random() * (b - a);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const nativeWindows = isTauri() && /Windows/i.test(navigator.userAgent);
+let currentVisibility: HudVisibility = 'active';
 
 document.addEventListener('contextmenu', event => {
   if (event.target instanceof HTMLElement && event.target.matches('input, textarea, [contenteditable="true"]')) return;
@@ -52,20 +63,53 @@ function toast(msg, sub = 'J.A.R.V.I.S') {
 })();
 
 /* ---------- 背景：六边形网格 + 尘埃 + 扫描带 ---------- */
-const bg = $('#bg'), bgx = bg.getContext('2d');
-let hexCache = null, dust = [];
+const bg = $('#bg'), bgx = bg.getContext('2d', { alpha: false });
+const DUST_COUNT = 64;
+const DUST_COLORS = [
+  'rgba(150,240,255,.16)',
+  'rgba(150,240,255,.30)',
+  'rgba(150,240,255,.42)',
+  'rgba(150,240,255,.54)',
+];
+const dustBucketsX = DUST_COLORS.map(() => new Float32Array(DUST_COUNT));
+const dustBucketsY = DUST_COLORS.map(() => new Float32Array(DUST_COUNT));
+const dustBucketsS = DUST_COLORS.map(() => new Float32Array(DUST_COUNT));
+const dustCounts = new Int32Array(DUST_COLORS.length);
+const scanStrip = (() => {
+  const c = document.createElement('canvas');
+  c.width = 1; c.height = 125;
+  const x = c.getContext('2d');
+  const g = x.createLinearGradient(0, 0, 0, 124);
+  g.addColorStop(0, 'rgba(95,244,255,0)');
+  g.addColorStop(1, 'rgba(95,244,255,.06)');
+  x.fillStyle = g; x.fillRect(0, 0, 1, 124);
+  x.fillStyle = 'rgba(160,250,255,.12)'; x.fillRect(0, 123, 1, 1);
+  return c;
+})();
+let hexCache = null, bgBoostGrad = null, dust = [];
 function resizeBg() {
-  const d = DPR();
-  bg.width = innerWidth * d; bg.height = innerHeight * d;
+  const d = bgDpr();
+  const W = innerWidth, H = innerHeight;
+  bg.width = Math.max(1, Math.round(W * d));
+  bg.height = Math.max(1, Math.round(H * d));
   bgx.setTransform(d, 0, 0, d, 0, 0);
-  // 缓存六边形网格
+  // 预烘焙底色、基础辉光与六边形网格
   hexCache = document.createElement('canvas');
   hexCache.width = bg.width; hexCache.height = bg.height;
-  const h = hexCache.getContext('2d'); h.setTransform(d, 0, 0, d, 0, 0);
+  const h = hexCache.getContext('2d', { alpha: false });
+  h.setTransform(d, 0, 0, d, 0, 0);
+  h.fillStyle = '#02060d';
+  h.fillRect(0, 0, W, H);
+  const baseGlow = h.createRadialGradient(W / 2, H * .42, 0, W / 2, H * .42, H * .8);
+  baseGlow.addColorStop(0, 'rgba(20,110,170,.22)');
+  baseGlow.addColorStop(.5, 'rgba(6,30,60,.15)');
+  baseGlow.addColorStop(1, 'rgba(0,0,0,0)');
+  h.fillStyle = baseGlow;
+  h.fillRect(0, 0, W, H);
   const R = 26 * Math.max(scale, .6), w = Math.sqrt(3) * R;
-  const cx = innerWidth / 2, cy = innerHeight * .42, maxD = Math.hypot(cx, cy);
-  for (let row = -1; row * R * 1.5 < innerHeight + R; row++) {
-    for (let col = -1; col * w < innerWidth + w; col++) {
+  const cx = W / 2, cy = H * .42, maxD = Math.hypot(cx, cy);
+  for (let row = -1; row * R * 1.5 < H + R; row++) {
+    for (let col = -1; col * w < W + w; col++) {
       const x = col * w + (row & 1 ? w / 2 : 0), y = row * R * 1.5;
       const dd = Math.hypot(x - cx, y - cy) / maxD;
       const a = .02 + .1 * Math.pow(1 - dd, 2) + (Math.random() < .03 ? .1 : 0);
@@ -76,32 +120,44 @@ function resizeBg() {
       if (Math.random() < .015) { h.fillStyle = 'rgba(80,220,255,.05)'; h.fill(); }
     }
   }
-  dust = Array.from({ length: 90 }, () => ({ x: rand(0, innerWidth), y: rand(0, innerHeight), v: rand(4, 18), s: rand(.5, 1.8), p: rand(0, TAU) }));
+  bgBoostGrad = bgx.createRadialGradient(W / 2, H * .42, 0, W / 2, H * .42, H * .8);
+  bgBoostGrad.addColorStop(0, 'rgba(20,110,170,.24)');
+  bgBoostGrad.addColorStop(.5, 'rgba(6,30,60,.08)');
+  bgBoostGrad.addColorStop(1, 'rgba(0,0,0,0)');
+  dust = Array.from({ length: DUST_COUNT }, () => ({ x: rand(0, W), y: rand(0, H), v: rand(4, 18), s: rand(.5, 1.8), p: rand(0, TAU) }));
 }
 function drawBg(t, dt) {
   const W = innerWidth, H = innerHeight;
-  bgx.setTransform(1, 0, 0, 1, 0, 0);
-  bgx.fillStyle = '#02060d'; bgx.fillRect(0, 0, bg.width, bg.height);
-  bgx.setTransform(DPR(), 0, 0, DPR(), 0, 0);
-  // 中央辉光
-  const g = bgx.createRadialGradient(W / 2, H * .42, 0, W / 2, H * .42, H * .8);
-  g.addColorStop(0, `rgba(20,110,170,${.22 + .1 * core.boost})`); g.addColorStop(.5, 'rgba(6,30,60,.15)'); g.addColorStop(1, 'rgba(0,0,0,0)');
-  bgx.fillStyle = g; bgx.fillRect(0, 0, W, H);
-  bgx.globalAlpha = .9 + .1 * Math.sin(t * 3);
+  if (!hexCache || W <= 0 || H <= 0) return;
   bgx.drawImage(hexCache, 0, 0, W, H);
-  bgx.globalAlpha = 1;
-  // 扫描带
+  // 仅在核心激活/思考时叠加动态中央辉光
+  if (core.boost > .02 && bgBoostGrad) {
+    bgx.globalAlpha = Math.min(1, core.boost * .45);
+    bgx.fillStyle = bgBoostGrad;
+    bgx.fillRect(0, 0, W, H);
+    bgx.globalAlpha = 1;
+  }
+  if (currentVisibility === 'throttled') return;
+  // 扫描带（复用离屏渐变条，零每帧对象分配）
   const sy = (t * 60) % (H + 300) - 150;
-  const sg = bgx.createLinearGradient(0, sy - 120, 0, sy + 4);
-  sg.addColorStop(0, 'rgba(95,244,255,0)'); sg.addColorStop(1, 'rgba(95,244,255,.06)');
-  bgx.fillStyle = sg; bgx.fillRect(0, sy - 120, W, 124);
-  bgx.fillStyle = 'rgba(160,250,255,.12)'; bgx.fillRect(0, sy + 3, W, 1);
-  // 尘埃
+  bgx.drawImage(scanStrip, 0, sy - 120, W, 125);
+  // 尘埃分桶批量绘制（仅 4 次 fillStyle 切换）
+  dustCounts.fill(0);
   for (const p of dust) {
     p.y -= p.v * dt; p.x += Math.sin(t + p.p) * 6 * dt;
     if (p.y < -5) { p.y = H + 5; p.x = rand(0, W); }
-    bgx.fillStyle = `rgba(150,240,255,${.25 + .25 * Math.sin(t * 2 + p.p)})`;
-    bgx.fillRect(p.x, p.y, p.s, p.s);
+    const b = clamp(Math.floor((.5 + .5 * Math.sin(t * 2 + p.p)) * DUST_COLORS.length), 0, DUST_COLORS.length - 1);
+    const idx = dustCounts[b]++;
+    dustBucketsX[b][idx] = p.x;
+    dustBucketsY[b][idx] = p.y;
+    dustBucketsS[b][idx] = p.s;
+  }
+  for (let b = 0; b < DUST_COLORS.length; b++) {
+    const count = dustCounts[b];
+    if (!count) continue;
+    bgx.fillStyle = DUST_COLORS[b];
+    const xs = dustBucketsX[b], ys = dustBucketsY[b], ss = dustBucketsS[b];
+    for (let i = 0; i < count; i++) bgx.fillRect(xs[i], ys[i], ss[i], ss[i]);
   }
 }
 
@@ -113,25 +169,45 @@ const clkRing = $('#clkRing');
     const a = i / 60 * TAU - Math.PI / 2, L = i % 5 ? 4 : 9;
     s += `<line x1="${70 + 60 * Math.cos(a)}" y1="${70 + 60 * Math.sin(a)}" x2="${70 + (60 - L) * Math.cos(a)}" y2="${70 + (60 - L) * Math.sin(a)}" stroke="rgba(95,244,255,${i % 5 ? .35 : .9})" stroke-width="${i % 5 ? 1 : 1.6}"/>`;
   }
-  s += '<circle id="secArc" cx="70" cy="70" r="44" fill="none" stroke="#5ff4ff" stroke-width="3" stroke-dasharray="276.46" stroke-dashoffset="276.46" transform="rotate(-90 70 70)" style="filter:drop-shadow(0 0 4px #5ff4ff)"/>';
+  s += '<circle id="secArcGlow" cx="70" cy="70" r="44" fill="none" stroke="rgba(95,244,255,.24)" stroke-width="7" stroke-dasharray="276.46" stroke-dashoffset="276.46" transform="rotate(-90 70 70)"/>';
+  s += '<circle id="secArc" cx="70" cy="70" r="44" fill="none" stroke="#5ff4ff" stroke-width="3" stroke-dasharray="276.46" stroke-dashoffset="276.46" transform="rotate(-90 70 70)"/>';
   s += '<circle cx="70" cy="70" r="36" fill="none" stroke="rgba(95,244,255,.2)" stroke-dasharray="2 4"/>';
-  s += '<g id="secHand"><polygon points="70,8 66,16 74,16" fill="#fff" style="filter:drop-shadow(0 0 4px #5ff4ff)"/></g>';
+  s += '<g id="secHand"><polygon points="70,8 66,16 74,16" fill="#fff"/></g>';
   s += '<text id="secTxt" x="70" y="76" text-anchor="middle" fill="#fff" font-family="Consolas,monospace" font-size="20">00</text>';
   s += '<text x="70" y="94" text-anchor="middle" fill="#5ff4ff" font-family="Consolas,monospace" font-size="8" letter-spacing="2">SEC</text>';
   clkRing.innerHTML = s;
+  $('#clkT').innerHTML = '<span id="clkH">00</span><span class="colon">:</span><span id="clkM">00</span>';
 })();
+const clkH = $('#clkH'), clkM = $('#clkM'), clkD = $('#clkD'), clkW = $('#clkW');
+const secTxt = $('#secTxt'), secArc = $('#secArc'), secArcGlow = $('#secArcGlow'), secHand = $('#secHand');
+let lastClockMinute = '', lastClockDay = '', lastClockSec = -1;
 const WEEK = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
 function tickClock() {
   const n = new Date(), p = v => String(v).padStart(2, '0');
-  const sec = n.getSeconds() + n.getMilliseconds() / 1000;
-  $('#clkT').innerHTML = `${p(n.getHours())}<span>:</span>${p(n.getMinutes())}`;
-  $('#clkD').textContent = `${n.getFullYear()}.${p(n.getMonth() + 1)}.${p(n.getDate())}`;
-  const start = new Date(n.getFullYear(), 0, 1);
-  const wk = Math.ceil(((Number(n) - Number(start)) / 864e5 + start.getDay() + 1) / 7);
-  $('#clkW').textContent = `${WEEK[n.getDay()]} · 第 ${wk} 周 · DAY ${Math.floor((Number(n) - Number(start)) / 864e5) + 1}`;
-  $('#secTxt').textContent = p(n.getSeconds());
-  $('#secArc').setAttribute('stroke-dashoffset', 276.46 * (1 - sec / 60));
-  $('#secHand').setAttribute('transform', `rotate(${sec * 6} 70 70)`);
+  const hours = n.getHours(), minutes = n.getMinutes(), seconds = n.getSeconds();
+  const minKey = `${hours}:${minutes}`;
+  if (minKey !== lastClockMinute) {
+    lastClockMinute = minKey;
+    clkH.textContent = p(hours);
+    clkM.textContent = p(minutes);
+  }
+  const dayKey = `${n.getFullYear()}-${n.getMonth()}-${n.getDate()}`;
+  if (dayKey !== lastClockDay) {
+    lastClockDay = dayKey;
+    clkD.textContent = `${n.getFullYear()}.${p(n.getMonth() + 1)}.${p(n.getDate())}`;
+    const start = new Date(n.getFullYear(), 0, 1);
+    const wk = Math.ceil(((Number(n) - Number(start)) / 864e5 + start.getDay() + 1) / 7);
+    clkW.textContent = `${WEEK[n.getDay()]} · 第 ${wk} 周 · DAY ${Math.floor((Number(n) - Number(start)) / 864e5) + 1}`;
+  }
+  if (seconds !== lastClockSec) {
+    lastClockSec = seconds;
+    secTxt.textContent = p(seconds);
+  }
+  const sec = seconds + n.getMilliseconds() / 1000;
+  const offset = (276.46 * (1 - sec / 60)).toFixed(2);
+  secArc.setAttribute('stroke-dashoffset', offset);
+  secArcGlow.setAttribute('stroke-dashoffset', offset);
+  secHand.setAttribute('transform', `rotate(${(sec * 6).toFixed(1)} 70 70)`);
 }
 
 /* ---------- 2 系统状态 ---------- */
@@ -141,17 +217,20 @@ interface StatItem {
   lb: string;
   v: number;
   t: number | null;
+  rendered: number;
+  hot: boolean;
   sub: (s: StatItem) => string;
   el?: HTMLElement;
   arc?: HTMLElement;
+  arcGlow?: HTMLElement;
   nd?: HTMLElement;
   val?: HTMLElement;
   subEl?: HTMLElement;
 }
 const stats: StatItem[] = [
-  { k: 'cpu', lb: 'CPU', v: 24, t: 24, sub: () => '16 核 · 24 线程' },
-  { k: 'mem', lb: 'MEMORY', v: 48, t: 48, sub: s => `${(s.v / 100 * 32).toFixed(1)} / 32 GiB` },
-  { k: 'gpu', lb: 'GPU', v: 35, t: 35, sub: () => 'RTX 4080' },
+  { k: 'cpu', lb: 'CPU', v: 24, t: 24, rendered: -1, hot: false, sub: () => '16 核 · 24 线程' },
+  { k: 'mem', lb: 'MEMORY', v: 48, t: 48, rendered: -1, hot: false, sub: s => `${(s.v / 100 * 32).toFixed(1)} / 32 GiB` },
+  { k: 'gpu', lb: 'GPU', v: 35, t: 35, rendered: -1, hot: false, sub: () => 'RTX 4080' },
 ];
 (function buildGauges() {
   $('#gauges').innerHTML = stats.map(s => {
@@ -164,16 +243,18 @@ const stats: StatItem[] = [
       <svg width="140" height="120" viewBox="0 0 140 130">
         ${ticks}
         <circle cx="70" cy="70" r="${R_G}" fill="none" stroke="rgba(95,244,255,.12)" stroke-width="7" stroke-dasharray="${C_G * .75} ${C_G}" transform="rotate(135 70 70)"/>
-        <circle class="arc" cx="70" cy="70" r="${R_G}" fill="none" stroke="#5ff4ff" stroke-width="7" stroke-dasharray="0 ${C_G}" transform="rotate(135 70 70)" style="filter:drop-shadow(0 0 5px #5ff4ff)"/>
+        <circle class="arcGlow" cx="70" cy="70" r="${R_G}" fill="none" stroke="rgba(95,244,255,.22)" stroke-width="11" stroke-dasharray="0 ${C_G}" transform="rotate(135 70 70)"/>
+        <circle class="arc" cx="70" cy="70" r="${R_G}" fill="none" stroke="#5ff4ff" stroke-width="7" stroke-dasharray="0 ${C_G}" transform="rotate(135 70 70)"/>
         <circle cx="70" cy="70" r="42" fill="none" stroke="rgba(95,244,255,.25)" stroke-dasharray="1 3"/>
-        <g class="nd"><circle cx="70" cy="18" r="3" fill="#fff"/></g>
+        <g class="nd"><circle cx="70" cy="${70 - R_G}" r="3" fill="#fff"/></g>
       </svg>
       <div class="val">0<small>%</small></div><div class="lb">${s.lb}</div><div class="sub"></div>
     </div>`;
   }).join('');
   stats.forEach(s => {
     const el = $('#g-' + s.k);
-    s.el = el; s.arc = el.querySelector('.arc'); s.nd = el.querySelector('.nd'); s.val = el.querySelector('.val'); s.subEl = el.querySelector('.sub');
+    s.el = el; s.arc = el.querySelector('.arc'); s.arcGlow = el.querySelector('.arcGlow');
+    s.nd = el.querySelector('.nd'); s.val = el.querySelector('.val'); s.subEl = el.querySelector('.sub');
   });
 })();
 interface SystemMetrics {
@@ -225,7 +306,7 @@ function showGpuMetrics(data: GpuMetrics | null) {
 
 // Keep one request in flight per source. A late reply from a previous
 // visibility period must not update the gauges or restart an old timer.
-function metricPoller<T>(command: string, show: (data: T | null, first: boolean) => void,
+function metricPoller<T>(source: MetricSource, command: string, show: (data: T | null, first: boolean) => void,
   retrySlowly?: (data: T | null) => boolean) {
   let timer: number;
   let generation = 0;
@@ -244,8 +325,9 @@ function metricPoller<T>(command: string, show: (data: T | null, first: boolean)
       return;
     }
     show(data, first);
-    const retry = retrySlowly?.(data);
-    timer = window.setTimeout(() => void poll(!!retry), retry ? 30000 : 1000);
+    const retry = !!retrySlowly?.(data);
+    const delay = metricPollInterval(source, currentVisibility, retry);
+    timer = window.setTimeout(() => void poll(retry), delay);
   }
 
   return (active: boolean) => {
@@ -257,28 +339,38 @@ function metricPoller<T>(command: string, show: (data: T | null, first: boolean)
   };
 }
 
-const pollSystem = metricPoller<SystemMetrics>('get_system_metrics', showSystemMetrics);
-const pollGpu = metricPoller<GpuMetrics>('get_gpu_metrics', showGpuMetrics, data => !data?.available);
+const pollSystem = metricPoller<SystemMetrics>('system', 'get_system_metrics', showSystemMetrics);
+const pollGpu = metricPoller<GpuMetrics>('gpu', 'get_gpu_metrics', showGpuMetrics, data => !data?.available);
 
 let nextStatsUpdate = 1.2;
 function drawStats(dt) {
   if (!nativeWindows && animationTime >= nextStatsUpdate) {
-    nextStatsUpdate += 1.2;
+    nextStatsUpdate = animationTime + 1.2;
     for (const s of stats) {
       s.t = clamp(s.t + rand(-9, 9) + (core.state === 'thinking' ? 12 : 0), 6, 97);
     }
   }
   for (const s of stats) {
-    s.v += ((s.t ?? 0) - s.v) * Math.min(1, dt * 2.5);
+    const target = s.t ?? 0;
+    const diff = target - s.v;
+    if (Math.abs(diff) < .05) s.v = target;
+    else s.v += diff * Math.min(1, dt * 2.5);
+    const hot = s.v > 85;
+    if (Math.abs(s.v - s.rendered) < .08 && hot === s.hot) continue;
+    s.rendered = s.v;
     const f = s.v / 100;
-    s.arc.setAttribute('stroke-dasharray', `${C_G * .75 * f} ${C_G}`);
-    s.nd.setAttribute('transform', `rotate(${-135 + 270 * f} 70 70)`);
-    const ndChild = s.nd.firstElementChild;
-    if (ndChild) ndChild.setAttribute('cy', String(70 - R_G));
+    const dash = `${(C_G * .75 * f).toFixed(2)} ${C_G.toFixed(2)}`;
+    s.arc.setAttribute('stroke-dasharray', dash);
+    s.arcGlow.setAttribute('stroke-dasharray', dash);
+    s.nd.setAttribute('transform', `rotate(${(-135 + 270 * f).toFixed(1)} 70 70)`);
     const valChild = s.val.firstChild;
     if (!nativeWindows && valChild && valChild.nodeType === Node.TEXT_NODE) valChild.nodeValue = String(Math.round(s.v));
-    s.el.classList.toggle('hot', s.v > 85);
-    s.arc.setAttribute('stroke', s.v > 85 ? '#ffb648' : '#5ff4ff');
+    if (hot !== s.hot) {
+      s.hot = hot;
+      s.el.classList.toggle('hot', hot);
+      s.arc.setAttribute('stroke', hot ? '#ffb648' : '#5ff4ff');
+      s.arcGlow.setAttribute('stroke', hot ? 'rgba(255,182,72,.26)' : 'rgba(95,244,255,.22)');
+    }
     if (!nativeWindows) s.subEl.textContent = s.sub(s);
   }
 }
@@ -294,24 +386,100 @@ addEventListener('drop', preventFileNavigation);
 const coreCv = $('#core'), cx2 = coreCv.getContext('2d');
 const CS = 800;
 const core = { state: 'idle', hover: false, boost: 0, rot: 0, act: 0, waves: [], think: 0 };
-function resizeCore() {
-  const d = DPR() * Math.max(scale, .5);
-  coreCv.width = CS * d; coreCv.height = CS * d;
-  cx2.setTransform(d, 0, 0, d, 0, 0);
-}
-const SPH = (() => { // 斐波那契球
-  const N = 520, pts = [];
-  for (let i = 0; i < N; i++) {
-    const y = 1 - (i / (N - 1)) * 2, r = Math.sqrt(1 - y * y), th = i * 2.39996;
-    pts.push([Math.cos(th) * r, y, Math.sin(th) * r, Math.random()]);
-  }
-  return pts;
-})();
 const hasConic = typeof cx2.createConicGradient === 'function';
 function ring(c, r, a0, a1, w, a, col = '95,244,255') {
   c.strokeStyle = `rgba(${col},${a})`; c.lineWidth = w;
   c.beginPath(); c.arc(0, 0, r, a0, a1); c.stroke();
 }
+function makeCoreLayer(d: number, draw: (c: CanvasRenderingContext2D) => void) {
+  const cv = document.createElement('canvas');
+  cv.width = Math.max(1, Math.round(CS * d));
+  cv.height = Math.max(1, Math.round(CS * d));
+  const c = cv.getContext('2d');
+  c.setTransform(d, 0, 0, d, 0, 0);
+  c.translate(CS / 2, CS / 2);
+  draw(c);
+  return cv;
+}
+let tickRingCache = null, segRingCache = null, reactorRingCache = null, radarCache = null;
+let coreOuterGlow = null, coreCenterGlow = null;
+function resizeCore() {
+  const d = coreDpr(window.devicePixelRatio, scale);
+  coreCv.width = Math.max(1, Math.round(CS * d));
+  coreCv.height = Math.max(1, Math.round(CS * d));
+  cx2.setTransform(d, 0, 0, d, 0, 0);
+
+  // 预渲染刚性旋转的刻度环、分段环、反应堆内环和雷达扇区
+  tickRingCache = makeCoreLayer(d, c => {
+    for (let i = 0; i < 180; i++) {
+      const a = i / 180 * TAU, big = i % 15 === 0, L = big ? 14 : i % 5 ? 4 : 8;
+      c.strokeStyle = `rgba(95,244,255,${big ? .9 : .35})`; c.lineWidth = big ? 2 : 1;
+      c.beginPath(); c.moveTo(372 * Math.cos(a), 372 * Math.sin(a)); c.lineTo((372 - L) * Math.cos(a), (372 - L) * Math.sin(a)); c.stroke();
+    }
+    c.fillStyle = 'rgba(168,246,255,.7)'; c.font = '10px Consolas,monospace'; c.textAlign = 'center';
+    for (let i = 0; i < 12; i++) {
+      const a = i / 12 * TAU;
+      c.save(); c.rotate(a); c.fillText(String(i * 30).padStart(3, '0'), 0, -346); c.restore();
+    }
+    ring(c, 378, 0, TAU, 1, .25);
+  });
+
+  segRingCache = makeCoreLayer(d, c => {
+    for (let i = 0; i < 48; i++) {
+      const a = i / 48 * TAU;
+      ring(c, 305, a, a + TAU / 48 * .6, 8, i % 6 === 0 ? .55 : .14);
+    }
+  });
+
+  reactorRingCache = makeCoreLayer(d, c => {
+    for (let i = 0; i < 10; i++) {
+      const a = i / 10 * TAU;
+      ring(c, 78, a, a + TAU / 10 * .72, 16, .34);
+      ring(c, 78, a, a + TAU / 10 * .72, 2, .8);
+    }
+    ring(c, 96, 0, TAU, 2, .7);
+    ring(c, 58, 0, TAU, 1.5, .9);
+  });
+
+  radarCache = hasConic ? makeCoreLayer(d, c => {
+    const cg = c.createConicGradient(0, 0, 0);
+    cg.addColorStop(0, 'rgba(95,244,255,.22)');
+    cg.addColorStop(.08, 'rgba(95,244,255,0)');
+    cg.addColorStop(1, 'rgba(95,244,255,0)');
+    c.fillStyle = cg; c.beginPath(); c.arc(0, 0, 355, 0, TAU); c.fill();
+  }) : null;
+
+  coreOuterGlow = cx2.createRadialGradient(0, 0, 40, 0, 0, 380);
+  coreOuterGlow.addColorStop(0, 'rgba(80,220,255,.26)');
+  coreOuterGlow.addColorStop(.35, 'rgba(30,140,220,.08)');
+  coreOuterGlow.addColorStop(1, 'rgba(0,0,0,0)');
+
+  coreCenterGlow = cx2.createRadialGradient(0, 0, 0, 0, 0, 120);
+  coreCenterGlow.addColorStop(0, 'rgba(255,255,255,.95)');
+  coreCenterGlow.addColorStop(.18, 'rgba(170,250,255,.85)');
+  coreCenterGlow.addColorStop(.45, 'rgba(60,200,255,.32)');
+  coreCenterGlow.addColorStop(1, 'rgba(0,80,160,0)');
+}
+const SPH_COUNT = 320;
+const SPH = (() => { // 斐波那契球
+  const pts = [];
+  for (let i = 0; i < SPH_COUNT; i++) {
+    const y = 1 - (i / (SPH_COUNT - 1)) * 2, r = Math.sqrt(1 - y * y), th = i * 2.39996;
+    pts.push([Math.cos(th) * r, y, Math.sin(th) * r, Math.random()]);
+  }
+  return pts;
+})();
+const SPH_COLORS = [
+  'rgba(95,244,255,.22)',
+  'rgba(95,244,255,.42)',
+  'rgba(95,244,255,.64)',
+  'rgba(95,244,255,.84)',
+  'rgba(255,255,255,.78)',
+];
+const sphBx = SPH_COLORS.map(() => new Float32Array(SPH_COUNT));
+const sphBy = SPH_COLORS.map(() => new Float32Array(SPH_COUNT));
+const sphBs = SPH_COLORS.map(() => new Float32Array(SPH_COUNT));
+const sphCounts = new Int32Array(SPH_COLORS.length);
 function setCoreState(s) {
   core.state = s;
   $('#coreState').textContent = { idle: 'STANDBY 待命', thinking: 'PROCESSING 思考中…', active: 'ENGAGED 激活' }[s];
@@ -330,6 +498,7 @@ function activate() {
   setTimeout(() => { if (core.state === 'active') setCoreState('idle'); }, 1600);
 }
 function drawCore(t, dt) {
+  if (!tickRingCache || !segRingCache || !reactorRingCache) return;
   const c = cx2;
   const target = core.state === 'thinking' ? 2.2 : core.state === 'active' ? 1.6 : core.hover ? 1 : 0;
   core.boost += (target - core.boost) * Math.min(1, dt * 3);
@@ -344,44 +513,36 @@ function drawCore(t, dt) {
   const breathe = 1 + Math.sin(t * 2) * .015 + A * .06;
   c.scale(breathe, breathe);
 
-  // 外层辉光
-  const glow = c.createRadialGradient(0, 0, 40, 0, 0, 380);
-  glow.addColorStop(0, `rgba(80,220,255,${.18 + B * .08 + A * .3})`); glow.addColorStop(.35, 'rgba(30,140,220,.06)'); glow.addColorStop(1, 'rgba(0,0,0,0)');
-  c.fillStyle = glow; c.beginPath(); c.arc(0, 0, 380, 0, TAU); c.fill();
+  // 外层辉光（复用缓存渐变）
+  c.globalAlpha = clamp(.72 + B * .15 + A * .5, 0, 1);
+  c.fillStyle = coreOuterGlow; c.beginPath(); c.arc(0, 0, 380, 0, TAU); c.fill();
+  c.globalAlpha = 1;
 
   // 项目轨道椭圆
   c.save(); c.setLineDash([2, 8]); c.strokeStyle = 'rgba(95,244,255,.22)'; c.lineWidth = 1;
   c.beginPath(); c.ellipse(0, 0, ORX / breathe, ORY / breathe, 0, 0, TAU); c.stroke(); c.restore();
 
-  // 雷达扫描扇区
-  if (hasConic) {
-    const cg = c.createConicGradient(R * .5, 0, 0);
-    cg.addColorStop(0, `rgba(95,244,255,${.16 + B * .08})`); cg.addColorStop(.08, 'rgba(95,244,255,0)'); cg.addColorStop(1, 'rgba(95,244,255,0)');
-    c.fillStyle = cg; c.beginPath(); c.arc(0, 0, 355, 0, TAU); c.fill();
+  // 雷达扫描扇区（离屏缓存旋转）
+  if (radarCache) {
+    c.save(); c.rotate(R * .5);
+    c.globalAlpha = clamp(.75 + B * .2, 0, 1);
+    c.drawImage(radarCache, -CS / 2, -CS / 2, CS, CS);
+    c.restore();
   }
 
-  // 刻度环 r=372
+  // 刻度环 r=372（离屏缓存旋转）
   c.save(); c.rotate(R * .04);
-  for (let i = 0; i < 180; i++) {
-    const a = i / 180 * TAU, big = i % 15 === 0, L = big ? 14 : i % 5 ? 4 : 8;
-    c.strokeStyle = `rgba(95,244,255,${big ? .9 : .35})`; c.lineWidth = big ? 2 : 1;
-    c.beginPath(); c.moveTo(372 * Math.cos(a), 372 * Math.sin(a)); c.lineTo((372 - L) * Math.cos(a), (372 - L) * Math.sin(a)); c.stroke();
-  }
-  c.fillStyle = 'rgba(168,246,255,.7)'; c.font = '10px Consolas,monospace'; c.textAlign = 'center';
-  for (let i = 0; i < 12; i++) {
-    const a = i / 12 * TAU;
-    c.save(); c.rotate(a); c.fillText(String(i * 30).padStart(3, '0'), 0, -346); c.restore();
-  }
+  c.drawImage(tickRingCache, -CS / 2, -CS / 2, CS, CS);
   c.restore();
-  ring(c, 378, 0, TAU, 1, .25);
 
   // 亮弧 r=330
   ring(c, 330, 0, TAU, 1, .18);
   for (let i = 0; i < 4; i++) { const a = R * .3 + i * TAU / 4; ring(c, 330, a, a + .35, 6, .12); ring(c, 330, a, a + .35, 2, .9); }
 
-  // 分段环 r=305 (反向)
+  // 分段环 r=305 (反向，离屏缓存旋转)
   c.save(); c.rotate(-R * .2);
-  for (let i = 0; i < 48; i++) { const a = i / 48 * TAU; ring(c, 305, a, a + TAU / 48 * .6, 8, (i % 6 === 0 ? .55 : .14) + B * .05); }
+  c.globalAlpha = clamp(.92 + B * .08, 0, 1);
+  c.drawImage(segRingCache, -CS / 2, -CS / 2, CS, CS);
   c.restore();
 
   // 虚线环 r=280
@@ -400,33 +561,42 @@ function drawCore(t, dt) {
   c.restore();
   c.save(); c.rotate(R * .5); c.setLineDash([24, 10, 4, 10]); ring(c, 205, 0, TAU, 1.5, .4); c.setLineDash([]); c.restore();
 
-  // 粒子球 r=165
+  // 粒子球 r=165（5 桶批量绘制，零每帧字符串分配）
   const sr = 165 * (1 + Math.sin(t * 6) * .03 * B + A * .35);
   const ay = R * .35, ax = .45 + Math.sin(t * .3) * .2;
   const cyA = Math.cos(ay), syA = Math.sin(ay), cxA = Math.cos(ax), sxA = Math.sin(ax);
-  for (const p of SPH) {
-    let x = p[0], y = p[1], z = p[2];
-    const j = B > 1.5 ? (Math.sin(t * 20 + p[3] * 50) * .04) : 0;
-    let x1 = x * cyA - z * syA, z1 = x * syA + z * cyA;
-    let y1 = y * cxA - z1 * sxA, z2 = y * sxA + z1 * cxA;
+  sphCounts.fill(0);
+  const jittering = B > 1.5;
+  for (let i = 0; i < SPH_COUNT; i++) {
+    const p = SPH[i];
+    const x = p[0], y = p[1], z = p[2];
+    const j = jittering ? (Math.sin(t * 20 + p[3] * 50) * .04) : 0;
+    const x1 = x * cyA - z * syA, z1 = x * syA + z * cyA;
+    const y1 = y * cxA - z1 * sxA, z2 = y * sxA + z1 * cxA;
     const k = 600 / (600 + z2 * sr) * (1 + j);
-    const px = x1 * sr * k, py = y1 * sr * k, dep = (1 - z2) / 2;
-    const al = .15 + dep * .7, sz = .8 + dep * 1.8;
-    c.fillStyle = p[3] > .93 ? `rgba(255,255,255,${al})` : `rgba(95,244,255,${al})`;
-    c.fillRect(px - sz / 2, py - sz / 2, sz, sz);
+    const dep = (1 - z2) * .5;
+    const sz = .8 + dep * 1.8;
+    const b = p[3] > .93 ? 4 : clamp((dep * 4) | 0, 0, 3);
+    const idx = sphCounts[b]++;
+    sphBx[b][idx] = x1 * sr * k - sz * .5;
+    sphBy[b][idx] = y1 * sr * k - sz * .5;
+    sphBs[b][idx] = sz;
+  }
+  for (let b = 0; b < SPH_COLORS.length; b++) {
+    const count = sphCounts[b];
+    if (!count) continue;
+    c.fillStyle = SPH_COLORS[b];
+    const xs = sphBx[b], ys = sphBy[b], ss = sphBs[b];
+    for (let i = 0; i < count; i++) c.fillRect(xs[i], ys[i], ss[i], ss[i]);
   }
   // 球外环带（赤道）
   c.save(); c.scale(1, Math.sin(ax) * .9 + .1); ring(c, sr * 1.08, 0, TAU, 1, .35); c.restore();
 
-  // 反应堆核心
-  const cg2 = c.createRadialGradient(0, 0, 0, 0, 0, 120);
-  cg2.addColorStop(0, 'rgba(255,255,255,.95)'); cg2.addColorStop(.18, `rgba(170,250,255,${.8 + A * .2})`);
-  cg2.addColorStop(.45, `rgba(60,200,255,${.28 + B * .1})`); cg2.addColorStop(1, 'rgba(0,80,160,0)');
-  c.fillStyle = cg2; c.beginPath(); c.arc(0, 0, 120, 0, TAU); c.fill();
+  // 反应堆核心（复用渐变 + 离屏旋转环）
+  c.fillStyle = coreCenterGlow; c.beginPath(); c.arc(0, 0, 120, 0, TAU); c.fill();
   c.save(); c.rotate(R * .9);
-  for (let i = 0; i < 10; i++) { const a = i / 10 * TAU; ring(c, 78, a, a + TAU / 10 * .72, 16, .32 + B * .08); ring(c, 78, a, a + TAU / 10 * .72, 2, .8); }
+  c.drawImage(reactorRingCache, -CS / 2, -CS / 2, CS, CS);
   c.restore();
-  ring(c, 96, 0, TAU, 2, .7); ring(c, 58, 0, TAU, 1.5, .9);
   c.save(); c.rotate(-R * .25); c.strokeStyle = 'rgba(220,252,255,.85)'; c.lineWidth = 2.5;
   c.beginPath(); for (let i = 0; i < 3; i++) { const a = i / 3 * TAU - Math.PI / 2; i ? c.lineTo(46 * Math.cos(a), 46 * Math.sin(a)) : c.moveTo(46 * Math.cos(a), 46 * Math.sin(a)); } c.closePath(); c.stroke();
   c.restore();
@@ -437,26 +607,40 @@ function drawCore(t, dt) {
     core.think += dt;
     if (core.think > .35) { core.think = 0; core.waves.push({ r: 100, d: 0, life: .7 }); }
   }
-  // 冲击波
-  for (const w of core.waves) {
-    if (w.d > 0) { w.d -= dt; continue; }
-    w.r += dt * 420; w.life -= dt * .9;
-    if (w.life > 0) { ring(c, w.r, 0, TAU, 10 * w.life, w.life * .25, '170,250,255'); ring(c, w.r, 0, TAU, 2, w.life * .9, '220,255,255'); }
+  // 冲击波（原地压缩，避免每帧分配新数组）
+  if (core.waves.length) {
+    let keep = 0;
+    for (let i = 0; i < core.waves.length; i++) {
+      const w = core.waves[i];
+      if (w.d > 0) {
+        w.d -= dt;
+        core.waves[keep++] = w;
+        continue;
+      }
+      w.r += dt * 420; w.life -= dt * .9;
+      if (w.life > 0 && w.r < 420) {
+        ring(c, w.r, 0, TAU, 10 * w.life, w.life * .25, '170,250,255');
+        ring(c, w.r, 0, TAU, 2, w.life * .9, '220,255,255');
+        core.waves[keep++] = w;
+      }
+    }
+    core.waves.length = keep;
   }
-  core.waves = core.waves.filter(w => w.life > 0 && w.r < 420);
   c.restore();
 
   // 连接项目节点的数据线（不受呼吸缩放影响）
-  c.save(); c.globalCompositeOperation = 'lighter';
-  for (const p of orbitNodes) {
-    const x = p.x - 560, y = p.y - 50, dx = x - CS / 2, dy = y - CS / 2, L = Math.hypot(dx, dy);
-    const ux = dx / L, uy = dy / L, s0 = 100;
-    c.strokeStyle = p.hover ? 'rgba(160,250,255,.7)' : 'rgba(95,244,255,.16)'; c.lineWidth = p.hover ? 1.5 : 1;
-    c.beginPath(); c.moveTo(CS / 2 + ux * s0, CS / 2 + uy * s0); c.lineTo(x - ux * 30, y - uy * 30); c.stroke();
-    const f = ((t * .5 + p.i * .21) % 1), q = s0 + (L - 30 - s0) * f;
-    c.fillStyle = 'rgba(200,255,255,.9)'; c.fillRect(CS / 2 + ux * q - 1.5, CS / 2 + uy * q - 1.5, 3, 3);
+  if (orbitNodes.length) {
+    c.save(); c.globalCompositeOperation = 'lighter';
+    for (const p of orbitNodes) {
+      const x = p.x - 560, y = p.y - 50, dx = x - CS / 2, dy = y - CS / 2, L = Math.hypot(dx, dy);
+      const ux = dx / L, uy = dy / L, s0 = 100;
+      c.strokeStyle = p.hover ? 'rgba(160,250,255,.7)' : 'rgba(95,244,255,.16)'; c.lineWidth = p.hover ? 1.5 : 1;
+      c.beginPath(); c.moveTo(CS / 2 + ux * s0, CS / 2 + uy * s0); c.lineTo(x - ux * 30, y - uy * 30); c.stroke();
+      const f = ((t * .5 + p.i * .21) % 1), q = s0 + (L - 30 - s0) * f;
+      c.fillStyle = 'rgba(200,255,255,.9)'; c.fillRect(CS / 2 + ux * q - 1.5, CS / 2 + uy * q - 1.5, 3, 3);
+    }
+    c.restore();
   }
-  c.restore();
 }
 function inCore(e) {
   const r = coreCv.getBoundingClientRect();
@@ -562,6 +746,7 @@ function syncProjectOrbit() {
   });
   recent.forEach(project => orbitNodes.push(buildProjectNode(project)));
   orbitNodes.forEach((node, index) => node.i = index);
+  orbitDirty = true;
   drawOrbit(0);
 }
 
@@ -744,16 +929,22 @@ const hudReady = nativeWindows ? invoke<HudConfig>('load_hud_config').then(confi
   toast(typeof error === 'string' ? error : '无法读取 HUD 配置');
 }) : Promise.resolve();
 
+let orbitDirty = true;
 function drawOrbit(dt) {
+  if (!orbitNodes.length) return;
   const focused = document.activeElement;
   const steady = projectDialog.open || orbitNodes.some(p => p.hover || (p.el === focused && p.el.matches(':focus-visible')));
   const tgt = steady ? 0 : .06 * (1 + core.boost);
   orbitSp += (tgt - orbitSp) * Math.min(1, dt * 4);
-  orbitA += orbitSp * dt;
+  if (Math.abs(orbitSp) < 1e-4 && tgt === 0) orbitSp = 0;
+  const delta = orbitSp * dt;
+  if (!orbitDirty && delta === 0) return;
+  orbitDirty = false;
+  orbitA += delta;
   for (const p of orbitNodes) {
     const a = orbitA + p.i * TAU / orbitNodes.length;
     p.x = OCX + ORX * Math.cos(a); p.y = OCY + ORY * Math.sin(a);
-    p.el.style.left = p.x + 'px'; p.el.style.top = p.y + 'px';
+    p.el.style.transform = `translate3d(${p.x.toFixed(1)}px,${p.y.toFixed(1)}px,0)`;
   }
 }
 
@@ -773,11 +964,21 @@ const TERM_SCRIPT = [
   ['out', '<span class="ok">## main...origin/main</span>  M src/app/page.tsx'],
 ];
 const termOut = $('#termOut');
+termOut.innerHTML = '<span id="termHist"></span><span id="termPrompt"></span><span id="termTyped"></span><span class="cur"></span>';
+const termHist = $('#termHist'), termPrompt = $('#termPrompt'), termTyped = $('#termTyped');
 let termLines: string[] = [], termIdx = 0;
 let nextTermStep = termStep;
 let nextTermUpdate = 0;
 const PROMPT = '<span class="p">jarvis@stark</span>:<span class="p">~</span>$ ';
-function renderTerm(cur?: string) { termOut.innerHTML = termLines.slice(-13).join('\n') + (cur !== undefined ? '\n' + cur : '') + '<span class="cur"></span>'; }
+function renderTermHistory() {
+  termHist.innerHTML = termLines.slice(-13).join('\n');
+  termPrompt.innerHTML = '';
+  termTyped.textContent = '';
+}
+function renderTermTyping(typed: string) {
+  if (!termPrompt.innerHTML) termPrompt.innerHTML = (termLines.length ? '\n' : '') + PROMPT;
+  termTyped.textContent = typed;
+}
 function scheduleTermStep(step: () => void, delayMs: number) {
   nextTermStep = step;
   nextTermUpdate = animationTime + delayMs / 1000;
@@ -787,7 +988,7 @@ function termStep() {
     termIdx = 0;
     scheduleTermStep(() => {
       termLines = ['<span style="opacity:.5">[session refreshed · ' + new Date().toLocaleTimeString() + ']</span>'];
-      renderTerm();
+      renderTermHistory();
       termStep();
     }, 4000);
     return;
@@ -795,17 +996,18 @@ function termStep() {
   const [type, text] = TERM_SCRIPT[termIdx++];
   if (type === 'out') {
     termLines.push(text);
-    renderTerm();
+    renderTermHistory();
     scheduleTermStep(termStep, 140);
     return;
   }
   let i = 0;
   const typeIt = () => {
-    renderTerm(PROMPT + text.slice(0, i));
+    renderTermTyping(text.slice(0, i));
     if (i++ < text.length) {
       scheduleTermStep(typeIt, rand(35, 95));
     } else {
       termLines.push(PROMPT + text);
+      renderTermHistory();
       scheduleTermStep(termStep, 380);
     }
   };
@@ -921,32 +1123,44 @@ const syncHorizon = setupHorizon(nativeWindows, toast, askQuestion, getModels);
 const syncTrending = setupTrending(nativeWindows, getModels, toast);
 const syncNews = setupNews(nativeWindows, getModels, toast);
 
-/* ---------- 主循环与暂停状态 ---------- */
-let coveredByFullscreen = false;
+/* ---------- 主循环与可见状态（30fps 封顶 / 部分遮挡 12fps / 全遮挡暂停） ---------- */
+let hostVisibility: HudVisibility = 'active';
 let raf: number | null = null;
-let last = 0, clockAcc = 0, animationTime = 0;
+let lastDraw = 0, clockAcc = 0, animationTime = 0;
 function loop(now) {
-  const dt = clamp((now - last) / 1000, 0, .05);
-  last = now;
+  const minInterval = targetFrameIntervalMs(currentVisibility);
+  if (!shouldRenderFrame(now, lastDraw, minInterval)) {
+    raf = requestAnimationFrame(loop);
+    return;
+  }
+  const dt = lastDraw > 0 ? clamp((now - lastDraw) / 1000, 0, .1) : 1 / 30;
+  lastDraw = now;
   animationTime += dt;
   drawBg(animationTime, dt);
   drawOrbit(dt);
   drawCore(animationTime, dt);
   drawStats(dt);
-  if (animationTime >= nextTermUpdate) nextTermStep();
-  clockAcc += dt; if (clockAcc > .1) { clockAcc = 0; tickClock(); }
+  if (currentVisibility === 'active' && animationTime >= nextTermUpdate) nextTermStep();
+  const clockStep = currentVisibility === 'throttled' ? 1 : .25;
+  clockAcc += dt;
+  if (clockAcc >= clockStep) { clockAcc = 0; tickClock(); }
   raf = requestAnimationFrame(loop);
 }
 
 function syncAnimationState() {
-  const paused = document.hidden || coveredByFullscreen;
+  const nextVisibility = effectiveVisibility(document.hidden, hostVisibility);
+  const wasPaused = currentVisibility === 'paused' || raf === null;
+  currentVisibility = nextVisibility;
+  const paused = nextVisibility === 'paused';
+  const throttled = nextVisibility === 'throttled';
   document.documentElement.classList.toggle('hud-paused', paused);
+  document.documentElement.classList.toggle('hud-throttled', throttled);
   syncHorizon(!paused);
   syncNews(!paused);
   syncTrending(!paused);
 
   if (nativeWindows) {
-    if (!paused && raf === null) {
+    if (!paused && wasPaused) {
       for (const s of stats) setMetric(s, null, '正在采样');
     }
     pollSystem(!paused);
@@ -956,25 +1170,39 @@ function syncAnimationState() {
   if (paused) {
     if (raf !== null) cancelAnimationFrame(raf);
     raf = null;
+    lastDraw = 0;
     if (flashAnimation?.playState === 'running') flashAnimation.pause();
   } else if (raf === null) {
     if (flashAnimation?.playState === 'paused') flashAnimation.play();
+    clockAcc = 0;
     tickClock();
-    last = performance.now();
+    lastDraw = 0;
     raf = requestAnimationFrame(loop);
+  } else if (nextVisibility === 'active') {
+    clockAcc = 0;
+    tickClock();
   }
 }
 
-async function watchFullscreenCoverage() {
-  let receivedEvent = false;
-  await listen<boolean>('fullscreen-coverage-changed', ({ payload }) => {
-    receivedEvent = true;
-    coveredByFullscreen = payload;
+async function watchHudVisibility() {
+  let receivedVisibility = false;
+  let receivedAny = false;
+  await listen<HudVisibility>('hud-visibility-changed', ({ payload }) => {
+    receivedVisibility = true;
+    receivedAny = true;
+    hostVisibility = normalizeVisibility(payload);
     syncAnimationState();
   });
-  const initial = await invoke<boolean>('fullscreen_covered');
-  if (!receivedEvent) {
-    coveredByFullscreen = initial;
+  await listen<boolean>('fullscreen-coverage-changed', ({ payload }) => {
+    if (receivedVisibility) return;
+    receivedAny = true;
+    hostVisibility = normalizeVisibility(payload);
+    syncAnimationState();
+  });
+  const initial = await invoke<HudVisibility>('hud_visibility')
+    .catch(() => invoke<boolean>('fullscreen_covered'));
+  if (!receivedAny) {
+    hostVisibility = normalizeVisibility(initial);
     syncAnimationState();
   }
 }
@@ -984,7 +1212,7 @@ addEventListener('resize', fit);
 fit();
 syncAnimationState();
 if (isTauri()) {
-  void watchFullscreenCoverage().catch(error => console.error('无法读取全屏状态', error));
+  void watchHudVisibility().catch(error => console.error('无法读取窗口遮挡状态', error));
 }
 setTimeout(() => toast('系统上线。欢迎回来，先生。', 'J.A.R.V.I.S · ONLINE'), 600);
 })();

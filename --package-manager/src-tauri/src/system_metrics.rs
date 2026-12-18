@@ -32,13 +32,27 @@ fn engine_id(name: &str) -> Option<(AdapterId, u32, u32)> {
     Some((id, physical.parse().ok()?, engine.parse().ok()?))
 }
 
-fn busiest_engines(samples: impl Iterator<Item = (String, f64)>) -> Loads {
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub(super) fn engine_id_utf16(units: &[u16]) -> Option<(AdapterId, u32, u32)> {
+    let mut ascii = [0u8; 192];
+    if units.len() > ascii.len() {
+        return None;
+    }
+    for (dst, &unit) in ascii.iter_mut().zip(units) {
+        if unit > 0x7f {
+            return None;
+        }
+        *dst = unit as u8;
+    }
+    let text = std::str::from_utf8(&ascii[..units.len()]).ok()?;
+    engine_id(text)
+}
+
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn busiest_engines_parsed(samples: impl Iterator<Item = ((AdapterId, u32, u32), f64)>) -> Loads {
     let mut engines = BTreeMap::new();
-    for (name, value) in samples {
-        if value.is_finite()
-            && value >= 0.0
-            && let Some(key) = engine_id(&name)
-        {
+    for (key, value) in samples {
+        if value.is_finite() && value >= 0.0 {
             *engines.entry(key).or_insert(0.0) += value;
         }
     }
@@ -48,6 +62,13 @@ fn busiest_engines(samples: impl Iterator<Item = (String, f64)>) -> Loads {
         *load = load.max(usage.min(100.0));
     }
     loads
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+fn busiest_engines(samples: impl Iterator<Item = (String, f64)>) -> Loads {
+    busiest_engines_parsed(
+        samples.filter_map(|(name, value)| engine_id(&name).map(|key| (key, value))),
+    )
 }
 
 #[derive(Default)]
@@ -117,6 +138,16 @@ mod tests {
         }));
         assert_eq!(loads, Loads::from([(0x100000002, 60.), (0x100000003, 0.)]));
         assert_eq!(engine_id("_Total"), None);
+    }
+
+    #[test]
+    fn parses_utf16_engine_id_without_heap_strings() {
+        let wide: Vec<u16> = "pid_42_luid_0x00000000_0x0000abcd_phys_0_eng_3_engtype_3D"
+            .encode_utf16()
+            .collect();
+        assert_eq!(engine_id_utf16(&wide), Some((0xabcd, 0, 3)));
+        let non_ascii: Vec<u16> = "pid_1_luid_中文".encode_utf16().collect();
+        assert_eq!(engine_id_utf16(&non_ascii), None);
     }
 
     #[test]

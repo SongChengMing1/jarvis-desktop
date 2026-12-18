@@ -18,7 +18,7 @@ use winapi::{
 
 const SUBCLASS_ID: usize = 1;
 const LAYER_TIMER: usize = 0x4a56;
-const LAYER_INTERVAL_MS: u32 = 200;
+const LAYER_INTERVAL_MS: u32 = 400;
 const MINIMIZED_POSITION: i32 = -32000;
 
 pub(super) fn install(hwnd: HWND) -> io::Result<()> {

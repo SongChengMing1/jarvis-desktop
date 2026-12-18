@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use tauri::Manager;
 
@@ -15,6 +15,7 @@ mod http;
 mod hud_config;
 #[cfg(any(target_os = "windows", test))]
 mod news;
+mod occlusion;
 #[cfg(target_os = "windows")]
 mod projects;
 #[cfg(target_os = "windows")]
@@ -27,11 +28,16 @@ mod trending;
 mod wsl;
 
 #[derive(Default)]
-struct FullscreenCoverage(AtomicBool);
+struct HudVisibilityState(AtomicU8);
 
 #[tauri::command]
-fn fullscreen_covered(coverage: tauri::State<'_, FullscreenCoverage>) -> bool {
-    coverage.0.load(Ordering::Relaxed)
+fn hud_visibility(state: tauri::State<'_, HudVisibilityState>) -> occlusion::HudVisibility {
+    occlusion::HudVisibility::from_u8(state.0.load(Ordering::Relaxed))
+}
+
+#[tauri::command]
+fn fullscreen_covered(state: tauri::State<'_, HudVisibilityState>) -> bool {
+    occlusion::HudVisibility::from_u8(state.0.load(Ordering::Relaxed)).is_paused()
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -51,7 +57,7 @@ pub fn run() {
 
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .manage(FullscreenCoverage::default());
+        .manage(HudVisibilityState::default());
     #[cfg(target_os = "windows")]
     let builder = builder
         .manage(system_metrics::native::Metrics::default())
@@ -73,6 +79,7 @@ pub fn run() {
             ai::native::stop_chat,
             system_metrics::native::get_system_metrics,
             system_metrics::native::get_gpu_metrics,
+            hud_visibility,
             fullscreen_covered,
             hud_config::load_hud_config,
             projects::open_vscode,
@@ -83,7 +90,8 @@ pub fn run() {
             wsl::open_wsl_terminal,
         ]);
     #[cfg(not(target_os = "windows"))]
-    let builder = builder.invoke_handler(tauri::generate_handler![fullscreen_covered]);
+    let builder =
+        builder.invoke_handler(tauri::generate_handler![hud_visibility, fullscreen_covered]);
 
     let app = builder
         .setup(|app| {
@@ -110,9 +118,13 @@ pub fn run() {
         match _event {
             tauri::RunEvent::Ready => {
                 hidden_icons = desktop::HiddenIcons::hide();
-                match desktop::FullscreenMonitor::start(_app.clone()) {
+                let hud_hwnd = _app
+                    .get_webview_window("main")
+                    .and_then(|window| window.hwnd().ok())
+                    .map_or(0, |handle| handle.0 as usize);
+                match desktop::FullscreenMonitor::start(_app.clone(), hud_hwnd) {
                     Ok(monitor) => fullscreen_monitor = Some(monitor),
-                    Err(error) => eprintln!("[hud] 无法启动全屏检测：{error}"),
+                    Err(error) => eprintln!("[hud] 无法启动遮挡检测：{error}"),
                 }
             }
             tauri::RunEvent::Exit => {

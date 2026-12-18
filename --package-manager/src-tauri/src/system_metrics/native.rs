@@ -1,4 +1,4 @@
-use super::{AdapterId, CpuTimes, Loads, Selector, busiest_engines};
+use super::{AdapterId, CpuTimes, Loads, Selector, busiest_engines_parsed, engine_id_utf16};
 use serde::Serialize;
 use std::{
     collections::BTreeMap,
@@ -139,6 +139,7 @@ fn adapter_names() -> BTreeMap<AdapterId, String> {
 struct Query {
     handle: PDH_HQUERY,
     counter: PDH_HCOUNTER,
+    buffer: Vec<PDH_FMT_COUNTERVALUE_ITEM_W>,
 }
 
 // PDH query handles are process-wide. Only the owning sampler accesses them,
@@ -162,13 +163,14 @@ impl Query {
         let mut query = Self {
             handle,
             counter: PDH_HCOUNTER::default(),
+            buffer: Vec::new(),
         };
         let path = w!(r"\GPU Engine(*)\Utilization Percentage");
         let status = unsafe { PdhAddEnglishCounterW(handle, path, 0, &mut query.counter) };
         (status == 0).then_some(query)
     }
 
-    fn loads(&self) -> Option<Loads> {
+    fn loads(&mut self) -> Option<Loads> {
         type Item = PDH_FMT_COUNTERVALUE_ITEM_W;
         // PDH writes an aligned array followed by the strings referenced by szName.
         for _ in 0..2 {
@@ -185,14 +187,17 @@ impl Query {
             if status != PDH_MORE_DATA || bytes == 0 {
                 return None;
             }
-            let mut items = vec![Item::default(); (bytes as usize).div_ceil(size_of::<Item>())];
+            let needed = (bytes as usize).div_ceil(size_of::<Item>());
+            if self.buffer.len() < needed {
+                self.buffer.resize(needed, Item::default());
+            }
             let status = unsafe {
                 PdhGetFormattedCounterArrayW(
                     self.counter,
                     PDH_FMT_DOUBLE,
                     &mut bytes,
                     &mut count,
-                    Some(items.as_mut_ptr()),
+                    Some(self.buffer.as_mut_ptr()),
                 )
             };
             if status == PDH_MORE_DATA {
@@ -201,23 +206,26 @@ impl Query {
             if status != 0 {
                 return None;
             }
-            let samples = items.get(..count as usize)?.iter().filter_map(|item| {
-                if !matches!(
-                    item.FmtValue.CStatus,
-                    PDH_CSTATUS_VALID_DATA | PDH_CSTATUS_NEW_DATA
-                ) || item.szName.is_null()
-                {
-                    return None;
-                }
-                // Names remain valid until items is dropped. PDH_FMT_DOUBLE selects the union field.
-                unsafe {
-                    Some((
-                        item.szName.to_string().ok()?,
-                        item.FmtValue.Anonymous.doubleValue,
-                    ))
-                }
-            });
-            return Some(busiest_engines(samples));
+            let samples = self
+                .buffer
+                .get(..count as usize)?
+                .iter()
+                .filter_map(|item| {
+                    if !matches!(
+                        item.FmtValue.CStatus,
+                        PDH_CSTATUS_VALID_DATA | PDH_CSTATUS_NEW_DATA
+                    ) || item.szName.is_null()
+                    {
+                        return None;
+                    }
+                    // Names remain valid until self.buffer is overwritten.
+                    // PDH_FMT_DOUBLE selects the union field.
+                    unsafe {
+                        let key = engine_id_utf16(item.szName.as_wide())?;
+                        Some((key, item.FmtValue.Anonymous.doubleValue))
+                    }
+                });
+            return Some(busiest_engines_parsed(samples));
         }
         None
     }
@@ -244,7 +252,7 @@ impl GpuSampler {
             usage: None,
             available: false,
         };
-        let Some(query) = &self.query else {
+        let Some(query) = &mut self.query else {
             return result;
         };
         if unsafe { PdhCollectQueryData(query.handle) } != 0 {
