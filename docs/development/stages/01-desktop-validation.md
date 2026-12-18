@@ -28,6 +28,18 @@
 
 实机验收时保持 HUD 调试终端开启。先观察桌面可见时的资源占用，再让浏览器 `F11` 全屏并保持焦点，最后退出全屏并按 `Win+D` 回到 HUD。每种状态稳定采样约 15 秒，记录 `jarvis-desktop` 和它的 WebView2 进程的 CPU/GPU 占用，以及终端中暂停和恢复的日志。可以用后台采样工具记录资源数据，以保持全屏窗口的焦点。普通窗口或正常最大化至工作区时，仍能看到的 HUD 区域应继续播放。
 
+### 2026-12-18 · P0/P1 性能优化与工作区遮挡策略升级
+
+- 实机反馈开启 HUD 时任务管理器中 WebView2 总占用约 `7.3% CPU / 351.2 MB`（GPU 进程 `3.2% / 177.9 MB`，渲染进程 `4.0% / 146.3 MB`），使用 VS Code 和浏览器偶发明显卡顿。排查主因是原全屏检测只比对含任务栏的 `rcMonitor` 且只看前台窗口，导致最大化或分屏覆盖工作区时 HUD 未暂停，叠加 `backdrop-filter`、全屏 `background-position` 动画、无上限 `rAF` 及每秒 PDH GPU 枚举。
+- **P0 遮挡与降频**：新增平台无关几何状态机 [occlusion.rs](../../../--package-manager/src-tauri/src/occlusion.rs)，并在 [fullscreen.rs](../../../--package-manager/src-tauri/src/desktop/fullscreen.rs) 中沿 Z-Order 向上枚举位于 HUD 之上的可见、非最小化、非 Cloaked（`DWMWA_CLOAKED`）、非透明覆盖窗口，支持三态推送（`hud-visibility-changed` 兼容保留 `fullscreen-coverage-changed`）：
+  - `paused`：真全屏、最大化覆盖工作区、或多窗分屏并集覆盖 HUD 面积 `≥ 95%` 时完全暂停 `rAF`、CSS 动画和指标轮询；
+  - `throttled`：前台为其他应用且部分遮挡 HUD 时降至 `12 FPS`、暂停次要 CSS 动画与模拟终端打字，系统指标放宽至 `5 s`；
+  - `active`：桌面或 HUD 活跃可见时上限 `30 FPS`。
+- **P0/P1 前端合成与绘制优化**：移除 `.panel` 的 `backdrop-filter` 和高频 SVG `filter: drop-shadow`；静止 `#scan` 与 `#noise` 消除全屏 Paint 动画和超界合成层；项目轨道 `.proj` 改用 `transform: translate3d(...)` 消除每帧 Layout；`#bg` 限制 `1x DPR` 并预烘焙底色/辉光/网格、`#core` 限制 `≤ 1.5x DPR` 并离屏缓存刻度环/分段环/内环/雷达扇区，粒子球与尘埃分桶批量绘制，时钟与仪表增加脏检查，WSL 终端打字改为增量文本节点更新。新增 [hudPerf.ts](../../../--package-manager/src/hudPerf.ts) 与 [hudPerf.test.mjs](../../../--package-manager/tests/hudPerf.test.mjs)。
+- **P1 后端采样与定时器优化**：系统指标轮询放宽为 CPU/内存 `2 s`、GPU `2.5 s`（`throttled` `5 s`）；[system_metrics.rs](../../../--package-manager/src-tauri/src/system_metrics.rs) 与 [native.rs](../../../--package-manager/src-tauri/src/system_metrics/native.rs) 复用 PDH 缓冲区并原地解析 UTF-16 引擎名，消除每次采样的堆 `String` 分配；[layer.rs](../../../--package-manager/src-tauri/src/desktop/layer.rs) 定时器从 `200 ms` 调整为 `400 ms`。
+- 性能指标与开发守则已写入 [AGENTS.md](../../../AGENTS.md)。WSL 本地通过隔离构建（`tsc && vite build`）、64 项前端测试、Rust 格式检查与 29 项 Rust 库单测。
+- 2026-12-18，用户确认本次 P0/P1 性能优化与工作区遮挡升级已通过 Windows 实机验收（未附具体环境与逐项任务管理器采样数值；跨机定量基线继续留待阶段 09/10 记录）。
+
 ### Windows 0.1.0 NSIS 测试安装包
 
 - 2026-12-11，测试包使用 `JARVIS Desktop`、应用标识 `com.scm.jarvis-desktop` 和 Windows x64 目标。NSIS 安装到当前用户，缺少 WebView2 时使用联网引导程序。 [Windows 打包配置](../../../--package-manager/src-tauri/tauri.windows.conf.json) · [Tauri 安装器说明](https://v2.tauri.app/distribute/windows-installer/)
