@@ -2,7 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import type { Settings } from './chat';
 import { parseTranslations } from './newsData';
-import { registerSectionReset, setSectionDirty } from './settings';
+import { flashSettingsSync, registerSectionReset, setSectionDirty } from './settings';
 import { needsRefresh, periods, previewRepos, validSnapshot, type Period, type Repo, type Snapshot } from './trendingData';
 
 export interface TrendingPreferences {
@@ -101,21 +101,23 @@ export function setupTrending(
     return models().some(m => m.id === defaultModelId) ? defaultModelId : '';
   }
 
-  function syncTrendingDirty() {
-    const dirty = defaultPeriodSelect.value !== defaultPeriod
-      || defaultModelSelect.value !== savedModelOptionValue();
-    setSectionDirty('trending', dirty);
-    if (dirty && !savingPrefs) settingsStatus.textContent = '修改后请保存趋势设置';
+  function syncPeriodPills() {
+    if (typeof document.querySelectorAll !== 'function') return;
+    for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('#ghPeriodPills button'))) {
+      btn.classList.toggle('active', btn.dataset.period === current);
+    }
+    for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('#trendPeriodBlade button'))) {
+      btn.classList.toggle('active', btn.dataset.value === defaultPeriodSelect?.value);
+    }
   }
 
   function prepareTrendingSettings() {
     defaultPeriodSelect.value = defaultPeriod;
     populateModelSelect(defaultModelSelect, '不预设翻译模型', defaultModelId);
+    syncPeriodPills();
     const missing = !!defaultModelId && !models().some(m => m.id === defaultModelId);
     settingsStatus.classList.toggle('error', missing);
-    settingsStatus.textContent = missing
-      ? '原翻译模型已不存在，请重新选择并保存。'
-      : '修改后请保存趋势设置。';
+    settingsStatus.textContent = missing ? '原翻译模型已不存在，请重新选择。' : '';
     setSectionDirty('trending', false);
   }
 
@@ -189,6 +191,8 @@ export function setupTrending(
     el('trendLabel').textContent = periods[current] + '趋势';
     el('trendStatus').textContent = status;
     el('trendStatus').title = error || date;
+    el('trendBeacon')?.classList.toggle('busy', busy);
+    syncPeriodPills();
     el('trendDetail').textContent = error ? status + ' ' + date + ' ' + error : status;
     for (const button of refresh) button.disabled = busy;
     const previous = language.value;
@@ -260,6 +264,20 @@ export function setupTrending(
   };
 
   for (const button of refresh) button.onclick = () => void update(true);
+  if (typeof document.querySelectorAll === 'function') {
+    for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('#ghPeriodPills button'))) {
+      btn.onclick = () => {
+        const next = btn.dataset.period as Period | undefined;
+        if (!next || next === current) return;
+        current = next;
+        period.value = current;
+        language.value = '';
+        if (!translating) message.textContent = '';
+        render();
+        void update();
+      };
+    }
+  }
   el('trendExpand').onclick = () => {
     const previous = model.value || defaultModelId || load('trending.model.v1', '');
     populateModelSelect(model, '选择翻译模型', previous);
@@ -293,49 +311,65 @@ export function setupTrending(
     render();
   };
 
+  async function persistTrendingPrefs(nextPeriod: Period, nextModelId: string) {
+    if (savingPrefs) return;
+    savingPrefs = true;
+    saveSettingsBtn.disabled = true;
+    settingsStatus.classList.remove('error');
+    try {
+      if (prefsBridge) {
+        await prefsBridge.save({ trendingPeriod: nextPeriod, trendingModelId: nextModelId });
+      }
+      defaultPeriod = nextPeriod;
+      defaultModelId = nextModelId;
+      if (native) save('trending.model.v1', nextModelId);
+      current = nextPeriod;
+      period.value = current;
+      language.value = '';
+      if (dialog.open) populateModelSelect(model, '选择翻译模型', nextModelId);
+      setSectionDirty('trending', false);
+      settingsStatus.textContent = '';
+      flashSettingsSync();
+      render();
+      void update();
+    } catch (error) {
+      settingsStatus.classList.add('error');
+      settingsStatus.textContent = typeof error === 'string' ? error : '保存趋势设置失败';
+    } finally {
+      savingPrefs = false;
+      saveSettingsBtn.disabled = false;
+    }
+  }
+
   if (settingsForm && settingsDialog) {
-    defaultPeriodSelect.onchange = syncTrendingDirty;
-    defaultModelSelect.onchange = syncTrendingDirty;
+    defaultPeriodSelect.onchange = () => {
+      syncPeriodPills();
+      void persistTrendingPrefs(defaultPeriodSelect.value as Period, defaultModelSelect.value);
+    };
+    defaultModelSelect.onchange = () => {
+      void persistTrendingPrefs(defaultPeriodSelect.value as Period, defaultModelSelect.value);
+    };
+    if (typeof document.querySelectorAll === 'function') {
+      for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('#trendPeriodBlade button'))) {
+        btn.onclick = () => {
+          const val = btn.dataset.value as Period | undefined;
+          if (!val || val === defaultPeriodSelect.value) return;
+          defaultPeriodSelect.value = val;
+          syncPeriodPills();
+          void persistTrendingPrefs(val, defaultModelSelect.value);
+        };
+      }
+    }
     settingsDialog.addEventListener('prepare-settings', prepareTrendingSettings);
     settingsDialog.addEventListener('models-changed', () => {
       if (dialog.open) populateModelSelect(model, '选择翻译模型', model.value || defaultModelId);
       if (!settingsDialog.open) return;
       populateModelSelect(defaultModelSelect, '不预设翻译模型', defaultModelSelect.value || defaultModelId);
-      syncTrendingDirty();
     });
     registerSectionReset('trending', prepareTrendingSettings);
-    settingsForm.onsubmit = async event => {
+    settingsForm.onsubmit = event => {
       event.preventDefault();
-      if (savingPrefs) return;
-      const nextPeriod = defaultPeriodSelect.value as Period;
-      const nextModelId = defaultModelSelect.value;
-      savingPrefs = true;
-      saveSettingsBtn.disabled = true;
-      settingsStatus.classList.remove('error');
-      settingsStatus.textContent = '正在保存…';
-      try {
-        if (prefsBridge) {
-          await prefsBridge.save({ trendingPeriod: nextPeriod, trendingModelId: nextModelId });
-        }
-        defaultPeriod = nextPeriod;
-        defaultModelId = nextModelId;
-        if (native) save('trending.model.v1', nextModelId);
-        current = nextPeriod;
-        period.value = current;
-        language.value = '';
-        if (dialog.open) populateModelSelect(model, '选择翻译模型', nextModelId);
-        setSectionDirty('trending', false);
-        settingsStatus.textContent = '趋势设置已保存';
-        toast('GitHub 趋势设置已保存');
-        render();
-        void update();
-      } catch (error) {
-        settingsStatus.classList.add('error');
-        settingsStatus.textContent = typeof error === 'string' ? error : '保存趋势设置失败';
-      } finally {
-        savingPrefs = false;
-        saveSettingsBtn.disabled = false;
-      }
+      void persistTrendingPrefs(defaultPeriodSelect.value as Period, defaultModelSelect.value);
     };
   }
 

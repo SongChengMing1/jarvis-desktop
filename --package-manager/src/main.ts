@@ -1,5 +1,5 @@
 import { setupTrending } from './trending';
-import { registerSectionReset, setSectionDirty, setupSettings } from './settings';
+import { flashSettingsSync, registerSectionReset, setSectionDirty, setupSettings } from './settings';
 import { setupNews } from './news';
 import { setupChat } from './chat';
 import { invoke, isTauri } from '@tauri-apps/api/core';
@@ -21,7 +21,6 @@ import {
   defaultPreferences,
   loadPreviewPreferences,
   normalizePreferences,
-  sameDesktopPreferences,
   savePreviewPreferences,
   type HudPreferences,
 } from './preferences';
@@ -63,16 +62,21 @@ function fit() {
   }
 }
 
-/* ---------- Toast ---------- */
-function toast(msg, sub = 'J.A.R.V.I.S') {
+/* ---------- Toast（语义图标：ok / warn / busy + 底部细进度条） ---------- */
+type ToastKind = 'ok' | 'warn' | 'busy';
+function toast(msg: string, sub = 'J.A.R.V.I.S', kind: ToastKind = 'ok') {
   const el = document.createElement('div');
-  el.className = 'toast';
+  el.className = `toast ${kind}`;
+  const icon = document.createElement('span');
+  icon.className = 't-ic';
+  icon.textContent = kind === 'ok' ? '✓' : kind === 'warn' ? '◆' : '';
   const label = document.createElement('small');
   label.textContent = sub;
-  el.appendChild(label);
-  el.appendChild(document.createTextNode(msg));
+  const bar = document.createElement('span');
+  bar.className = 't-bar';
+  el.append(icon, label, document.createTextNode(msg), bar);
   $('#toasts').appendChild(el);
-  setTimeout(() => el.remove(), 2500);
+  setTimeout(() => el.remove(), 2650);
 }
 
 /* ---------- 噪点纹理 ---------- */
@@ -217,9 +221,7 @@ function tickClock() {
   if (dayKey !== lastClockDay) {
     lastClockDay = dayKey;
     clkD.textContent = `${n.getFullYear()}.${p(n.getMonth() + 1)}.${p(n.getDate())}`;
-    const start = new Date(n.getFullYear(), 0, 1);
-    const wk = Math.ceil(((Number(n) - Number(start)) / 864e5 + start.getDay() + 1) / 7);
-    clkW.textContent = `${WEEK[n.getDay()]} · 第 ${wk} 周 · DAY ${Math.floor((Number(n) - Number(start)) / 864e5) + 1}`;
+    clkW.textContent = WEEK[n.getDay()];
   }
   if (seconds !== lastClockSec) {
     lastClockSec = seconds;
@@ -232,8 +234,8 @@ function tickClock() {
   secHand.setAttribute('transform', `rotate(${(sec * 6).toFixed(1)} 70 70)`);
 }
 
-/* ---------- 2 系统状态 ---------- */
-const R_G = 52, C_G = TAU * R_G;
+/* ---------- 2 系统状态（环形仪表 + 18 点微趋势折线） ---------- */
+const R_G = 46, C_G = TAU * R_G, SPARK_LEN = 18;
 interface StatItem {
   k: string;
   lb: string;
@@ -241,6 +243,7 @@ interface StatItem {
   t: number | null;
   rendered: number;
   hot: boolean;
+  hist: number[];
   sub: (s: StatItem) => string;
   el?: HTMLElement;
   arc?: HTMLElement;
@@ -248,35 +251,53 @@ interface StatItem {
   nd?: HTMLElement;
   val?: HTMLElement;
   subEl?: HTMLElement;
+  sp?: SVGPolylineElement;
 }
 const stats: StatItem[] = [
-  { k: 'cpu', lb: 'CPU', v: 24, t: 24, rendered: -1, hot: false, sub: () => '16 核 · 24 线程' },
-  { k: 'mem', lb: 'MEMORY', v: 48, t: 48, rendered: -1, hot: false, sub: s => `${(s.v / 100 * 32).toFixed(1)} / 32 GiB` },
-  { k: 'gpu', lb: 'GPU', v: 35, t: 35, rendered: -1, hot: false, sub: () => 'RTX 4080' },
+  { k: 'cpu', lb: 'CPU', v: 24, t: 24, rendered: -1, hot: false, hist: Array.from({ length: SPARK_LEN }, () => 24), sub: () => '16C · 24T' },
+  { k: 'mem', lb: 'RAM', v: 48, t: 48, rendered: -1, hot: false, hist: Array.from({ length: SPARK_LEN }, () => 48), sub: s => `${(s.v / 100 * 32).toFixed(1)} / 32G` },
+  { k: 'gpu', lb: 'GPU', v: 35, t: 35, rendered: -1, hot: false, hist: Array.from({ length: SPARK_LEN }, () => 35), sub: () => 'RTX 4080' },
 ];
+function updateSparkline(s: StatItem, sample: number | null) {
+  if (!s.sp) return;
+  const clamped = sample === null ? 0 : clamp(sample, 0, 100);
+  s.hist.push(clamped);
+  if (s.hist.length > SPARK_LEN) s.hist.shift();
+  let pts = '';
+  for (let i = 0; i < s.hist.length; i++) {
+    const x = (i * (108 / (SPARK_LEN - 1))).toFixed(1);
+    const y = (17 - (s.hist[i] / 100) * 15).toFixed(1);
+    pts += i ? ` ${x},${y}` : `${x},${y}`;
+  }
+  s.sp.setAttribute('points', pts);
+}
 (function buildGauges() {
   $('#gauges').innerHTML = stats.map(s => {
     let ticks = '';
-    for (let i = 0; i < 40; i++) {
-      const a = (i / 40) * TAU * .75 + Math.PI * .75;
-      ticks += `<line x1="${70 + 64 * Math.cos(a)}" y1="${70 + 64 * Math.sin(a)}" x2="${70 + 60 * Math.cos(a)}" y2="${70 + 60 * Math.sin(a)}" stroke="rgba(95,244,255,${i % 5 ? .3 : .8})"/>`;
+    for (let i = 0; i < 36; i++) {
+      const a = (i / 36) * TAU * .75 + Math.PI * .75;
+      ticks += `<line x1="${64 + 56 * Math.cos(a)}" y1="${62 + 56 * Math.sin(a)}" x2="${64 + 52 * Math.cos(a)}" y2="${62 + 52 * Math.sin(a)}" stroke="rgba(95,244,255,${i % 5 ? .26 : .78})"/>`;
     }
     return `<div class="gauge" id="g-${s.k}">
-      <svg width="140" height="120" viewBox="0 0 140 130">
+      <svg class="dial" width="128" height="106" viewBox="0 0 128 112">
         ${ticks}
-        <circle cx="70" cy="70" r="${R_G}" fill="none" stroke="rgba(95,244,255,.12)" stroke-width="7" stroke-dasharray="${C_G * .75} ${C_G}" transform="rotate(135 70 70)"/>
-        <circle class="arcGlow" cx="70" cy="70" r="${R_G}" fill="none" stroke="rgba(95,244,255,.22)" stroke-width="11" stroke-dasharray="0 ${C_G}" transform="rotate(135 70 70)"/>
-        <circle class="arc" cx="70" cy="70" r="${R_G}" fill="none" stroke="#5ff4ff" stroke-width="7" stroke-dasharray="0 ${C_G}" transform="rotate(135 70 70)"/>
-        <circle cx="70" cy="70" r="42" fill="none" stroke="rgba(95,244,255,.25)" stroke-dasharray="1 3"/>
-        <g class="nd"><circle cx="70" cy="${70 - R_G}" r="3" fill="#fff"/></g>
+        <circle cx="64" cy="62" r="${R_G}" fill="none" stroke="rgba(95,244,255,.11)" stroke-width="6" stroke-dasharray="${C_G * .75} ${C_G}" transform="rotate(135 64 62)"/>
+        <circle class="arcGlow" cx="64" cy="62" r="${R_G}" fill="none" stroke="rgba(95,244,255,.22)" stroke-width="10" stroke-dasharray="0 ${C_G}" transform="rotate(135 64 62)"/>
+        <circle class="arc" cx="64" cy="62" r="${R_G}" fill="none" stroke="#5ff4ff" stroke-width="6" stroke-dasharray="0 ${C_G}" transform="rotate(135 64 62)"/>
+        <g class="nd"><circle cx="64" cy="${62 - R_G}" r="2.8" fill="#fff"/></g>
       </svg>
-      <div class="val">0<small>%</small></div><div class="lb">${s.lb}</div><div class="sub"></div>
+      <div class="val num">0<small>%</small></div>
+      <div class="lb">${s.lb}</div>
+      <svg class="spark" viewBox="0 0 108 18" aria-hidden="true"><polyline class="sp-line" fill="none" stroke="#5ff4ff" stroke-width="1.3" points=""/></svg>
+      <div class="sub num"></div>
     </div>`;
   }).join('');
   stats.forEach(s => {
     const el = $('#g-' + s.k);
     s.el = el; s.arc = el.querySelector('.arc'); s.arcGlow = el.querySelector('.arcGlow');
-    s.nd = el.querySelector('.nd'); s.val = el.querySelector('.val'); s.subEl = el.querySelector('.sub');
+    s.nd = el.querySelector('.nd'); s.val = el.querySelector('.val');
+    s.subEl = el.querySelector('.sub'); s.sp = el.querySelector('.sp-line');
+    updateSparkline(s, s.v);
   });
 })();
 interface SystemMetrics {
@@ -293,6 +314,7 @@ interface GpuMetrics {
 function setMetric(s: StatItem, value: number | null, detail: string) {
   if (s.t === null || value === null) s.v = value ?? 0;
   s.t = value;
+  if (value !== null) updateSparkline(s, value);
   s.el.classList.toggle('unavailable', value === null);
   s.val.firstChild.nodeValue = value === null ? '--' : String(Math.round(value));
   s.subEl.textContent = detail;
@@ -364,27 +386,30 @@ function metricPoller<T>(source: MetricSource, command: string, show: (data: T |
 const pollSystem = metricPoller<SystemMetrics>('system', 'get_system_metrics', showSystemMetrics);
 const pollGpu = metricPoller<GpuMetrics>('gpu', 'get_gpu_metrics', showGpuMetrics, data => !data?.available);
 
-let nextStatsUpdate = 1.2;
+let nextStatsUpdate = 1.2, lastSysHot = false;
 function drawStats(dt) {
   if (!nativeWindows && animationTime >= nextStatsUpdate) {
     nextStatsUpdate = animationTime + 1.2;
     for (const s of stats) {
       s.t = clamp(s.t + rand(-9, 9) + (core.state === 'thinking' ? 12 : 0), 6, 97);
+      updateSparkline(s, s.t);
     }
   }
+  let anyHot = false;
   for (const s of stats) {
     const target = s.t ?? 0;
     const diff = target - s.v;
     if (Math.abs(diff) < .05) s.v = target;
     else s.v += diff * Math.min(1, dt * 2.5);
-    const hot = s.v > 85;
+    const hot = s.v > 80;
+    if (hot) anyHot = true;
     if (Math.abs(s.v - s.rendered) < .08 && hot === s.hot) continue;
     s.rendered = s.v;
     const f = s.v / 100;
     const dash = `${(C_G * .75 * f).toFixed(2)} ${C_G.toFixed(2)}`;
     s.arc.setAttribute('stroke-dasharray', dash);
     s.arcGlow.setAttribute('stroke-dasharray', dash);
-    s.nd.setAttribute('transform', `rotate(${(-135 + 270 * f).toFixed(1)} 70 70)`);
+    s.nd.setAttribute('transform', `rotate(${(-135 + 270 * f).toFixed(1)} 64 62)`);
     const valChild = s.val.firstChild;
     if (!nativeWindows && valChild && valChild.nodeType === Node.TEXT_NODE) valChild.nodeValue = String(Math.round(s.v));
     if (hot !== s.hot) {
@@ -392,8 +417,16 @@ function drawStats(dt) {
       s.el.classList.toggle('hot', hot);
       s.arc.setAttribute('stroke', hot ? '#ffb648' : '#5ff4ff');
       s.arcGlow.setAttribute('stroke', hot ? 'rgba(255,182,72,.26)' : 'rgba(95,244,255,.22)');
+      s.sp?.setAttribute('stroke', hot ? '#ffb648' : '#5ff4ff');
     }
     if (!nativeWindows) s.subEl.textContent = s.sub(s);
+  }
+  if (anyHot !== lastSysHot) {
+    lastSysHot = anyHot;
+    const beacon = $('#sysBeacon');
+    const statusText = $('#sysStatus');
+    if (beacon) beacon.className = anyHot ? 'beacon warn' : 'beacon ok';
+    if (statusText) statusText.textContent = anyHot ? 'MK-VII · HIGH LOAD' : 'MK-VII · NOMINAL';
   }
 }
 
@@ -540,8 +573,11 @@ function drawCore(t, dt) {
   c.fillStyle = coreOuterGlow; c.beginPath(); c.arc(0, 0, 380, 0, TAU); c.fill();
   c.globalAlpha = 1;
 
-  // 项目轨道椭圆
-  c.save(); c.setLineDash([2, 8]); c.strokeStyle = 'rgba(95,244,255,.22)'; c.lineWidth = 1;
+  // 项目轨道椭圆（磁吸制动时轻微增亮）
+  const orbitBraked = orbitNodes.some(p => p.hover);
+  c.save(); c.setLineDash([2, 8]);
+  c.strokeStyle = orbitBraked ? 'rgba(95,244,255,.42)' : 'rgba(95,244,255,.22)';
+  c.lineWidth = orbitBraked ? 1.3 : 1;
   c.beginPath(); c.ellipse(0, 0, ORX / breathe, ORY / breathe, 0, 0, TAU); c.stroke(); c.restore();
 
   // 雷达扫描扇区（离屏缓存旋转）
@@ -650,16 +686,20 @@ function drawCore(t, dt) {
   }
   c.restore();
 
-  // 连接项目节点的数据线（不受呼吸缩放影响）
+  // 连接项目节点的数据线（悬停锁定增亮并加速光点流）
   if (orbitNodes.length) {
     c.save(); c.globalCompositeOperation = 'lighter';
     for (const p of orbitNodes) {
-      const x = p.x - 560, y = p.y - 50, dx = x - CS / 2, dy = y - CS / 2, L = Math.hypot(dx, dy);
+      const x = p.x - 560, y = p.y - 44, dx = x - CS / 2, dy = y - CS / 2, L = Math.hypot(dx, dy);
       const ux = dx / L, uy = dy / L, s0 = 100;
-      c.strokeStyle = p.hover ? 'rgba(160,250,255,.7)' : 'rgba(95,244,255,.16)'; c.lineWidth = p.hover ? 1.5 : 1;
+      c.strokeStyle = p.hover ? 'rgba(135,252,255,.82)' : 'rgba(95,244,255,.16)';
+      c.lineWidth = p.hover ? 1.8 : 1;
       c.beginPath(); c.moveTo(CS / 2 + ux * s0, CS / 2 + uy * s0); c.lineTo(x - ux * 30, y - uy * 30); c.stroke();
-      const f = ((t * .5 + p.i * .21) % 1), q = s0 + (L - 30 - s0) * f;
-      c.fillStyle = 'rgba(200,255,255,.9)'; c.fillRect(CS / 2 + ux * q - 1.5, CS / 2 + uy * q - 1.5, 3, 3);
+      const speed = p.hover ? 1.35 : .48;
+      const f = ((t * speed + p.i * .21) % 1), q = s0 + (L - 30 - s0) * f;
+      const sz = p.hover ? 4 : 2.8;
+      c.fillStyle = p.hover ? '#fff' : 'rgba(200,255,255,.9)';
+      c.fillRect(CS / 2 + ux * q - sz / 2, CS / 2 + uy * q - sz / 2, sz, sz);
     }
     c.restore();
   }
@@ -691,8 +731,8 @@ coreCv.addEventListener('dblclick', async event => {
   }
 });
 
-/* ---------- 5 项目轨道 ---------- */
-const ORX = 335, ORY = 300, OCX = 960, OCY = 450;
+/* ---------- 5 磁吸项目轨道 ---------- */
+const ORX = 336, ORY = 300, OCX = 960, OCY = 444;
 const orbitProjectLimit = 10;
 type ProjectLocation =
   | { kind: 'windows'; path: string }
@@ -768,6 +808,8 @@ function syncProjectOrbit() {
   });
   recent.forEach(project => orbitNodes.push(buildProjectNode(project)));
   orbitNodes.forEach((node, index) => node.i = index);
+  const countEl = $('#projectCount');
+  if (countEl) countEl.textContent = savedProjects.length ? `(${savedProjects.length})` : '';
   orbitDirty = true;
   drawOrbit(0);
   if (savedPreferences.performanceMode === 'static' && currentVisibility !== 'paused') {
@@ -967,8 +1009,8 @@ function drawOrbit(dt) {
     || savedPreferences.performanceMode === 'static'
     || projectDialog.open
     || orbitNodes.some(p => p.hover || (p.el === focused && p.el.matches(':focus-visible')));
-  const tgt = steady ? 0 : .06 * (1 + core.boost);
-  orbitSp += (tgt - orbitSp) * Math.min(1, dt * 4);
+  const tgt = steady ? 0 : .055 * (1 + core.boost);
+  orbitSp += (tgt - orbitSp) * Math.min(1, dt * 8);
   if (Math.abs(orbitSp) < 1e-4 && tgt === 0) orbitSp = 0;
   const delta = orbitSp * dt;
   if (!orbitDirty && delta === 0) return;
@@ -1124,6 +1166,9 @@ async function refreshWslDistributions() {
       rows.append(row);
     }
     wslList.append(rows);
+    const defaultDistro = distributions.find(d => d.isDefault) ?? distributions[0];
+    const distroText = $('#wslDistroText');
+    if (distroText) distroText.textContent = defaultDistro ? defaultDistro.name : '发行版';
     showWslMessage(distributions.length ? '' : '没有已安装的 WSL 发行版');
   } catch (error) {
     showWslMessage(typeof error === 'string' ? error : '无法读取 WSL 发行版');
@@ -1188,11 +1233,18 @@ function setupDesktopSettings() {
   const orbitRotation = document.getElementById('prefOrbitRotation') as HTMLInputElement | null;
   const bgEffects = document.getElementById('prefBgEffects') as HTMLInputElement | null;
   const defaultsBtn = document.getElementById('desktopDefaults') as HTMLButtonElement | null;
-  const saveBtn = document.getElementById('saveDesktopSettings') as HTMLButtonElement | null;
   const statusEl = document.getElementById('desktopSettingsStatus');
-  if (!settingsDialog || !form || !perfMode || !autoOcclusion || !hideIcons || !orbitRotation || !bgEffects || !defaultsBtn || !saveBtn || !statusEl) return;
+  if (!settingsDialog || !form || !perfMode || !autoOcclusion || !hideIcons || !orbitRotation || !bgEffects || !defaultsBtn || !statusEl) return;
 
-  let saving = false;
+  const perfCards = Array.from(document.querySelectorAll<HTMLButtonElement>('#perfModeCards .perf-card'));
+  let pendingWrite = Promise.resolve();
+
+  const syncPerfCards = (mode: PerformanceMode) => {
+    for (const card of perfCards) {
+      card.classList.toggle('active', card.dataset.mode === mode);
+    }
+  };
+
   const readDraft = (): HudPreferences => ({
     ...savedPreferences,
     performanceMode: perfMode.value as PerformanceMode,
@@ -1204,59 +1256,62 @@ function setupDesktopSettings() {
 
   const fillDesktopForm = (prefs: HudPreferences) => {
     perfMode.value = prefs.performanceMode;
+    syncPerfCards(prefs.performanceMode);
     autoOcclusion.checked = prefs.autoOcclusionPause;
     hideIcons.checked = prefs.hideDesktopIcons;
     orbitRotation.checked = prefs.orbitRotation;
     bgEffects.checked = prefs.backgroundEffects;
   };
 
-  const syncDesktopDirty = () => {
-    const dirty = !sameDesktopPreferences(readDraft(), savedPreferences);
-    setSectionDirty('desktop', dirty);
+  // Instant-Apply: persist and reflect desktop/performance preferences immediately.
+  const applyInstant = (draft: HudPreferences) => {
     statusEl.classList.remove('error');
-    if (dirty && !saving) statusEl.textContent = '修改后请保存桌面设置';
+    statusEl.textContent = '';
+    setSectionDirty('desktop', false);
+    pendingWrite = pendingWrite.then(async () => {
+      try {
+        await savePreferences(draft);
+        flashSettingsSync();
+      } catch (error) {
+        statusEl.classList.add('error');
+        statusEl.textContent = typeof error === 'string' ? error : '保存桌面设置失败';
+        fillDesktopForm(savedPreferences);
+      }
+    });
   };
 
   const prepareDesktopSettings = () => {
     fillDesktopForm(savedPreferences);
     setSectionDirty('desktop', false);
     statusEl.classList.remove('error');
-    statusEl.textContent = nativeWindows
-      ? '修改后立即生效并持久保存到本机配置。'
-      : '浏览器预览会保存到本地存储；隐藏桌面图标仅在 Windows 桌面版生效。';
+    statusEl.textContent = '';
   };
 
+  for (const card of perfCards) {
+    card.onclick = () => {
+      const mode = card.dataset.mode as PerformanceMode | undefined;
+      if (!mode || mode === perfMode.value) return;
+      perfMode.value = mode;
+      syncPerfCards(mode);
+      applyInstant(readDraft());
+    };
+  }
   for (const control of [perfMode, autoOcclusion, hideIcons, orbitRotation, bgEffects]) {
-    control.onchange = syncDesktopDirty;
+    control.onchange = () => {
+      syncPerfCards(perfMode.value as PerformanceMode);
+      applyInstant(readDraft());
+    };
   }
   defaultsBtn.onclick = () => {
-    fillDesktopForm({ ...savedPreferences, ...defaultPreferences(), trendingPeriod: savedPreferences.trendingPeriod, trendingModelId: savedPreferences.trendingModelId });
-    syncDesktopDirty();
+    const next = { ...savedPreferences, ...defaultPreferences(), trendingPeriod: savedPreferences.trendingPeriod, trendingModelId: savedPreferences.trendingModelId };
+    fillDesktopForm(next);
+    applyInstant(next);
   };
   settingsDialog.addEventListener('prepare-settings', prepareDesktopSettings);
   registerSectionReset('desktop', prepareDesktopSettings);
-  form.onsubmit = async event => {
+  form.onsubmit = event => {
     event.preventDefault();
-    if (saving) return;
-    const draft = readDraft();
-    saving = true;
-    saveBtn.disabled = true;
-    defaultsBtn.disabled = true;
-    statusEl.classList.remove('error');
-    statusEl.textContent = '正在保存…';
-    try {
-      await savePreferences(draft);
-      setSectionDirty('desktop', false);
-      statusEl.textContent = '桌面与性能设置已保存';
-      toast('桌面与性能设置已保存');
-    } catch (error) {
-      statusEl.classList.add('error');
-      statusEl.textContent = typeof error === 'string' ? error : '保存桌面设置失败';
-    } finally {
-      saving = false;
-      saveBtn.disabled = false;
-      defaultsBtn.disabled = false;
-    }
+    applyInstant(readDraft());
   };
 }
 

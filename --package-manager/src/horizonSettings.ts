@@ -123,8 +123,13 @@ export function setupHorizonSettings(state: ReadingState, candidates: () => Hori
     el('horizonProfilePanel').hidden = !draft.ai || !draft.job;
     el('horizonRunPanel').hidden = !draft.ai;
     el('horizonRatios').hidden = draft.mode !== 'custom';
-    el('horizonModeHint').textContent = dynamic ? '每周最多调整一次，反馈不足时保持智能均衡。'
+    const modeHint = dynamic ? '每周最多调整一次，反馈不足时保持智能均衡。'
       : !draft.job ? '职业留空时只推荐通识和探索。' : '比例按多日累计。启用 AI 和反馈授权后可选动态模式。';
+    const modeRow = el('horizonModeRow');
+    if (modeRow) modeRow.setAttribute('data-tip', modeHint);
+    const jobBadge = el('horizonJobBadge');
+    if (jobBadge) jobBadge.textContent = draft.job ? `已定位 · ${draft.job.slice(0, 12)}` : '留空为全领域通识';
+    syncHorizonBlades();
     el('horizonMix').textContent = ['直接', '跨领域', '通识', '探索'].map((name, i) => name + ' ' + share[lanes[i]] + '%').join('　');
     const bars = el('horizonMixBar').children;
     lanes.forEach((k, i) => { (bars[i] as HTMLElement).style.width = share[k] + '%'; });
@@ -185,6 +190,35 @@ export function setupHorizonSettings(state: ReadingState, candidates: () => Hori
     ratios();
     update(false);
     setSectionDirty('horizon', dirty);
+  }
+
+  function syncHorizonBlades() {
+    if (typeof document.querySelectorAll !== 'function') return;
+    const dynamicDisabled = !draft || !draft.ai || !draft.job || !draft.feedback;
+    for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('#horizonModeBlade button'))) {
+      btn.classList.toggle('active', btn.dataset.value === mode.value);
+      if (btn.dataset.value === 'dynamic') btn.disabled = dynamicDisabled;
+    }
+    for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('#horizonQuantityBlade button'))) {
+      btn.classList.toggle('active', btn.dataset.value === count.value);
+    }
+  }
+
+  if (typeof document.querySelectorAll === 'function') {
+    for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('#horizonModeBlade button'))) {
+      btn.onclick = () => {
+        if (btn.disabled || !btn.dataset.value) return;
+        mode.value = btn.dataset.value;
+        change();
+      };
+    }
+    for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('#horizonQuantityBlade button'))) {
+      btn.onclick = () => {
+        if (!btn.dataset.value) return;
+        count.value = btn.dataset.value;
+        change();
+      };
+    }
   }
 
   for (const input of [job, work, focus]) {

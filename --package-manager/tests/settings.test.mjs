@@ -184,3 +184,65 @@ test('markup keeps GitHub panel header minimal and omits default language filter
   assert.equal([...trendingForm.matchAll(/<select\b/g)].length, 2);
   assert.doesNotMatch(trendingForm, /Language|langFilter/i);
 });
+
+test('Stage 08 UI/UX: settings deck uses Telemetry Inspector without inline gray paragraphs', async t => {
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  // Settings panes omit verbose inline <p> / <small> helper blocks in favor of badges + #settingsInspector.
+  for (const id of ['aiForm', 'feedSettings', 'trendingSettings', 'desktopSettings']) {
+    const block = html.match(new RegExp(`id="${id}"[\\s\\S]*?(?=</(?:form|section)>)`))?.[0] ?? '';
+    assert.ok(block.length > 0, `expected settings pane #${id}`);
+    assert.doesNotMatch(block, /<p\b|<small\b/, `#${id} should not contain inline gray <p>/<small> helper text`);
+  }
+  assert.match(html, /id="settingsInspector"/);
+  assert.match(html, /id="settingsInspectorText"/);
+  assert.match(html, /id="settingsLiveSync"/);
+  // Command dock keeps gear SVG on settings button, quick model pill, and omits slash command palette.
+  assert.match(html, /id="openSettings"[\s\S]*?<svg[\s\S]*?M19\.4 15/);
+  assert.match(html, /id="dockModelPill"/);
+  assert.doesNotMatch(html, /id="slashBtn"|id="palette"/);
+  // Clock omits 30Hz toggle and week number; orbit actions omit orbit-running toggle.
+  const clockSection = html.match(/<section class="panel" id="clock">[\s\S]*?<\/section>/)?.[0] ?? '';
+  assert.doesNotMatch(clockSection, /perfPill|第 \d+ 周/);
+  const orbitActions = html.match(/<div id="projectActions">[\s\S]*?<\/div>/)?.[0] ?? '';
+  assert.doesNotMatch(orbitActions, /轨道运行/);
+
+  // Telemetry Inspector dynamically updates on hover/focus and resets on close.
+  const dialog = mockNode('settingsDialog');
+  const inspectorText = mockNode('settingsInspectorText');
+  const liveSync = Object.assign(mockNode('settingsLiveSync'), {
+    classes: new Set(),
+    classList: {
+      add(name) { this.owner.classes.add(name); },
+      remove(name) { this.owner.classes.delete(name); },
+    },
+  });
+  liveSync.classList.owner = liveSync;
+  const nodes = { settingsDialog: dialog, settingsInspectorText: inspectorText, settingsLiveSync: liveSync };
+  const oldDoc = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  t.after(() => {
+    if (oldDoc) Object.defineProperty(globalThis, 'document', oldDoc);
+    else delete globalThis.document;
+  });
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    value: {
+      getElementById: id => nodes[id] ?? null,
+      querySelectorAll: () => [],
+    },
+  });
+
+  const settings = await import(`../src/settings.ts?inspector=${Date.now()}`);
+  settings.setupSettings(false, () => {});
+  const tipHost = { dataset: { tip: '窗口遮挡 ≥ 95% 自动暂停动画与采样。' } };
+  const evt = new Event('mouseover');
+  Object.defineProperty(evt, 'target', { value: { closest: () => tipHost } });
+  dialog.dispatchEvent(evt);
+  assert.equal(inspectorText.textContent, tipHost.dataset.tip);
+
+  settings.flashSettingsSync('✓ 已即时同步');
+  assert.equal(liveSync.textContent, '✓ 已即时同步');
+  assert.equal(liveSync.classes.has('show'), true);
+
+  dialog.dispatchEvent(new Event('mouseleave'));
+  assert.match(inspectorText.textContent, /悬停或聚焦任意配置项/);
+});

@@ -122,6 +122,89 @@ export function setupChat(native: boolean, thinking: (busy: boolean) => void, to
     return settings.name || settings.model;
   }
 
+  function syncProtocolBlade() {
+    if (typeof document.querySelectorAll !== 'function') return;
+    for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('#aiProtocolBlade button'))) {
+      btn.classList.toggle('active', btn.dataset.value === protocol.value);
+    }
+  }
+
+  function renderEngineCards() {
+    const strip = el('aiEngineCards');
+    if (!strip) return;
+    strip.replaceChildren();
+    for (const config of configs) {
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = 'engine-card' + (profiles.value === config.id ? ' active' : '');
+      const name = document.createElement('span');
+      name.className = 'e-name';
+      name.textContent = labelFor(config);
+      const host = document.createElement('span');
+      host.className = 'e-host';
+      try { host.textContent = new URL(config.baseUrl).host; } catch { host.textContent = config.baseUrl; }
+      card.append(name, host);
+      card.onclick = () => {
+        if (fields.disabled) return;
+        fill(config);
+        modelSnapshot = currentModelSnapshot();
+        setSectionDirty('models', false);
+      };
+      strip.append(card);
+    }
+    const addCard = document.createElement('button');
+    addCard.type = 'button';
+    addCard.className = 'engine-card add' + (!profiles.value ? ' active' : '');
+    addCard.textContent = '＋ 新增引擎';
+    addCard.onclick = () => {
+      if (fields.disabled) return;
+      fill();
+      modelSnapshot = '';
+      syncModelDirty();
+      profileName.focus();
+    };
+    strip.append(addCard);
+  }
+
+  function renderDockModel() {
+    const pill = el<HTMLButtonElement>('dockModelPill');
+    const pillLabel = el('dockModelLabel');
+    const pop = el('dockModelPop');
+    const label = native ? (saved ? labelFor(saved) : '未配置 AI') : '浏览器预览';
+    if (pillLabel) pillLabel.textContent = label;
+    if (pill) {
+      pill.disabled = !!active;
+      pill.title = saved ? `${saved.model} · ${saved.baseUrl}` : label;
+    }
+    if (!pop) return;
+    pop.replaceChildren();
+    if (!configs.length) {
+      const empty = document.createElement('div');
+      empty.className = 'pop-empty';
+      empty.textContent = native ? '尚未配置模型，请点击齿轮设置' : '浏览器预览模式（无实时模型）';
+      pop.append(empty);
+      return;
+    }
+    for (const config of configs) {
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.className = saved?.id === config.id ? 'active' : '';
+      const nm = document.createElement('span');
+      nm.textContent = labelFor(config);
+      const host = document.createElement('small');
+      try { host.textContent = new URL(config.baseUrl).host; } catch { host.textContent = config.model; }
+      item.append(nm, host);
+      item.onclick = () => {
+        pop.classList.remove('open');
+        pill?.setAttribute('aria-expanded', 'false');
+        if (config.id === saved?.id) return;
+        quickModel.value = config.id;
+        void quickModel.onchange?.(new Event('change'));
+      };
+      pop.append(item);
+    }
+  }
+
   function fill(item?: Settings) {
     const settings = item ?? deepSeek;
     profiles.value = item?.id ?? '';
@@ -133,7 +216,9 @@ export function setupChat(native: boolean, thinking: (busy: boolean) => void, to
     key.value = '';
     key.placeholder = item ? '已保存，留空沿用原密钥' : '请输入 API Key';
     clear.disabled = !item;
-    feedback(item ? '修改 API 地址时请重新填写密钥。' : '新配置需要单独填写密钥。');
+    syncProtocolBlade();
+    renderEngineCards();
+    feedback(item ? '已加载配置，修改地址时请重新填写密钥。' : '新配置需要单独填写密钥。');
   }
 
   function profileOptions(select: HTMLSelectElement) {
@@ -200,7 +285,36 @@ export function setupChat(native: boolean, thinking: (busy: boolean) => void, to
     syncModelDirty();
   };
   for (const field of [profileName, model, key]) field.oninput = syncModelDirty;
-  protocol.onchange = syncModelDirty;
+  protocol.onchange = () => { syncProtocolBlade(); syncModelDirty(); };
+  if (typeof document.querySelectorAll === 'function') {
+    for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('#aiProtocolBlade button'))) {
+      btn.onclick = () => {
+        if (fields.disabled || !btn.dataset.value) return;
+        protocol.value = btn.dataset.value;
+        syncProtocolBlade();
+        syncModelDirty();
+      };
+    }
+  }
+  const dockPill = el<HTMLButtonElement>('dockModelPill');
+  const dockPop = el('dockModelPop');
+  if (dockPill && dockPop) {
+    dockPill.onclick = event => {
+      event.stopPropagation();
+      const open = !dockPop.classList.contains('open');
+      dockPop.classList.toggle('open', open);
+      dockPill.setAttribute('aria-expanded', String(open));
+    };
+    if (typeof document.addEventListener === 'function') {
+      document.addEventListener('click', event => {
+        const target = event.target as HTMLElement | null;
+        if (!target || typeof target.closest !== 'function' || !target.closest('#dockModelPill, #dockModelPop')) {
+          dockPop.classList.remove('open');
+          dockPill.setAttribute('aria-expanded', 'false');
+        }
+      });
+    }
+  }
 
   function updateConfigs(items: Settings[]) {
     const oldAddress = saved?.baseUrl;
@@ -212,6 +326,8 @@ export function setupChat(native: boolean, thinking: (busy: boolean) => void, to
     quickModel.value = saved?.id ?? '';
     quickModel.disabled = !saved || !!active;
     quickModel.title = saved ? `${saved.model} · ${saved.baseUrl}` : label;
+    renderDockModel();
+    renderEngineCards();
     if (!reply.classList.contains('show')) el('replyModel').textContent = label;
     input.placeholder = native && !saved ? '先设置 AI 服务，再开始对话…' : `对 ${label} 说点什么…`;
     if (editor.open) updateQuestion();
@@ -339,7 +455,7 @@ export function setupChat(native: boolean, thinking: (busy: boolean) => void, to
     panel.inert = !open;
     panel.classList.toggle('open', open);
     el('toggleChat').setAttribute('aria-expanded', String(open));
-    el('toggleChat').textContent = open ? '收起 ›' : '对话 ›';
+    el('toggleChat').title = open ? '收起对话记录抽屉' : '展开对话记录抽屉';
     for (const id of ['sys', 'news', 'gh']) el(id).inert = open;
     if (open) {
       reply.classList.remove('show');
@@ -368,6 +484,10 @@ export function setupChat(native: boolean, thinking: (busy: boolean) => void, to
     thinking(!!id);
     if (editor.open) updateQuestion();
     quickModel.disabled = !saved || !!id;
+    const dockBtn = el<HTMLButtonElement>('dockModelPill');
+    if (dockBtn) dockBtn.disabled = !!id;
+    const replyBeacon = el('replyBeacon');
+    if (replyBeacon) replyBeacon.className = id ? 'beacon busy' : 'beacon ok';
     create.disabled = history.disabled = !!id;
     remove.disabled = !!id || !current?.turns.length;
     send.textContent = id ? '停止' : '发送';
@@ -539,11 +659,12 @@ export function setupChat(native: boolean, thinking: (busy: boolean) => void, to
   };
   addEventListener('keydown', e => {
     if (e.isComposing || document.querySelector('dialog[open]')) return;
-    if (((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') ||
-      (e.key === '/' && document.activeElement !== input)) {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();
       input.focus();
     } else if (e.key === 'Escape') {
+      el('dockModelPop')?.classList.remove('open');
+      el('dockModelPill')?.setAttribute('aria-expanded', 'false');
       if (panelOpen) expand(false);
       else reply.classList.remove('show');
       input.blur();

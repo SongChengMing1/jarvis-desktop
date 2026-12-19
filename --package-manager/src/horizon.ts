@@ -44,6 +44,7 @@ export function setupHorizon(native: boolean, toast: (message: string) => void,
       const marked = state.saved.includes(id);
       button.setAttribute('aria-pressed', String(marked));
       button.title = marked ? '取消收藏' : '收藏';
+      button.textContent = marked ? '★ 已收藏' : '☆ 收藏';
       button.onclick = () => {
         toggleSave(state, id);
         persist();
@@ -70,9 +71,20 @@ export function setupHorizon(native: boolean, toast: (message: string) => void,
     if (!card) return;
 
     markRead(state, card.id);
-    steps.replaceChildren(...state.daily.map(id => {
-      const marker = document.createElement('span');
+    steps.replaceChildren(...state.daily.map((id, idx) => {
+      const marker = document.createElement('button');
+      marker.type = 'button';
+      marker.className = 'seg';
       marker.classList.toggle('current', id === state.current);
+      const c = sources.data.cards.get(id);
+      marker.title = c ? `${idx + 1}. ${c.title}` : `第 ${idx + 1} 张`;
+      marker.setAttribute('aria-label', marker.title);
+      marker.onclick = () => {
+        if (id === state.current) return;
+        state.current = id;
+        renderDaily();
+        persist();
+      };
       return marker;
     }));
     for (const id of ['horizonPrev', 'horizonNext']) el<HTMLButtonElement>(id).disabled = state.daily.length < 2;

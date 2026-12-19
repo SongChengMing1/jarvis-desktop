@@ -108,9 +108,11 @@ export function setupNews(native: boolean, models: () => Settings[], toast: (tex
     sourceList.replaceChildren();
     for (const source of draft) {
       const row = document.createElement('li');
+      row.dataset.tip = `订阅地址：${source.url}（勾选后纳入每 6 小时自动更新队列）`;
       const label = document.createElement('label');
       const toggle = document.createElement('input');
       toggle.type = 'checkbox';
+      toggle.className = 'hud-toggle';
       toggle.checked = source.enabled;
       toggle.onchange = () => { source.enabled = toggle.checked; syncFeedDirty(); };
       label.title = source.url;
@@ -266,6 +268,7 @@ export function setupNews(native: boolean, models: () => Settings[], toast: (tex
     }
     status.textContent = sources.length ? state : '订阅已关闭';
     status.title = [aiError, ...sources.map(s => cache[s.url]?.error ? s.name + ' · ' + cache[s.url].error : '')].filter(Boolean).join('\n');
+    el('newsBeacon')?.classList.toggle('busy', pending || translating);
     refresh.disabled = pending || !sources.length || !native;
     refreshExpanded.disabled = refresh.disabled;
     const emptyText = !sources.length ? '在「设置 → 新闻资讯」开启新闻源' : pending ? '正在读取订阅…' :
