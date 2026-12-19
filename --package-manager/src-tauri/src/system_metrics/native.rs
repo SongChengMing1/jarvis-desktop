@@ -284,9 +284,6 @@ pub(crate) async fn get_gpu_metrics(
     tauri::async_runtime::spawn_blocking(move || {
         let mut sampler = gpu.lock().map_err(|e| e.to_string())?;
         let first = reset || sampler.is_none();
-        if reset {
-            *sampler = None;
-        }
         let result = sampler.get_or_insert_with(GpuSampler::new).sample(first);
         if !result.available {
             *sampler = None;

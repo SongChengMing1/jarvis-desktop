@@ -579,6 +579,17 @@
               <option value="static">静态节能（暂停动画 · 极低占用）</option>
             </select>
 
+            <div class="row-bar perf-telemetry-bar" id="perfTelemetryBar"
+              data-tip="实时测量当前渲染帧率、单帧耗时（均值/P95）与 HUD 进程树（宿主 + WebView2）CPU/内存占用；仅在打开此面板时按需采样，关闭即零开销。">
+              <div class="r-lbl">实时性能诊断 <i class="info-i">i</i></div>
+              <div class="perf-telemetry-badges">
+                <span class="badge num" id="perfVisibilityBadge">可见 · 标准</span>
+                <span class="badge num" id="perfFpsBadge">帧率 -- FPS</span>
+                <span class="badge num" id="perfProcessBadge">进程树 采样中</span>
+                <button type="button" class="micro-btn accent" id="copyPerfReport">复制诊断报告</button>
+              </div>
+            </div>
+
             <div class="sec-hd">
               <h3>显示与界面尺寸</h3>
               <div class="sec-right">
@@ -692,9 +703,8 @@
   </dialog>
 
   <div id="vignette"></div>
-  <div id="scan"></div>
-  <div id="noise"></div>
-  <div id="flash"></div>
+  <div id="noise" hidden></div>
+  <div id="flash" hidden></div>
   <div id="toasts" role="status"></div>
 
   <script type="module" src="./src/main.ts"></script>

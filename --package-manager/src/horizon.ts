@@ -386,16 +386,30 @@ export function setupHorizon(native: boolean, toast: (message: string) => void,
     }
   }
 
-  // This timer is independent of the animation loop and visibility polling.
-  if (native && advisor.prefs.ai) window.setTimeout(() => void background(), 2500);
-  window.setInterval(() => { if (advisor.prefs.ai) void background(); }, 60_000);
+  // Manage background AI refresh and warmup under visibility sync so paused mode has zero timers.
+  let warmupTimer: number | undefined;
+  let warmedUp = false;
+  let bgTicks = 0;
 
   return (visible: boolean) => {
     active = visible;
     window.clearInterval(timer);
+    if (warmupTimer !== undefined) {
+      window.clearTimeout(warmupTimer);
+      warmupTimer = undefined;
+    }
     if (visible) {
+      if (native && advisor.prefs.ai && !warmedUp) {
+        warmupTimer = window.setTimeout(() => {
+          warmedUp = true;
+          if (active && advisor.prefs.ai) void background();
+        }, 2500);
+      }
       checkDate();
-      timer = window.setInterval(checkDate, 30_000);
+      timer = window.setInterval(() => {
+        checkDate();
+        if (advisor.prefs.ai && ++bgTicks % 2 === 0) void background();
+      }, 30_000);
     }
   };
 }

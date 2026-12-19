@@ -1,4 +1,7 @@
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{
+    Arc,
+    atomic::{AtomicU8, Ordering},
+};
 
 use tauri::Manager;
 
@@ -18,6 +21,8 @@ mod hud_config;
 #[cfg(any(target_os = "windows", test))]
 mod news;
 mod occlusion;
+#[cfg(any(target_os = "windows", test))]
+mod perf_diagnostics;
 #[cfg(target_os = "windows")]
 mod projects;
 #[cfg(target_os = "windows")]
@@ -30,7 +35,7 @@ mod trending;
 mod wsl;
 
 #[derive(Default)]
-struct HudVisibilityState(AtomicU8);
+pub(crate) struct HudVisibilityState(pub(crate) Arc<AtomicU8>);
 
 #[tauri::command]
 fn hud_visibility(state: tauri::State<'_, HudVisibilityState>) -> occlusion::HudVisibility {
@@ -67,6 +72,7 @@ pub fn run() {
     let builder = builder
         .manage(system_metrics::native::Metrics::default())
         .manage(desktop::DesktopIconsState::default())
+        .manage(perf_diagnostics::native::PerfDiagnosticsState::default())
         .invoke_handler(tauri::generate_handler![
             ai::native::ai_settings,
             ai::native::save_ai_settings,
@@ -85,6 +91,7 @@ pub fn run() {
             ai::native::stop_chat,
             system_metrics::native::get_system_metrics,
             system_metrics::native::get_gpu_metrics,
+            perf_diagnostics::native::get_hud_process_metrics,
             hud_visibility,
             fullscreen_covered,
             autostart::get_autostart_status,
@@ -110,7 +117,11 @@ pub fn run() {
                 .ok_or_else(|| std::io::Error::other("找不到 HUD 窗口"))?;
 
             #[cfg(target_os = "windows")]
-            desktop::setup(app, &window)?;
+            desktop::setup(
+                app,
+                &window,
+                Arc::clone(&app.state::<HudVisibilityState>().0),
+            )?;
 
             window.show()?;
             Ok(())

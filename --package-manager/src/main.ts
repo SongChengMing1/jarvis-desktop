@@ -22,14 +22,19 @@ import {
   type UiScaleMode,
 } from './hudLayout';
 import {
+  PerfTracker,
   bgCanvasScale,
   bgDpr,
   coreDpr,
   effectiveVisibility,
+  formatPerfBadges,
+  formatPerfReport,
   metricPollInterval,
   normalizeVisibility,
+  scheduleDelayMs,
   shouldRenderFrame,
   targetFrameIntervalMs,
+  type HudProcessMetrics,
   type HudVisibility,
   type MetricSource,
   type PerformanceMode,
@@ -172,14 +177,19 @@ function toast(msg: string, sub = 'J.A.R.V.I.S', kind: ToastKind = 'ok') {
   setTimeout(() => el.remove(), 2650);
 }
 
-/* ---------- 噪点纹理 ---------- */
-(function makeNoise() {
-  const c = document.createElement('canvas'); c.width = c.height = 160;
-  const x = c.getContext('2d'), d = x.createImageData(160, 160);
+/* ---------- 噪点纹理（按需懒加载，仅标准模式 + 背景特效启用） ---------- */
+let noiseReady = false;
+function ensureNoise() {
+  if (noiseReady) return;
+  const noiseEl = $('#noise') as HTMLElement | null;
+  if (!noiseEl) return;
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const x = c.getContext('2d'), d = x.createImageData(128, 128);
   for (let i = 0; i < d.data.length; i += 4) { const v = Math.random() * 255; d.data[i] = d.data[i + 1] = d.data[i + 2] = v; d.data[i + 3] = 255; }
   x.putImageData(d, 0, 0);
-  $('#noise').style.background = `url(${c.toDataURL()})`;
-})();
+  noiseEl.style.background = `url(${c.toDataURL()})`;
+  noiseReady = true;
+}
 
 /* ---------- 背景：六边形网格 + 尘埃 + 扫描带 ---------- */
 const bg = $('#bg'), bgx = bg.getContext('2d', { alpha: false });
@@ -205,18 +215,8 @@ const scanStrip = (() => {
   x.fillStyle = 'rgba(160,250,255,.12)'; x.fillRect(0, 123, 1, 1);
   return c;
 })();
-let hexCache = null, bgBoostGrad = null, dust = [];
-function resizeBg() {
-  const W = innerWidth, H = innerHeight;
-  const d = bgDpr() * bgCanvasScale(W, H);
-  bg.width = Math.max(1, Math.round(W * d));
-  bg.height = Math.max(1, Math.round(H * d));
-  bgx.setTransform(d, 0, 0, d, 0, 0);
-  // 预烘焙底色、基础辉光与六边形网格
-  hexCache = document.createElement('canvas');
-  hexCache.width = bg.width; hexCache.height = bg.height;
-  const h = hexCache.getContext('2d', { alpha: false });
-  h.setTransform(d, 0, 0, d, 0, 0);
+let hexCache = null, bgBoostGrad = null, dust = [], bgStaticDrawn = false;
+function drawHexGrid(h: CanvasRenderingContext2D, W: number, H: number) {
   h.fillStyle = '#02060d';
   h.fillRect(0, 0, W, H);
   const baseGlow = h.createRadialGradient(W / 2, H * .42, 0, W / 2, H * .42, H * .8);
@@ -239,6 +239,30 @@ function resizeBg() {
       if (Math.random() < .015) { h.fillStyle = 'rgba(80,220,255,.05)'; h.fill(); }
     }
   }
+}
+function resizeBg() {
+  const W = innerWidth, H = innerHeight;
+  const mode = savedPreferences.performanceMode;
+  const d = bgDpr() * bgCanvasScale(W, H, mode);
+  bg.width = Math.max(1, Math.round(W * d));
+  bg.height = Math.max(1, Math.round(H * d));
+  bgx.setTransform(d, 0, 0, d, 0, 0);
+  if (mode === 'static') {
+    // 静态节能模式直接绘制到主画布，释放全屏离屏 hexCache（省 8–15 MB 内存）
+    hexCache = null;
+    bgBoostGrad = null;
+    dust = [];
+    drawHexGrid(bgx, W, H);
+    bgStaticDrawn = true;
+    return;
+  }
+  // 预烘焙底色、基础辉光与六边形网格
+  hexCache = document.createElement('canvas');
+  hexCache.width = bg.width; hexCache.height = bg.height;
+  const h = hexCache.getContext('2d', { alpha: false });
+  h.setTransform(d, 0, 0, d, 0, 0);
+  drawHexGrid(h, W, H);
+  bgStaticDrawn = false;
   bgBoostGrad = bgx.createRadialGradient(W / 2, H * .42, 0, W / 2, H * .42, H * .8);
   bgBoostGrad.addColorStop(0, 'rgba(20,110,170,.24)');
   bgBoostGrad.addColorStop(.5, 'rgba(6,30,60,.08)');
@@ -247,22 +271,36 @@ function resizeBg() {
 }
 function drawBg(t, dt) {
   const W = innerWidth, H = innerHeight;
-  if (!hexCache || W <= 0 || H <= 0) return;
+  if (W <= 0 || H <= 0) return;
+  const dynamicBg = currentVisibility === 'active'
+    && savedPreferences.backgroundEffects
+    && savedPreferences.performanceMode !== 'static';
+  const boosted = core.boost > .02 && !!bgBoostGrad;
+  if (!dynamicBg && !boosted) {
+    if (bgStaticDrawn) return;
+    if (hexCache) bgx.drawImage(hexCache, 0, 0, W, H);
+    bgStaticDrawn = true;
+    return;
+  }
+  if (!hexCache) return;
+  bgStaticDrawn = false;
   bgx.drawImage(hexCache, 0, 0, W, H);
   // 仅在核心激活/思考时叠加动态中央辉光
-  if (core.boost > .02 && bgBoostGrad) {
+  if (boosted) {
     bgx.globalAlpha = Math.min(1, core.boost * .45);
     bgx.fillStyle = bgBoostGrad;
     bgx.fillRect(0, 0, W, H);
     bgx.globalAlpha = 1;
   }
-  if (currentVisibility === 'throttled' || !savedPreferences.backgroundEffects || savedPreferences.performanceMode === 'static') return;
+  if (!dynamicBg) return;
   // 扫描带（复用离屏渐变条，零每帧对象分配）
   const sy = (t * 60) % (H + 300) - 150;
   bgx.drawImage(scanStrip, 0, sy - 120, W, 125);
-  // 尘埃分桶批量绘制（仅 4 次 fillStyle 切换）
+  // 尘埃分桶批量绘制（仅 4 次 fillStyle 切换；省电模式减半粒子）
+  const dustLimit = savedPreferences.performanceMode === 'eco' ? 32 : dust.length;
   dustCounts.fill(0);
-  for (const p of dust) {
+  for (let di = 0; di < dustLimit; di++) {
+    const p = dust[di];
     p.y -= p.v * dt; p.x += Math.sin(t + p.p) * 6 * dt;
     if (p.y < -5) { p.y = H + 5; p.x = rand(0, W); }
     const b = clamp(Math.floor((.5 + .5 * Math.sin(t * 2 + p.p)) * DUST_COLORS.length), 0, DUST_COLORS.length - 1);
@@ -535,30 +573,48 @@ const coreCv = $('#core'), cx2 = coreCv.getContext('2d');
 const CS = 800;
 const core = { state: 'idle', hover: false, boost: 0, rot: 0, act: 0, waves: [], think: 0 };
 const hasConic = typeof cx2.createConicGradient === 'function';
-function ring(c, r, a0, a1, w, a, col = '95,244,255') {
-  c.strokeStyle = `rgba(${col},${a})`; c.lineWidth = w;
+function ringStyle(c, r, a0, a1, w, strokeStyle: string) {
+  c.strokeStyle = strokeStyle; c.lineWidth = w;
   c.beginPath(); c.arc(0, 0, r, a0, a1); c.stroke();
 }
-function makeCoreLayer(d: number, draw: (c: CanvasRenderingContext2D) => void) {
+function ring(c, r, a0, a1, w, a, col = '95,244,255') {
+  ringStyle(c, r, a0, a1, w, `rgba(${col},${a})`);
+}
+function makeCoreLayer(d: number, size: number, draw: (c: CanvasRenderingContext2D) => void) {
   const cv = document.createElement('canvas');
-  cv.width = Math.max(1, Math.round(CS * d));
-  cv.height = Math.max(1, Math.round(CS * d));
+  cv.width = Math.max(1, Math.round(size * d));
+  cv.height = Math.max(1, Math.round(size * d));
   const c = cv.getContext('2d');
   c.setTransform(d, 0, 0, d, 0, 0);
-  c.translate(CS / 2, CS / 2);
+  c.translate(size / 2, size / 2);
   draw(c);
   return cv;
 }
+const TICK_LAYER_SIZE = 780;
+const SEG_LAYER_SIZE = 640;
+const REACTOR_LAYER_SIZE = 216;
+const RADAR_LAYER_SIZE = 720;
+const RING_STYLES = {
+  brightBase: 'rgba(95,244,255,.18)',
+  brightGlow: 'rgba(95,244,255,.12)',
+  brightCore: 'rgba(95,244,255,.9)',
+  dash280: 'rgba(95,244,255,.5)',
+  arcGlow: 'rgba(95,244,255,.08)',
+  arcCore: 'rgba(95,244,255,.75)',
+  triBase: 'rgba(95,244,255,.3)',
+  dash205: 'rgba(95,244,255,.4)',
+  equator: 'rgba(95,244,255,.35)',
+} as const;
 let tickRingCache = null, segRingCache = null, reactorRingCache = null, radarCache = null;
 let coreOuterGlow = null, coreCenterGlow = null;
 function resizeCore() {
-  const d = coreDpr(window.devicePixelRatio, currentLayout.scale * (currentLayout.coreSize / CS));
+  const d = coreDpr(window.devicePixelRatio, currentLayout.scale * (currentLayout.coreSize / CS), savedPreferences.performanceMode);
   coreCv.width = Math.max(1, Math.round(CS * d));
   coreCv.height = Math.max(1, Math.round(CS * d));
   cx2.setTransform(d, 0, 0, d, 0, 0);
 
-  // 预渲染刚性旋转的刻度环、分段环、反应堆内环和雷达扇区
-  tickRingCache = makeCoreLayer(d, c => {
+  // 按实际外径裁剪离屏缓存尺寸，大幅减少显存与填充带宽（reactorRingCache 体积缩减 ~93%）
+  tickRingCache = makeCoreLayer(d, TICK_LAYER_SIZE, c => {
     for (let i = 0; i < 180; i++) {
       const a = i / 180 * TAU, big = i % 15 === 0, L = big ? 14 : i % 5 ? 4 : 8;
       c.strokeStyle = `rgba(95,244,255,${big ? .9 : .35})`; c.lineWidth = big ? 2 : 1;
@@ -572,14 +628,14 @@ function resizeCore() {
     ring(c, 378, 0, TAU, 1, .25);
   });
 
-  segRingCache = makeCoreLayer(d, c => {
+  segRingCache = makeCoreLayer(d, SEG_LAYER_SIZE, c => {
     for (let i = 0; i < 48; i++) {
       const a = i / 48 * TAU;
       ring(c, 305, a, a + TAU / 48 * .6, 8, i % 6 === 0 ? .55 : .14);
     }
   });
 
-  reactorRingCache = makeCoreLayer(d, c => {
+  reactorRingCache = makeCoreLayer(d, REACTOR_LAYER_SIZE, c => {
     for (let i = 0; i < 10; i++) {
       const a = i / 10 * TAU;
       ring(c, 78, a, a + TAU / 10 * .72, 16, .34);
@@ -589,7 +645,7 @@ function resizeCore() {
     ring(c, 58, 0, TAU, 1.5, .9);
   });
 
-  radarCache = hasConic ? makeCoreLayer(d, c => {
+  radarCache = hasConic ? makeCoreLayer(d, RADAR_LAYER_SIZE, c => {
     const cg = c.createConicGradient(0, 0, 0);
     cg.addColorStop(0, 'rgba(95,244,255,.22)');
     cg.addColorStop(.08, 'rgba(95,244,255,0)');
@@ -637,10 +693,12 @@ let flashAnimation: Animation | undefined;
 function activate() {
   core.act = 1;
   for (let i = 0; i < 4; i++) core.waves.push({ r: 90, d: i * .12, life: 1 });
-  const f = $('#flash');
+  const f = $('#flash') as HTMLElement;
   flashAnimation?.cancel();
+  f.hidden = false;
   flashAnimation = f.animate([{ opacity: 0 }, { opacity: 1, offset: .12 }, { opacity: 0 }], { duration: 1100, easing: 'ease-out' });
-  if (raf === null) flashAnimation.pause();
+  flashAnimation.onfinish = flashAnimation.oncancel = () => { f.hidden = true; };
+  if (raf === null && rafTimer === null) flashAnimation.pause();
   document.body.classList.remove('jolt'); void document.body.offsetWidth; document.body.classList.add('jolt');
   setCoreState('active');
   setTimeout(() => { if (core.state === 'active') setCoreState('idle'); }, 1600);
@@ -676,52 +734,58 @@ function drawCore(t, dt) {
   c.ellipse(0, 0, (currentLayout.orbitRx * coreRatio) / breathe, (currentLayout.orbitRy * coreRatio) / breathe, 0, 0, TAU);
   c.stroke(); c.restore();
 
-  // 雷达扫描扇区（离屏缓存旋转）
-  if (radarCache) {
+  // 雷达扫描扇区（离屏缓存旋转；半遮挡降频态跳过）
+  if (radarCache && currentVisibility !== 'throttled') {
     c.save(); c.rotate(R * .5);
     c.globalAlpha = clamp(.75 + B * .2, 0, 1);
-    c.drawImage(radarCache, -CS / 2, -CS / 2, CS, CS);
+    c.drawImage(radarCache, -RADAR_LAYER_SIZE / 2, -RADAR_LAYER_SIZE / 2, RADAR_LAYER_SIZE, RADAR_LAYER_SIZE);
     c.restore();
   }
 
   // 刻度环 r=372（离屏缓存旋转）
   c.save(); c.rotate(R * .04);
-  c.drawImage(tickRingCache, -CS / 2, -CS / 2, CS, CS);
+  c.drawImage(tickRingCache, -TICK_LAYER_SIZE / 2, -TICK_LAYER_SIZE / 2, TICK_LAYER_SIZE, TICK_LAYER_SIZE);
   c.restore();
 
-  // 亮弧 r=330
-  ring(c, 330, 0, TAU, 1, .18);
-  for (let i = 0; i < 4; i++) { const a = R * .3 + i * TAU / 4; ring(c, 330, a, a + .35, 6, .12); ring(c, 330, a, a + .35, 2, .9); }
+  // 亮弧 r=330（复用常量样式串，零每帧字符串分配）
+  ringStyle(c, 330, 0, TAU, 1, RING_STYLES.brightBase);
+  for (let i = 0; i < 4; i++) {
+    const a = R * .3 + i * TAU / 4;
+    ringStyle(c, 330, a, a + .35, 6, RING_STYLES.brightGlow);
+    ringStyle(c, 330, a, a + .35, 2, RING_STYLES.brightCore);
+  }
 
   // 分段环 r=305 (反向，离屏缓存旋转)
   c.save(); c.rotate(-R * .2);
   c.globalAlpha = clamp(.92 + B * .08, 0, 1);
-  c.drawImage(segRingCache, -CS / 2, -CS / 2, CS, CS);
+  c.drawImage(segRingCache, -SEG_LAYER_SIZE / 2, -SEG_LAYER_SIZE / 2, SEG_LAYER_SIZE, SEG_LAYER_SIZE);
   c.restore();
 
   // 虚线环 r=280
-  c.save(); c.rotate(R * .12); c.setLineDash([1, 5]); ring(c, 280, 0, TAU, 2, .5); c.setLineDash([]); c.restore();
+  c.save(); c.rotate(R * .12); c.setLineDash([1, 5]); ringStyle(c, 280, 0, TAU, 2, RING_STYLES.dash280); c.setLineDash([]); c.restore();
 
   // 粗弧仪表 r=255
   for (let i = 0; i < 3; i++) {
     const a = R * (.6 + i * .15) + i * 2.1, len = 0.9 + Math.sin(t * (1 + i * .4) + i) * .5 + B * .3;
-    ring(c, 255, a, a + len, 12, .08); ring(c, 255, a, a + len, 4, .75);
+    ringStyle(c, 255, a, a + len, 12, RING_STYLES.arcGlow);
+    ringStyle(c, 255, a, a + len, 4, RING_STYLES.arcCore);
   }
 
   // 三角标记 r=228
-  ring(c, 228, 0, TAU, 1, .3);
+  ringStyle(c, 228, 0, TAU, 1, RING_STYLES.triBase);
   c.save(); c.rotate(-R * .8); c.fillStyle = 'rgba(168,246,255,.9)';
   for (let i = 0; i < 4; i++) { c.rotate(TAU / 4); c.beginPath(); c.moveTo(0, -222); c.lineTo(-6, -212); c.lineTo(6, -212); c.closePath(); c.fill(); }
   c.restore();
-  c.save(); c.rotate(R * .5); c.setLineDash([24, 10, 4, 10]); ring(c, 205, 0, TAU, 1.5, .4); c.setLineDash([]); c.restore();
+  c.save(); c.rotate(R * .5); c.setLineDash([24, 10, 4, 10]); ringStyle(c, 205, 0, TAU, 1.5, RING_STYLES.dash205); c.setLineDash([]); c.restore();
 
-  // 粒子球 r=165（5 桶批量绘制，零每帧字符串分配）
+  // 粒子球 r=165（5 桶批量绘制；省电与半遮挡态减半采样）
   const sr = 165 * (1 + Math.sin(t * 6) * .03 * B + A * .35);
   const ay = R * .35, ax = .45 + Math.sin(t * .3) * .2;
   const cyA = Math.cos(ay), syA = Math.sin(ay), cxA = Math.cos(ax), sxA = Math.sin(ax);
+  const sphStep = (currentVisibility === 'throttled' || savedPreferences.performanceMode === 'eco') ? 2 : 1;
   sphCounts.fill(0);
   const jittering = B > 1.5;
-  for (let i = 0; i < SPH_COUNT; i++) {
+  for (let i = 0; i < SPH_COUNT; i += sphStep) {
     const p = SPH[i];
     const x = p[0], y = p[1], z = p[2];
     const j = jittering ? (Math.sin(t * 20 + p[3] * 50) * .04) : 0;
@@ -744,12 +808,12 @@ function drawCore(t, dt) {
     for (let i = 0; i < count; i++) c.fillRect(xs[i], ys[i], ss[i], ss[i]);
   }
   // 球外环带（赤道）
-  c.save(); c.scale(1, Math.sin(ax) * .9 + .1); ring(c, sr * 1.08, 0, TAU, 1, .35); c.restore();
+  c.save(); c.scale(1, Math.sin(ax) * .9 + .1); ringStyle(c, sr * 1.08, 0, TAU, 1, RING_STYLES.equator); c.restore();
 
   // 反应堆核心（复用渐变 + 离屏旋转环）
   c.fillStyle = coreCenterGlow; c.beginPath(); c.arc(0, 0, 120, 0, TAU); c.fill();
   c.save(); c.rotate(R * .9);
-  c.drawImage(reactorRingCache, -CS / 2, -CS / 2, CS, CS);
+  c.drawImage(reactorRingCache, -REACTOR_LAYER_SIZE / 2, -REACTOR_LAYER_SIZE / 2, REACTOR_LAYER_SIZE, REACTOR_LAYER_SIZE);
   c.restore();
   c.save(); c.rotate(-R * .25); c.strokeStyle = 'rgba(220,252,255,.85)'; c.lineWidth = 2.5;
   c.beginPath(); for (let i = 0; i < 3; i++) { const a = i / 3 * TAU - Math.PI / 2; i ? c.lineTo(46 * Math.cos(a), 46 * Math.sin(a)) : c.moveTo(46 * Math.cos(a), 46 * Math.sin(a)); } c.closePath(); c.stroke();
@@ -1306,17 +1370,32 @@ async function savePreferences(patch: Partial<HudPreferences>): Promise<HudPrefe
   return savedPreferences;
 }
 
+let appliedPerfMode: PerformanceMode = savedPreferences.performanceMode;
+const perfTracker = new PerfTracker(60);
+let perfTrackingEnabled = false;
+let latestProcessMetrics: HudProcessMetrics | null = null;
+
 function applyHudPreferences(prefs: HudPreferences) {
   const isStatic = prefs.performanceMode === 'static';
+  const isEco = prefs.performanceMode === 'eco';
+  const modeChanged = prefs.performanceMode !== appliedPerfMode;
+  appliedPerfMode = prefs.performanceMode;
   document.documentElement.classList.toggle('hud-static', isStatic);
-  const scanEl = $('#scan') as HTMLElement | null;
+  document.documentElement.classList.toggle('hud-eco', isEco);
+  const vignetteEl = $('#vignette') as HTMLElement | null;
+  if (vignetteEl) vignetteEl.classList.toggle('with-scan', prefs.backgroundEffects);
   const noiseEl = $('#noise') as HTMLElement | null;
-  if (scanEl) scanEl.hidden = !prefs.backgroundEffects;
-  if (noiseEl) noiseEl.hidden = !prefs.backgroundEffects;
+  const showNoise = prefs.backgroundEffects && prefs.performanceMode === 'standard';
+  if (showNoise) ensureNoise();
+  if (noiseEl) noiseEl.hidden = !showNoise;
   if (currentScaleMode !== prefs.uiScaleMode) {
     currentScaleMode = prefs.uiScaleMode;
     fit(true);
+  } else if (modeChanged) {
+    resizeCanvases();
   }
+  if (modeChanged) perfTracker.reset();
+  bgStaticDrawn = false;
   orbitDirty = true;
   syncAnimationState();
   if (currentVisibility !== 'paused') {
@@ -1344,6 +1423,84 @@ function setupDesktopSettings() {
 
   const perfCards = Array.from(document.querySelectorAll<HTMLButtonElement>('#perfModeCards .perf-card'));
   const scaleButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('#uiScaleBlade button'));
+  const perfVisibilityBadge = document.getElementById('perfVisibilityBadge');
+  const perfFpsBadge = document.getElementById('perfFpsBadge');
+  const perfProcessBadge = document.getElementById('perfProcessBadge');
+  const copyPerfReportBtn = document.getElementById('copyPerfReport') as HTMLButtonElement | null;
+  let telemetryTimer: number | undefined;
+  let telemetryPending = false;
+  let telemetrySeq = 0;
+
+  const renderPerfTelemetry = () => {
+    if (!perfVisibilityBadge || !perfFpsBadge || !perfProcessBadge) return;
+    const snap = perfTracker.snapshot(currentVisibility, savedPreferences.performanceMode);
+    const view = formatPerfBadges(snap, latestProcessMetrics, nativeWindows);
+    perfVisibilityBadge.textContent = view.visibilityText;
+    perfFpsBadge.textContent = view.fpsText;
+    perfProcessBadge.textContent = view.processText;
+    perfProcessBadge.classList.toggle('live', view.processTone === 'live');
+    perfProcessBadge.classList.toggle('cost', view.processTone === 'cost');
+  };
+
+  const pollPerfMetrics = () => {
+    if (!perfTrackingEnabled) return;
+    renderPerfTelemetry();
+    if (!nativeWindows || telemetryPending) return;
+    telemetryPending = true;
+    const seq = telemetrySeq;
+    void invoke<HudProcessMetrics>('get_hud_process_metrics')
+      .then(metrics => {
+        if (seq !== telemetrySeq || !perfTrackingEnabled) return;
+        latestProcessMetrics = metrics;
+        renderPerfTelemetry();
+      })
+      .catch(() => {
+        if (seq !== telemetrySeq || !perfTrackingEnabled) return;
+        if (perfProcessBadge) perfProcessBadge.textContent = '进程树 读取失败';
+      })
+      .finally(() => {
+        telemetryPending = false;
+      });
+  };
+
+  const setPerfTelemetryActive = (active: boolean) => {
+    if (perfTrackingEnabled === active) {
+      if (active) renderPerfTelemetry();
+      return;
+    }
+    perfTrackingEnabled = active;
+    telemetrySeq++;
+    window.clearInterval(telemetryTimer);
+    telemetryTimer = undefined;
+    if (active) {
+      perfTracker.reset();
+      latestProcessMetrics = null;
+      pollPerfMetrics();
+      telemetryTimer = window.setInterval(pollPerfMetrics, 2000);
+    }
+  };
+
+  if (copyPerfReportBtn) {
+    copyPerfReportBtn.onclick = async () => {
+      const snap = perfTracker.snapshot(currentVisibility, savedPreferences.performanceMode);
+      const displayText = formatDisplayTelemetry(
+        nativeDisplayInfo,
+        innerWidth,
+        innerHeight,
+        window.devicePixelRatio || 1,
+        nativeWindows,
+      );
+      const report = formatPerfReport(snap, latestProcessMetrics, displayText, nativeWindows);
+      try {
+        await navigator.clipboard.writeText(report);
+        flashSettingsSync('✓ 已复制性能报告');
+      } catch {
+        statusEl.classList.add('error');
+        statusEl.textContent = '无法写入剪贴板，请检查系统权限';
+      }
+    };
+  }
+
   let pendingWrite = Promise.resolve();
   let pendingAutostart = Promise.resolve();
   let autostartStatus: AutostartStatus = nativeWindows
@@ -1512,6 +1669,11 @@ function setupDesktopSettings() {
     applyInstant(next);
   };
   settingsDialog.addEventListener('prepare-settings', prepareDesktopSettings);
+  settingsDialog.addEventListener('settings-section-changed', event => {
+    const section = (event as CustomEvent<string>).detail;
+    setPerfTelemetryActive(settingsDialog.open && section === 'desktop');
+  });
+  settingsDialog.addEventListener('close', () => setPerfTelemetryActive(false));
   registerSectionReset('desktop', prepareDesktopSettings);
   form.onsubmit = event => {
     event.preventDefault();
@@ -1540,9 +1702,30 @@ setupDesktopSettings();
 /* ---------- 主循环与可见状态（30fps 标准 / 15fps 省电 / 静态节能 / 部分遮挡 12fps / 全遮挡暂停） ---------- */
 let hostVisibility: HudVisibility = 'active';
 let raf: number | null = null;
+let rafTimer: number | null = null;
 let staticTimer: number | null = null;
 let metricsActive = false;
 let lastDraw = 0, clockAcc = 0, animationTime = 0;
+
+function stopFrameLoop() {
+  if (raf !== null) { cancelAnimationFrame(raf); raf = null; }
+  if (rafTimer !== null) { window.clearTimeout(rafTimer); rafTimer = null; }
+}
+
+function scheduleNextFrame(minInterval: number) {
+  if (!Number.isFinite(minInterval)) return;
+  const delay = scheduleDelayMs(minInterval);
+  if (delay > 0) {
+    rafTimer = window.setTimeout(() => {
+      rafTimer = null;
+      if (raf === null && currentVisibility !== 'paused' && savedPreferences.performanceMode !== 'static') {
+        raf = requestAnimationFrame(loop);
+      }
+    }, delay);
+  } else {
+    raf = requestAnimationFrame(loop);
+  }
+}
 
 function renderStaticFrame() {
   drawBg(animationTime, 0);
@@ -1554,9 +1737,9 @@ function renderStaticFrame() {
 }
 
 function loop(now) {
+  raf = null;
   const minInterval = targetFrameIntervalMs(currentVisibility, savedPreferences.performanceMode);
   if (!Number.isFinite(minInterval)) {
-    raf = null;
     lastDraw = 0;
     return;
   }
@@ -1564,18 +1747,22 @@ function loop(now) {
     raf = requestAnimationFrame(loop);
     return;
   }
-  const dt = lastDraw > 0 ? clamp((now - lastDraw) / 1000, 0, .1) : 1 / 30;
+  const intervalMs = lastDraw > 0 ? now - lastDraw : 0;
+  const dt = lastDraw > 0 ? clamp(intervalMs / 1000, 0, .1) : 1 / 30;
   lastDraw = now;
   animationTime += dt;
+  const measure = perfTrackingEnabled;
+  const t0 = measure ? performance.now() : 0;
   drawBg(animationTime, dt);
   drawOrbit(dt);
   drawCore(animationTime, dt);
   drawStats(dt);
   if (currentVisibility === 'active' && animationTime >= nextTermUpdate) nextTermStep();
-  const clockStep = currentVisibility === 'throttled' ? 1 : .25;
+  const clockStep = currentVisibility === 'throttled' ? 1 : savedPreferences.performanceMode === 'eco' ? .5 : .25;
   clockAcc += dt;
   if (clockAcc >= clockStep) { clockAcc = 0; tickClock(); }
-  raf = requestAnimationFrame(loop);
+  if (measure) perfTracker.record(performance.now() - t0, intervalMs);
+  scheduleNextFrame(minInterval);
 }
 
 function syncAnimationState() {
@@ -1591,6 +1778,7 @@ function syncAnimationState() {
   document.documentElement.classList.toggle('hud-paused', paused);
   document.documentElement.classList.toggle('hud-throttled', throttled);
   document.documentElement.classList.toggle('hud-static', isStatic);
+  bgStaticDrawn = false;
   syncHorizon(!paused);
   syncNews(!paused);
   syncTrending(!paused);
@@ -1605,12 +1793,12 @@ function syncAnimationState() {
   }
 
   if (paused) {
-    if (raf !== null) { cancelAnimationFrame(raf); raf = null; }
+    stopFrameLoop();
     if (staticTimer !== null) { window.clearInterval(staticTimer); staticTimer = null; }
     lastDraw = 0;
     if (flashAnimation?.playState === 'running') flashAnimation.pause();
   } else if (isStatic) {
-    if (raf !== null) { cancelAnimationFrame(raf); raf = null; }
+    stopFrameLoop();
     lastDraw = 0;
     renderStaticFrame();
     if (staticTimer === null) {
@@ -1621,13 +1809,18 @@ function syncAnimationState() {
     }
   } else {
     if (staticTimer !== null) { window.clearInterval(staticTimer); staticTimer = null; }
-    if (raf === null) {
+    if (raf === null && rafTimer === null) {
       if (flashAnimation?.playState === 'paused') flashAnimation.play();
       clockAcc = 0;
       tickClock();
       lastDraw = 0;
       raf = requestAnimationFrame(loop);
     } else if (nextVisibility === 'active') {
+      if (rafTimer !== null) {
+        window.clearTimeout(rafTimer);
+        rafTimer = null;
+        if (raf === null) raf = requestAnimationFrame(loop);
+      }
       clockAcc = 0;
       tickClock();
     }

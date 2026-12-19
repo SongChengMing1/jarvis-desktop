@@ -1,4 +1,8 @@
-use std::{io, ptr::null_mut, sync::Mutex};
+use std::{
+    io,
+    ptr::null_mut,
+    sync::{Arc, Mutex, atomic::AtomicU8},
+};
 
 use tauri::{
     App, Emitter, Manager, WebviewWindow, WindowEvent,
@@ -55,7 +59,7 @@ pub(crate) fn get_display_info(window: WebviewWindow) -> Result<DisplayInfo, Str
         .ok_or_else(|| "无法读取主显示器信息".into())
 }
 
-pub fn setup(app: &App, window: &WebviewWindow) -> tauri::Result<()> {
+pub fn setup(app: &App, window: &WebviewWindow, visibility: Arc<AtomicU8>) -> tauri::Result<()> {
     window.set_minimizable(false)?;
     fit_workspace(window, true)?;
 
@@ -100,6 +104,7 @@ pub fn setup(app: &App, window: &WebviewWindow) -> tauri::Result<()> {
     let hud_display = window.clone();
     layer::install(
         window.hwnd()?.0.cast(),
+        visibility,
         Box::new(move || {
             if let Err(error) = fit_workspace(&hud_display, false) {
                 eprintln!("[desktop] 无法响应显示变化：{error}");

@@ -1,5 +1,3 @@
-@import 'katex/dist/katex.min.css';
-
 /* =========================================================
    J.A.R.V.I.S. v2 DESIGN SYSTEM (Ice-Blue HUD Preserved)
    Zero backdrop-filter · GPU-composited transitions only
@@ -36,8 +34,9 @@ html, body {
 
 /* ---- Visibility & Performance Lifecycle ---- */
 .hud-paused *, .hud-paused *::before, .hud-paused *::after { animation-play-state: paused !important; }
-.hud-throttled #news ul.rolling, .hud-throttled .beacon, .hud-throttled #cmd .core-glyph, .hud-throttled #term .cur,
-.hud-static #news ul.rolling, .hud-static .beacon, .hud-static #cmd .core-glyph, .hud-static #term .cur {
+.hud-throttled #news ul.rolling, .hud-throttled .beacon, .hud-throttled #cmd .core-glyph, .hud-throttled #term .cur, .hud-throttled #clock .t .colon,
+.hud-static #news ul.rolling, .hud-static .beacon, .hud-static #cmd .core-glyph, .hud-static #term .cur, .hud-static #clock .t .colon,
+.hud-eco .beacon, .hud-eco #cmd .core-glyph, .hud-eco #term .cur {
   animation-play-state: paused !important;
 }
 
@@ -47,9 +46,10 @@ html, body {
   position: fixed; inset: 0; z-index: 48; pointer-events: none;
   background: radial-gradient(ellipse at 50% 44%, transparent 46%, rgba(0, 4, 10, .68) 100%);
 }
-#scan {
-  position: fixed; inset: 0; z-index: 49; pointer-events: none;
-  background: repeating-linear-gradient(to bottom, rgba(110, 238, 255, .026) 0 1px, transparent 1px 3px);
+#vignette.with-scan {
+  background:
+    repeating-linear-gradient(to bottom, rgba(110, 238, 255, .026) 0 1px, transparent 1px 3px),
+    radial-gradient(ellipse at 50% 44%, transparent 46%, rgba(0, 4, 10, .68) 100%);
 }
 #noise { position: fixed; inset: 0; z-index: 50; pointer-events: none; opacity: .035; }
 #flash {
@@ -74,6 +74,7 @@ html, body {
    ========================================================= */
 .panel {
   position: absolute;
+  contain: layout style;
   background: var(--panel-bg);
   border: 1px solid var(--line);
   box-shadow: inset 0 0 28px rgba(32, 180, 255, .055), 0 8px 28px rgba(0, 6, 14, .42);
@@ -1074,6 +1075,8 @@ input.hud-toggle[type="checkbox"]:disabled { opacity: .55; cursor: wait; }
 
 /* Performance Mode Visual Core Cards */
 .perf-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.perf-telemetry-bar { margin-top: 10px; margin-bottom: 12px; }
+.perf-telemetry-badges { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .perf-card {
   position: relative; padding: 14px 14px 12px; text-align: left;
   border: 1px solid rgba(95, 244, 255, .2); background: rgba(4, 20, 35, .64);

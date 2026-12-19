@@ -1,5 +1,6 @@
 import type { Token } from 'marked';
 import { addSvgPreview, svgImageUrl } from './chatSvg.ts';
+import { copyButton } from './copyButton.ts';
 import { chatMarkdown, typeset } from './math.ts';
 import hljs from 'highlight.js/lib/core';
 import bash from 'highlight.js/lib/languages/bash';
@@ -23,25 +24,7 @@ const languages = { bash, c, cpp, csharp, css, go, java, javascript, json, power
 for (const [name, grammar] of Object.entries(languages)) hljs.registerLanguage(name, grammar);
 hljs.registerAliases(['shell', 'zsh'], { languageName: 'bash' });
 
-export function copyButton(label: string, source: string | (() => string)) {
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.textContent = label;
-  button.onclick = async () => {
-    button.disabled = true;
-    try {
-      await navigator.clipboard.writeText(typeof source === 'string' ? source : source());
-      button.textContent = '已复制';
-    } catch {
-      button.textContent = '复制失败，请手动选择';
-    }
-    window.setTimeout(() => {
-      button.textContent = label;
-      button.disabled = false;
-    }, 1500);
-  };
-  return button;
-}
+export { copyButton };
 
 function codeBlock(source: string, hint: string, complete: boolean) {
   const block = document.createElement('section');

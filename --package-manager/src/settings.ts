@@ -92,7 +92,12 @@ function applySection(section: SettingsSection) {
   const main = document.getElementById('settingsMain');
   if (main) main.scrollTop = 0;
   const dialog = getDialog();
-  if (dialog) dialog.scrollTop = 0;
+  if (dialog) {
+    dialog.scrollTop = 0;
+    if (typeof CustomEvent === 'function') {
+      dialog.dispatchEvent(new CustomEvent('settings-section-changed', { detail: section }));
+    }
+  }
 }
 
 function discardPending() {

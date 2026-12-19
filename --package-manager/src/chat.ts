@@ -1,6 +1,31 @@
-import { copyButton, renderMarkdown } from './markdown.ts';
+import { copyButton } from './copyButton.ts';
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { notifyModelsChanged, openSettings, registerSectionReset, setSectionDirty } from './settings.ts';
+
+type MarkdownModule = typeof import('./markdown.ts');
+let markdownModule: MarkdownModule | null = null;
+let markdownPromise: Promise<MarkdownModule> | null = null;
+let katexCssLoaded = false;
+
+function loadMarkdown(): Promise<MarkdownModule> {
+  if (markdownModule) return Promise.resolve(markdownModule);
+  if (!katexCssLoaded && (import.meta as { env?: unknown }).env) {
+    katexCssLoaded = true;
+    void import('katex/dist/katex.min.css');
+  }
+  markdownPromise ??= import('./markdown.ts').then(mod => {
+    markdownModule = mod;
+    return mod;
+  });
+  return markdownPromise;
+}
+
+function plainMarkdownFallback(source: string) {
+  const body = document.createElement('div');
+  body.className = 'markdown plain';
+  body.textContent = source;
+  return body;
+}
 
 export interface Settings {
   id: string;
@@ -404,7 +429,12 @@ export function setupChat(native: boolean, thinking: (busy: boolean) => void, to
     return article;
   }
 
+  let historyDirty = false;
+  let mdRenderSeq = 0;
+
   function showAnswer(target: HTMLElement, source: string, latest: boolean) {
+    const seq = String(++mdRenderSeq);
+    target.dataset.mdSeq = seq;
     const actions = document.createElement('div');
     actions.className = 'answerActions';
     actions.append(copyButton('复制回复', source));
@@ -417,10 +447,23 @@ export function setupChat(native: boolean, thinking: (busy: boolean) => void, to
       retry.onclick = () => void submit(true);
       actions.append(retry);
     }
-    target.replaceChildren(renderMarkdown(source), actions);
+    if (markdownModule) {
+      target.replaceChildren(markdownModule.renderMarkdown(source), actions);
+      return;
+    }
+    target.replaceChildren(plainMarkdownFallback(source), actions);
+    void loadMarkdown().then(mod => {
+      if (target.dataset.mdSeq !== seq) return;
+      target.replaceChildren(mod.renderMarkdown(source), actions);
+    });
   }
 
   function renderHistory() {
+    if (!panelOpen && current.turns.length) {
+      historyDirty = true;
+      return;
+    }
+    historyDirty = false;
     log.replaceChildren();
     if (!current.turns.length) addMessage('J.A.R.V.I.S.', '在底部输入消息开始对话。', 'notice');
     for (const turn of current.turns) {
@@ -459,6 +502,8 @@ export function setupChat(native: boolean, thinking: (busy: boolean) => void, to
     for (const id of ['sys', 'news', 'gh']) el(id).inert = open;
     if (open) {
       reply.classList.remove('show');
+      if (current.turns.length) void loadMarkdown();
+      if (historyDirty) renderHistory();
       log.scrollTop = log.scrollHeight;
     } else if (active) reply.classList.add('show');
     input.focus();
@@ -562,6 +607,9 @@ export function setupChat(native: boolean, thinking: (busy: boolean) => void, to
     reply.classList.toggle('show', !panelOpen);
     log.scrollTop = log.scrollHeight;
     busy(id);
+    const seq = String(++mdRenderSeq);
+    target.dataset.mdSeq = seq;
+    answer.dataset.mdSeq = seq;
     let partial = '';
     let timer = 0;
     function display(text: string, complete: boolean) {
@@ -570,10 +618,13 @@ export function setupChat(native: boolean, thinking: (busy: boolean) => void, to
       if (complete) {
         showAnswer(target, text, true);
         showAnswer(answer, text, true);
-      } else {
-        const markdown = renderMarkdown(text, false);
+      } else if (markdownModule) {
+        const markdown = markdownModule.renderMarkdown(text, false);
         target.replaceChildren(markdown);
         answer.replaceChildren(markdown.cloneNode(true));
+      } else {
+        target.replaceChildren(plainMarkdownFallback(text));
+        answer.replaceChildren(plainMarkdownFallback(text));
       }
       if (follow) log.scrollTop = log.scrollHeight;
       if (followQuick) answer.scrollTop = answer.scrollHeight;
@@ -614,6 +665,7 @@ export function setupChat(native: boolean, thinking: (busy: boolean) => void, to
       if (native) void invoke('stop_chat', { id }).catch(() => toast('无法通知后台停止请求'));
       fail('已停止生成');
     };
+    const mdReady = loadMarkdown();
     try {
       let result: string;
       if (native) {
@@ -633,6 +685,8 @@ export function setupChat(native: boolean, thinking: (busy: boolean) => void, to
       }
       if (active !== id) return;
       clearTimeout(timer);
+      await mdReady;
+      if (active !== id) return;
       display(result, true);
       current.baseUrl = saved?.baseUrl ?? '';
       const turn = { question, answer: result, model: modelName };
@@ -652,7 +706,10 @@ export function setupChat(native: boolean, thinking: (busy: boolean) => void, to
   }
 
   send.onclick = () => void submit();
-  input.onfocus = () => el('cmd').classList.add('focus');
+  input.onfocus = () => {
+    el('cmd').classList.add('focus');
+    void loadMarkdown();
+  };
   input.onblur = () => el('cmd').classList.remove('focus');
   input.onkeydown = e => {
     if (e.key === 'Enter' && !e.isComposing && !active && !e.repeat) void submit();

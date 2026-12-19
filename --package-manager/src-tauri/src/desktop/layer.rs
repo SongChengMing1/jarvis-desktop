@@ -1,4 +1,13 @@
-use std::io;
+use std::{
+    cell::Cell,
+    io,
+    sync::{
+        Arc,
+        atomic::{AtomicU8, Ordering},
+    },
+};
+
+use crate::occlusion::HudVisibility;
 
 use winapi::{
     shared::{
@@ -20,17 +29,28 @@ use winapi::{
 const SUBCLASS_ID: usize = 1;
 const LAYER_TIMER: usize = 0x4a56;
 const LAYER_INTERVAL_MS: u32 = 400;
+const PAUSED_LAYER_SKIP_TICKS: u8 = 3;
 const DISPLAY_REFIT_TIMER: usize = 0x4a57;
 const DISPLAY_REFIT_DEBOUNCE_MS: u32 = 120;
 const MINIMIZED_POSITION: i32 = -32000;
 
 struct SubclassState {
+    visibility: Arc<AtomicU8>,
+    paused_ticks: Cell<u8>,
     on_display_change: Box<dyn Fn()>,
 }
 
-pub(super) fn install(hwnd: HWND, on_display_change: Box<dyn Fn()>) -> io::Result<()> {
+pub(super) fn install(
+    hwnd: HWND,
+    visibility: Arc<AtomicU8>,
+    on_display_change: Box<dyn Fn()>,
+) -> io::Result<()> {
     // Tauri setup runs on the thread that owns this window.
-    let state = Box::into_raw(Box::new(SubclassState { on_display_change }));
+    let state = Box::into_raw(Box::new(SubclassState {
+        visibility,
+        paused_ticks: Cell::new(0),
+        on_display_change,
+    }));
     unsafe {
         if SetWindowSubclass(hwnd, Some(window_proc), SUBCLASS_ID, state as usize) == 0 {
             drop(Box::from_raw(state));
@@ -108,6 +128,20 @@ unsafe extern "system" fn window_proc(
             }
             WM_TIMER if wparam == LAYER_TIMER => {
                 // Explorer can reorder its desktop without sending the HUD a message.
+                // Back off to every 3rd tick (1200ms) while paused; WM_WINDOWPOSCHANGING still
+                // handles immediate Z-order changes without delay.
+                if data != 0 {
+                    let state = &*(data as *const SubclassState);
+                    if HudVisibility::from_u8(state.visibility.load(Ordering::Relaxed)).is_paused()
+                    {
+                        let tick = state.paused_ticks.get().wrapping_add(1);
+                        if tick < PAUSED_LAYER_SKIP_TICKS {
+                            state.paused_ticks.set(tick);
+                            return 0;
+                        }
+                    }
+                    state.paused_ticks.set(0);
+                }
                 let _ = refresh(hwnd);
                 return 0;
             }

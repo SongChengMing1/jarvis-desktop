@@ -211,6 +211,12 @@ test('Stage 08 UI/UX: settings deck uses Telemetry Inspector without inline gray
   assert.match(desktopForm, /id="autostartCard"/);
   assert.match(desktopForm, /id="prefAutostart"/);
   assert.match(desktopForm, /id="autostartStateBadge"/);
+  // Stage 11 live performance telemetry bar lives in #desktopSettings without inline helper paragraphs.
+  assert.match(desktopForm, /id="perfTelemetryBar"/);
+  assert.match(desktopForm, /id="perfVisibilityBadge"/);
+  assert.match(desktopForm, /id="perfFpsBadge"/);
+  assert.match(desktopForm, /id="perfProcessBadge"/);
+  assert.match(desktopForm, /id="copyPerfReport"/);
   // Command dock keeps gear SVG on settings button, quick model pill, and omits slash command palette.
   assert.match(html, /id="openSettings"[\s\S]*?<svg[\s\S]*?M19\.4 15/);
   assert.match(html, /id="dockModelPill"/);

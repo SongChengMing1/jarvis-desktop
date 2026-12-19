@@ -34,6 +34,7 @@ use crate::{
 };
 
 const CHECK_INTERVAL: Duration = Duration::from_millis(300);
+const PAUSED_CHECK_INTERVAL: Duration = Duration::from_millis(500);
 const DWMWA_CLOAKED: DWORD = 14;
 const MAX_ZORDER_WALK: usize = 512;
 const OPAQUE_ALPHA_THRESHOLD: BYTE = 220;
@@ -57,7 +58,12 @@ impl FullscreenMonitor {
                         publish_visibility(&app, visibility);
                         previous = visibility;
                     }
-                    if stopped.recv_timeout(CHECK_INTERVAL) != Err(RecvTimeoutError::Timeout) {
+                    let interval = if previous.is_paused() {
+                        PAUSED_CHECK_INTERVAL
+                    } else {
+                        CHECK_INTERVAL
+                    };
+                    if stopped.recv_timeout(interval) != Err(RecvTimeoutError::Timeout) {
                         break;
                     }
                 }
@@ -132,8 +138,10 @@ fn evaluate_current_visibility(hud_hwnd: usize, occluders: &mut Vec<Bounds>) -> 
 
         if !hud_or_desktop_focused
             && is_occluding_candidate(foreground, own_pid)
-            && visible_bounds(foreground)
-                .is_some_and(|bounds| bounds.covers_with_tolerance(monitor_bounds, 4))
+            && visible_bounds(foreground).is_some_and(|bounds| {
+                bounds.covers_with_tolerance(hud_bounds, 4)
+                    || bounds.covers_with_tolerance(monitor_bounds, 4)
+            })
         {
             return HudVisibility::Paused;
         }
