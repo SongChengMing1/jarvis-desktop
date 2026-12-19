@@ -1,5 +1,13 @@
+import {
+  defaultAutostartStatus,
+  describeAutostartStatus,
+  loadPreviewAutostart,
+  normalizeAutostartStatus,
+  savePreviewAutostart,
+  type AutostartStatus,
+} from './autostart';
 import { setupTrending } from './trending';
-import { flashSettingsSync, registerSectionReset, setSectionDirty, setupSettings } from './settings';
+import { flashSettingsSync, registerSectionReset, setInspectorTip, setSectionDirty, setupSettings } from './settings';
 import { setupNews } from './news';
 import { setupChat } from './chat';
 import { invoke, isTauri } from '@tauri-apps/api/core';
@@ -1327,6 +1335,9 @@ function setupDesktopSettings() {
   const hideIcons = document.getElementById('prefHideIcons') as HTMLInputElement | null;
   const orbitRotation = document.getElementById('prefOrbitRotation') as HTMLInputElement | null;
   const bgEffects = document.getElementById('prefBgEffects') as HTMLInputElement | null;
+  const autostartToggle = document.getElementById('prefAutostart') as HTMLInputElement | null;
+  const autostartCard = document.getElementById('autostartCard') as HTMLElement | null;
+  const autostartBadge = document.getElementById('autostartStateBadge') as HTMLElement | null;
   const defaultsBtn = document.getElementById('desktopDefaults') as HTMLButtonElement | null;
   const statusEl = document.getElementById('desktopSettingsStatus');
   if (!settingsDialog || !form || !perfMode || !uiScale || !autoOcclusion || !hideIcons || !orbitRotation || !bgEffects || !defaultsBtn || !statusEl) return;
@@ -1334,6 +1345,51 @@ function setupDesktopSettings() {
   const perfCards = Array.from(document.querySelectorAll<HTMLButtonElement>('#perfModeCards .perf-card'));
   const scaleButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('#uiScaleBlade button'));
   let pendingWrite = Promise.resolve();
+  let pendingAutostart = Promise.resolve();
+  let autostartStatus: AutostartStatus = nativeWindows
+    ? defaultAutostartStatus(true)
+    : loadPreviewAutostart();
+  let autostartRequestSeq = 0;
+
+  const renderAutostart = (status: AutostartStatus) => {
+    autostartStatus = status;
+    if (!autostartToggle || !autostartBadge) return;
+    const view = describeAutostartStatus(status, nativeWindows);
+    autostartToggle.checked = view.checked;
+    autostartToggle.disabled = view.disabled;
+    autostartBadge.textContent = view.badgeText;
+    autostartBadge.classList.toggle('live', view.badgeTone === 'live');
+    autostartBadge.classList.toggle('cost', view.badgeTone === 'cost');
+    if (autostartCard) {
+      autostartCard.dataset.tip = view.tip;
+      if (autostartCard.matches(':hover') || autostartCard.contains(document.activeElement)) {
+        setInspectorTip(view.tip);
+      }
+    }
+  };
+
+  const refreshAutostart = () => {
+    if (!autostartToggle || !autostartBadge) return;
+    if (!nativeWindows) {
+      renderAutostart(loadPreviewAutostart());
+      return;
+    }
+    const seq = ++autostartRequestSeq;
+    autostartToggle.disabled = true;
+    autostartBadge.textContent = '读取中';
+    autostartBadge.classList.remove('live', 'cost');
+    void invoke<AutostartStatus>('get_autostart_status')
+      .then(raw => {
+        if (seq !== autostartRequestSeq) return;
+        renderAutostart(normalizeAutostartStatus(raw, true));
+      })
+      .catch(error => {
+        if (seq !== autostartRequestSeq) return;
+        renderAutostart(defaultAutostartStatus(false));
+        statusEl.classList.add('error');
+        statusEl.textContent = typeof error === 'string' ? error : '无法读取开机自启动状态';
+      });
+  };
 
   const syncPerfCards = (mode: PerformanceMode) => {
     for (const card of perfCards) {
@@ -1388,10 +1444,42 @@ function setupDesktopSettings() {
 
   const prepareDesktopSettings = () => {
     fillDesktopForm(savedPreferences);
+    refreshAutostart();
     setSectionDirty('desktop', false);
     statusEl.classList.remove('error');
     statusEl.textContent = '';
   };
+
+  if (autostartToggle) {
+    renderAutostart(autostartStatus);
+    autostartToggle.onchange = () => {
+      const targetEnabled = autostartToggle.checked;
+      const previous = autostartStatus;
+      statusEl.classList.remove('error');
+      statusEl.textContent = '';
+      autostartToggle.disabled = true;
+      autostartRequestSeq++;
+      pendingAutostart = pendingAutostart.then(async () => {
+        try {
+          if (nativeWindows) {
+            const raw = await invoke<AutostartStatus>('set_autostart_enabled', { enabled: targetEnabled });
+            const next = normalizeAutostartStatus(raw, true);
+            renderAutostart(next);
+            flashSettingsSync(next.enabled ? '✓ 已启用开机自启动' : '✓ 已关闭开机自启动');
+          } else {
+            if (!savePreviewAutostart(targetEnabled)) throw '浏览器本地存储不可用，未能保存自启动模拟状态';
+            const next = loadPreviewAutostart();
+            renderAutostart(next);
+            flashSettingsSync(next.enabled ? '✓ 已启用开机自启动（预览）' : '✓ 已关闭开机自启动（预览）');
+          }
+        } catch (error) {
+          renderAutostart(previous);
+          statusEl.classList.add('error');
+          statusEl.textContent = typeof error === 'string' ? error : '更新开机自启动设置失败';
+        }
+      });
+    };
+  }
 
   for (const card of perfCards) {
     card.onclick = () => {

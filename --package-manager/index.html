@@ -607,6 +607,17 @@
               <div class="sec-right"><span class="badge">零保存摩擦</span></div>
             </div>
             <div class="ctrl-grid">
+              <label class="ctrl-card full" id="autostartCard" data-tip="写入当前用户 HKCU\Software\Microsoft\Windows\CurrentVersion\Run（附带 --autostart 参数），无需管理员权限；单实例互斥锁保证登录后仅运行一个 HUD，卸载正式版时自动清理。">
+                <div class="lbl">
+                  <span class="title">Windows 登录自动启动 <i class="info-i">i</i></span>
+                  <div class="tags">
+                    <span class="badge" id="autostartStateBadge">读取中</span>
+                    <span class="badge shield">单实例保护</span>
+                    <span class="badge">当前用户</span>
+                  </div>
+                </div>
+                <input id="prefAutostart" class="hud-toggle" type="checkbox">
+              </label>
               <label class="ctrl-card" data-tip="窗口遮挡自动节能：被全屏、最大化或分屏应用盖住 ≥ 95% 时完全暂停动画与指标采样（CPU ≤ 0.2%，GPU 0%）；部分遮挡自动降至 12 FPS。">
                 <div class="lbl">
                   <span class="title">窗口遮挡自动节能 <i class="info-i">i</i></span>

@@ -142,6 +142,10 @@ fn fit_workspace(window: &WebviewWindow, force: bool) -> tauri::Result<()> {
     Ok(())
 }
 
+pub(crate) fn restore_hud_window(window: &WebviewWindow) -> tauri::Result<()> {
+    restore_hud(window)
+}
+
 fn restore_hud(window: &WebviewWindow) -> tauri::Result<()> {
     layer::refresh(window.hwnd()?.0.cast())?;
     fit_workspace(window, true)
@@ -177,44 +181,85 @@ pub struct HiddenIcons(HWND);
 // HWND is an opaque OS handle used only with thread-safe ShowWindowAsync/IsWindowVisible.
 unsafe impl Send for HiddenIcons {}
 
+enum HideAttempt {
+    Hidden(HiddenIcons),
+    AlreadyHidden,
+    ExplorerNotReady,
+}
+
 #[derive(Default)]
-pub struct DesktopIconsState(Mutex<Option<HiddenIcons>>);
+struct DesktopIconsInner {
+    desired_hidden: bool,
+    hidden: Option<HiddenIcons>,
+}
+
+#[derive(Default)]
+pub struct DesktopIconsState(Mutex<DesktopIconsInner>);
 
 impl DesktopIconsState {
-    pub fn set_hidden(&self, hidden: bool) {
+    /// Returns `true` when hiding was requested but Explorer has not created its icon list yet.
+    pub fn set_hidden(&self, hidden: bool) -> bool {
         let Ok(mut guard) = self.0.lock() else {
-            return;
+            return false;
         };
+        guard.desired_hidden = hidden;
         if hidden {
-            if guard.is_none() {
-                *guard = HiddenIcons::hide();
+            if guard.hidden.is_some() {
+                return false;
+            }
+            match HiddenIcons::try_hide() {
+                HideAttempt::Hidden(icons) => {
+                    guard.hidden = Some(icons);
+                    false
+                }
+                HideAttempt::AlreadyHidden => false,
+                HideAttempt::ExplorerNotReady => true,
             }
         } else {
-            drop(guard.take());
+            drop(guard.hidden.take());
+            false
+        }
+    }
+
+    /// Retries hiding desktop icons if still desired. Returns `true` while Explorer is still not ready.
+    pub fn retry_hide_if_desired(&self) -> bool {
+        let Ok(mut guard) = self.0.lock() else {
+            return false;
+        };
+        if !guard.desired_hidden || guard.hidden.is_some() {
+            return false;
+        }
+        match HiddenIcons::try_hide() {
+            HideAttempt::Hidden(icons) => {
+                guard.hidden = Some(icons);
+                false
+            }
+            HideAttempt::AlreadyHidden => false,
+            HideAttempt::ExplorerNotReady => true,
         }
     }
 
     pub fn restore_on_exit(&self) {
-        self.set_hidden(false);
+        let _ = self.set_hidden(false);
     }
 }
 
 impl HiddenIcons {
-    pub fn hide() -> Option<Self> {
+    fn try_hide() -> HideAttempt {
         let Some(icons) = desktop_icons() else {
             eprintln!("[desktop] 找不到 Explorer 桌面图标列表");
-            return None;
+            return HideAttempt::ExplorerNotReady;
         };
         if unsafe { IsWindowVisible(icons) } == 0 {
             println!("[desktop] 桌面图标原本已隐藏");
-            return None;
+            return HideAttempt::AlreadyHidden;
         }
         if unsafe { ShowWindowAsync(icons, SW_HIDE) } == 0 {
             eprintln!("[desktop] 无法隐藏桌面图标");
-            return None;
+            return HideAttempt::AlreadyHidden;
         }
         println!("[desktop] 已请求隐藏桌面图标");
-        Some(Self(icons))
+        HideAttempt::Hidden(Self(icons))
     }
 }
 

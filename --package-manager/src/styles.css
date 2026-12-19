@@ -980,6 +980,7 @@ input.hud-toggle[type="checkbox"]:checked::after {
   box-shadow: 0 0 10px var(--c);
 }
 input.hud-toggle[type="checkbox"]:focus-visible { outline: 1px solid var(--c); outline-offset: 2px; }
+input.hud-toggle[type="checkbox"]:disabled { opacity: .55; cursor: wait; }
 
 /* Precision Inputs & Selects */
 .hud-input, .hud-select {
@@ -1065,6 +1066,7 @@ input.hud-toggle[type="checkbox"]:focus-visible { outline: 1px solid var(--c); o
   background: rgba(95, 244, 255, .035); cursor: pointer;
   transition: border-color .18s, background .18s;
 }
+.ctrl-card.full { grid-column: 1 / -1; }
 .ctrl-card:hover, .ctrl-card:focus-within { border-color: rgba(95, 244, 255, .52); background: rgba(95, 244, 255, .085); }
 .ctrl-card .lbl { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .ctrl-card .title { display: flex; align-items: center; gap: 6px; font: 500 13.5px var(--sans); color: #effdff; }
