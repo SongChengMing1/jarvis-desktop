@@ -580,6 +580,29 @@
             </select>
 
             <div class="sec-hd">
+              <h3>显示与界面尺寸</h3>
+              <div class="sec-right">
+                <span class="badge num" id="displayTelemetryBadge">工作区 --×-- · 100%</span>
+                <span class="badge live num" id="stageScaleBadge">缩放 1.00×</span>
+              </div>
+            </div>
+            <div class="row-bar" data-tip="根据当前电脑的桌面分辨率、宽高比与 Windows DPI 自动计算弹性三栏布局与缩放倍率；也可手动切换为紧凑、舒适或超大尺寸，即时生效并写入 hud.json。">
+              <div class="r-lbl">界面缩放模式 <i class="info-i">i</i></div>
+              <div class="seg-blade" id="uiScaleBlade">
+                <button type="button" data-value="auto" class="active">自动适配</button>
+                <button type="button" data-value="compact">紧凑</button>
+                <button type="button" data-value="comfortable">舒适</button>
+                <button type="button" data-value="large">超大</button>
+              </div>
+              <select id="prefUiScale" class="sr-select" aria-label="界面缩放模式">
+                <option value="auto">自动适配</option>
+                <option value="compact">紧凑</option>
+                <option value="comfortable">舒适</option>
+                <option value="large">超大</option>
+              </select>
+            </div>
+
+            <div class="sec-hd">
               <h3>智能节能与桌面集成</h3>
               <div class="sec-right"><span class="badge">零保存摩擦</span></div>
             </div>

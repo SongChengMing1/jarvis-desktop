@@ -53,8 +53,17 @@ export function shouldRenderFrame(now: number, lastDraw: number, minIntervalMs: 
   return now - lastDraw >= minIntervalMs - FRAME_JITTER_MS;
 }
 
+export const MAX_BG_PIXELS = 2560 * 1440;
+
 export function bgDpr(): number {
   return 1;
+}
+
+export function bgCanvasScale(width: number, height: number): number {
+  if (width <= 0 || height <= 0) return 1;
+  const pixels = width * height;
+  if (pixels <= MAX_BG_PIXELS) return 1;
+  return Math.max(0.5, Math.sqrt(MAX_BG_PIXELS / pixels));
 }
 
 export function coreDpr(devicePixelRatio = 1, stageScale = 1): number {

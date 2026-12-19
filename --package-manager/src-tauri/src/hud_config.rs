@@ -38,6 +38,16 @@ pub(crate) enum PerformanceMode {
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
+pub(crate) enum UiScaleMode {
+    #[default]
+    Auto,
+    Compact,
+    Comfortable,
+    Large,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub(crate) enum TrendingPeriod {
     #[default]
     Daily,
@@ -53,6 +63,8 @@ fn default_true() -> bool {
 #[serde(default, rename_all = "camelCase")]
 pub(crate) struct HudPreferences {
     pub(crate) performance_mode: PerformanceMode,
+    #[serde(default)]
+    pub(crate) ui_scale_mode: UiScaleMode,
     #[serde(default = "default_true")]
     pub(crate) auto_occlusion_pause: bool,
     #[serde(default = "default_true")]
@@ -69,6 +81,7 @@ impl Default for HudPreferences {
     fn default() -> Self {
         Self {
             performance_mode: PerformanceMode::Standard,
+            ui_scale_mode: UiScaleMode::Auto,
             auto_occlusion_pause: true,
             hide_desktop_icons: true,
             orbit_rotation: true,
@@ -324,6 +337,7 @@ mod tests {
         fs::write(&path, partial.to_string()).unwrap();
         let merged = HudConfig::load(&path).unwrap();
         assert_eq!(merged.preferences.performance_mode, PerformanceMode::Eco);
+        assert_eq!(merged.preferences.ui_scale_mode, UiScaleMode::Auto);
         assert!(merged.preferences.auto_occlusion_pause);
         assert!(merged.preferences.hide_desktop_icons);
         assert!(merged.preferences.orbit_rotation);
@@ -332,6 +346,7 @@ mod tests {
 
         let updated = HudPreferences {
             performance_mode: PerformanceMode::Static,
+            ui_scale_mode: UiScaleMode::Comfortable,
             auto_occlusion_pause: false,
             hide_desktop_icons: false,
             orbit_rotation: false,

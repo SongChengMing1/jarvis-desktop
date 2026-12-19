@@ -3,7 +3,9 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
   ACTIVE_FPS,
+  MAX_BG_PIXELS,
   THROTTLED_FPS,
+  bgCanvasScale,
   bgDpr,
   coreDpr,
   effectiveVisibility,
@@ -69,6 +71,11 @@ test('frame pacing caps 60Hz/144Hz monitors to 30fps active and 12fps throttled'
 
 test('canvas DPR caps and metric polling intervals match performance budget', () => {
   assert.equal(bgDpr(), 1);
+  assert.equal(bgCanvasScale(1920, 1080), 1);
+  assert.equal(bgCanvasScale(2560, 1440), 1);
+  const scale4k = bgCanvasScale(3840, 2160);
+  assert.ok(scale4k < 1 && scale4k >= 0.5);
+  assert.ok(Math.round(3840 * scale4k) * Math.round(2160 * scale4k) <= MAX_BG_PIXELS * 1.01);
   assert.equal(coreDpr(2, 1), 1.5);
   assert.equal(coreDpr(1.25, 1), 1.25);
   assert.equal(coreDpr(2, 0.4), 0.75);

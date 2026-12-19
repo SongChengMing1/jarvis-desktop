@@ -82,6 +82,7 @@ pub fn run() {
             system_metrics::native::get_gpu_metrics,
             hud_visibility,
             fullscreen_covered,
+            desktop::get_display_info,
             hud_config::load_hud_config,
             hud_config::save_hud_preferences,
             projects::open_vscode,

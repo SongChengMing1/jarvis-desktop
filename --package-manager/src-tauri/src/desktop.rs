@@ -23,22 +23,55 @@ mod layer;
 
 pub use fullscreen::FullscreenMonitor;
 
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct DisplayInfo {
+    monitor_width: u32,
+    monitor_height: u32,
+    work_width: u32,
+    work_height: u32,
+    scale_factor: f64,
+}
+
+fn current_display_info(window: &WebviewWindow) -> tauri::Result<Option<DisplayInfo>> {
+    let Some(monitor) = window.primary_monitor()? else {
+        return Ok(None);
+    };
+    let size = monitor.size();
+    let area = monitor.work_area();
+    Ok(Some(DisplayInfo {
+        monitor_width: size.width,
+        monitor_height: size.height,
+        work_width: area.size.width,
+        work_height: area.size.height,
+        scale_factor: monitor.scale_factor(),
+    }))
+}
+
+#[tauri::command]
+pub(crate) fn get_display_info(window: WebviewWindow) -> Result<DisplayInfo, String> {
+    current_display_info(&window)
+        .map_err(|error| format!("无法读取显示器信息（{error}）"))?
+        .ok_or_else(|| "无法读取主显示器信息".into())
+}
+
 pub fn setup(app: &App, window: &WebviewWindow) -> tauri::Result<()> {
     window.set_minimizable(false)?;
-    fit_workspace(window)?;
+    fit_workspace(window, true)?;
 
     let hud = window.clone();
     window.on_window_event(move |event| {
         if matches!(event, WindowEvent::ScaleFactorChanged { .. })
-            && let Err(error) = fit_workspace(&hud)
+            && let Err(error) = fit_workspace(&hud, false)
         {
             eprintln!("[desktop] 无法调整 HUD 尺寸：{error}");
         }
     });
 
     let settings = MenuItem::with_id(app, "settings", "设置", true, None::<&str>)?;
+    let refit = MenuItem::with_id(app, "refit", "重新适配屏幕", true, None::<&str>)?;
     let exit = MenuItem::with_id(app, "exit", "退出", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&settings, &exit])?;
+    let menu = Menu::with_items(app, &[&settings, &refit, &exit])?;
     let mut tray = tauri::tray::TrayIconBuilder::new()
         .menu(&menu)
         .tooltip("J.A.R.V.I.S. Desktop")
@@ -50,6 +83,13 @@ pub fn setup(app: &App, window: &WebviewWindow) -> tauri::Result<()> {
                     let _ = window.emit("open-settings", ());
                 }
             }
+            "refit" => {
+                if let Some(window) = app.get_webview_window("main")
+                    && let Err(error) = restore_hud(&window)
+                {
+                    eprintln!("[desktop] 无法重新适配 HUD 屏幕：{error}");
+                }
+            }
             "exit" => app.exit(0),
             _ => {}
         });
@@ -57,28 +97,54 @@ pub fn setup(app: &App, window: &WebviewWindow) -> tauri::Result<()> {
         tray = tray.icon(icon.clone());
     }
     tray.build(app)?;
-    layer::install(window.hwnd()?.0.cast())?;
+    let hud_display = window.clone();
+    layer::install(
+        window.hwnd()?.0.cast(),
+        Box::new(move || {
+            if let Err(error) = fit_workspace(&hud_display, false) {
+                eprintln!("[desktop] 无法响应显示变化：{error}");
+            }
+        }),
+    )?;
     Ok(())
 }
 
-fn fit_workspace(window: &WebviewWindow) -> tauri::Result<()> {
+fn fit_workspace(window: &WebviewWindow, force: bool) -> tauri::Result<()> {
     if let Some(monitor) = window.primary_monitor()? {
+        let size = monitor.size();
         let area = monitor.work_area();
-        window.set_position(area.position)?;
-        window.set_size(area.size)?;
-        println!(
-            "[desktop] 主屏工作区 {}×{}，缩放 {:.0}%",
-            area.size.width,
-            area.size.height,
-            monitor.scale_factor() * 100.0,
-        );
+        let pos_changed = window.outer_position().ok() != Some(area.position);
+        let size_changed = window.outer_size().ok() != Some(area.size);
+        let changed = force || pos_changed || size_changed;
+        if changed {
+            window.set_position(area.position)?;
+            window.set_size(area.size)?;
+            println!(
+                "[desktop] 主屏工作区 {}×{}（物理 {}×{}），缩放 {:.0}%",
+                area.size.width,
+                area.size.height,
+                size.width,
+                size.height,
+                monitor.scale_factor() * 100.0,
+            );
+        }
+        let info = DisplayInfo {
+            monitor_width: size.width,
+            monitor_height: size.height,
+            work_width: area.size.width,
+            work_height: area.size.height,
+            scale_factor: monitor.scale_factor(),
+        };
+        if let Err(error) = window.emit("hud-display-changed", info) {
+            eprintln!("[desktop] 无法通知显示变化：{error}");
+        }
     }
     Ok(())
 }
 
 fn restore_hud(window: &WebviewWindow) -> tauri::Result<()> {
     layer::refresh(window.hwnd()?.0.cast())?;
-    fit_workspace(window)
+    fit_workspace(window, true)
 }
 
 pub struct SingleInstance(HANDLE);

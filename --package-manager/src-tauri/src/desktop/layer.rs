@@ -9,9 +9,10 @@ use winapi::{
         commctrl::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
         winuser::{
             GW_HWNDPREV, GWL_EXSTYLE, GetShellWindow, GetWindow, GetWindowLongW, HWND_BOTTOM,
-            HWND_TOP, IsIconic, IsWindowVisible, KillTimer, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
-            SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetTimer, SetWindowPos,
-            ShowWindow, WINDOWPOS, WM_NCDESTROY, WM_TIMER, WM_WINDOWPOSCHANGING, WS_EX_TOPMOST,
+            HWND_TOP, IsIconic, IsWindowVisible, KillTimer, SPI_SETWORKAREA, SW_SHOWNOACTIVATE,
+            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetTimer,
+            SetWindowPos, ShowWindow, WINDOWPOS, WM_DISPLAYCHANGE, WM_NCDESTROY, WM_SETTINGCHANGE,
+            WM_TIMER, WM_WINDOWPOSCHANGING, WS_EX_TOPMOST,
         },
     },
 };
@@ -19,17 +20,26 @@ use winapi::{
 const SUBCLASS_ID: usize = 1;
 const LAYER_TIMER: usize = 0x4a56;
 const LAYER_INTERVAL_MS: u32 = 400;
+const DISPLAY_REFIT_TIMER: usize = 0x4a57;
+const DISPLAY_REFIT_DEBOUNCE_MS: u32 = 120;
 const MINIMIZED_POSITION: i32 = -32000;
 
-pub(super) fn install(hwnd: HWND) -> io::Result<()> {
+struct SubclassState {
+    on_display_change: Box<dyn Fn()>,
+}
+
+pub(super) fn install(hwnd: HWND, on_display_change: Box<dyn Fn()>) -> io::Result<()> {
     // Tauri setup runs on the thread that owns this window.
+    let state = Box::into_raw(Box::new(SubclassState { on_display_change }));
     unsafe {
-        if SetWindowSubclass(hwnd, Some(window_proc), SUBCLASS_ID, 0) == 0 {
+        if SetWindowSubclass(hwnd, Some(window_proc), SUBCLASS_ID, state as usize) == 0 {
+            drop(Box::from_raw(state));
             return Err(io::Error::other("无法安装 HUD 窗口消息处理"));
         }
         if SetTimer(hwnd, LAYER_TIMER, LAYER_INTERVAL_MS, None) == 0 {
             let error = io::Error::last_os_error();
             RemoveWindowSubclass(hwnd, Some(window_proc), SUBCLASS_ID);
+            drop(Box::from_raw(state));
             return Err(error);
         }
     }
@@ -69,7 +79,7 @@ unsafe extern "system" fn window_proc(
     wparam: WPARAM,
     lparam: LPARAM,
     subclass_id: usize,
-    _data: usize,
+    data: usize,
 ) -> LRESULT {
     unsafe {
         match message {
@@ -82,6 +92,20 @@ unsafe extern "system" fn window_proc(
                     position.hwndInsertAfter = desktop_insert_after(hwnd, GetShellWindow());
                 }
             }
+            WM_DISPLAYCHANGE => {
+                SetTimer(hwnd, DISPLAY_REFIT_TIMER, DISPLAY_REFIT_DEBOUNCE_MS, None);
+            }
+            WM_SETTINGCHANGE if wparam == SPI_SETWORKAREA as WPARAM || wparam == 0 => {
+                SetTimer(hwnd, DISPLAY_REFIT_TIMER, DISPLAY_REFIT_DEBOUNCE_MS, None);
+            }
+            WM_TIMER if wparam == DISPLAY_REFIT_TIMER => {
+                KillTimer(hwnd, DISPLAY_REFIT_TIMER);
+                if data != 0 {
+                    let state = &*(data as *const SubclassState);
+                    (state.on_display_change)();
+                }
+                return 0;
+            }
             WM_TIMER if wparam == LAYER_TIMER => {
                 // Explorer can reorder its desktop without sending the HUD a message.
                 let _ = refresh(hwnd);
@@ -89,7 +113,11 @@ unsafe extern "system" fn window_proc(
             }
             WM_NCDESTROY => {
                 KillTimer(hwnd, LAYER_TIMER);
+                KillTimer(hwnd, DISPLAY_REFIT_TIMER);
                 RemoveWindowSubclass(hwnd, Some(window_proc), subclass_id);
+                if data != 0 {
+                    drop(Box::from_raw(data as *mut SubclassState));
+                }
             }
             _ => {}
         }

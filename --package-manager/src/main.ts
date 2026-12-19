@@ -6,6 +6,15 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { setupHorizon } from './horizon';
 import {
+  computeHudLayout,
+  formatDisplayTelemetry,
+  normalizeUiScaleMode,
+  type DisplayTelemetry,
+  type HudLayout,
+  type UiScaleMode,
+} from './hudLayout';
+import {
+  bgCanvasScale,
   bgDpr,
   coreDpr,
   effectiveVisibility,
@@ -48,18 +57,94 @@ document.addEventListener('contextmenu', event => {
   event.preventDefault();
 });
 
-/* ---------- 舞台缩放 ---------- */
-const stage = $('#stage');
-let scale = 1;
-function fit() {
-  scale = Math.min(innerWidth / 1920, innerHeight / 1080);
-  const ox = (innerWidth - 1920 * scale) / 2, oy = (innerHeight - 1080 * scale) / 2;
-  stage.style.transform = `translate(${ox}px,${oy}px) scale(${scale})`;
-  resizeBg(); resizeCore();
+/* ---------- 弹性三栏舞台与自适应缩放 ---------- */
+const stage = $('#stage') as HTMLElement;
+let currentScaleMode: UiScaleMode = savedPreferences.uiScaleMode;
+let currentLayout: HudLayout = computeHudLayout(innerWidth, innerHeight, currentScaleMode);
+let nativeDisplayInfo: DisplayTelemetry | null = null;
+let scale = currentLayout.scale;
+let resizeTimer: number | undefined;
+
+function applyStageLayout(layout: HudLayout) {
+  const s = stage.style;
+  s.setProperty('--stage-w', `${layout.stageWidth.toFixed(2)}px`);
+  s.setProperty('--stage-h', `${layout.stageHeight.toFixed(2)}px`);
+  s.setProperty('--pad-y', `${layout.padY}px`);
+  s.setProperty('--left-x', `${layout.leftColX}px`);
+  s.setProperty('--left-w', `${layout.leftColW}px`);
+  s.setProperty('--right-x', `${layout.rightColX}px`);
+  s.setProperty('--right-w', `${layout.rightColW}px`);
+  s.setProperty('--top-h', `${layout.topPanelH}px`);
+  s.setProperty('--horizon-top', `${layout.horizonTop}px`);
+  s.setProperty('--horizon-h', `${layout.horizonH}px`);
+  s.setProperty('--term-top', `${layout.termTop}px`);
+  s.setProperty('--term-h', `${layout.termH}px`);
+  s.setProperty('--news-top', `${layout.newsTop}px`);
+  s.setProperty('--news-h', `${layout.newsH}px`);
+  s.setProperty('--gh-top', `${layout.ghTop}px`);
+  s.setProperty('--gh-h', `${layout.ghH}px`);
+  s.setProperty('--center-x', `${layout.centerX}px`);
+  s.setProperty('--core-left', `${layout.coreLeft}px`);
+  s.setProperty('--core-top', `${layout.coreTop}px`);
+  s.setProperty('--core-size', `${layout.coreSize}px`);
+  s.setProperty('--proj-w', `${layout.projWidth}px`);
+  s.setProperty('--actions-top', `${layout.actionsTop}px`);
+  s.setProperty('--core-label-top', `${layout.coreLabelTop}px`);
+  s.setProperty('--cmd-left', `${layout.cmdLeft}px`);
+  s.setProperty('--cmd-top', `${layout.cmdTop}px`);
+  s.setProperty('--cmd-w', `${layout.cmdWidth}px`);
+  s.setProperty('--reply-left', `${layout.replyLeft}px`);
+  s.setProperty('--reply-bottom', `${layout.replyBottom}px`);
+  s.setProperty('--reply-w', `${layout.replyWidth}px`);
+  s.setProperty('--chat-right', `${layout.chatRight}px`);
+  s.setProperty('--chat-top', `${layout.chatTop}px`);
+  s.setProperty('--chat-w', `${layout.chatWidth}px`);
+  s.setProperty('--chat-h', `${layout.chatHeight}px`);
+  document.documentElement.style.setProperty('--hud-dialog-scale', String(layout.dialogScale));
+  stage.classList.toggle('stage-compact', layout.compact);
+  s.transform = Math.abs(layout.scale - 1) < 1e-4 ? 'none' : `scale(${layout.scale})`;
+}
+
+function updateDisplayBadges() {
+  const telemetryBadge = document.getElementById('displayTelemetryBadge');
+  if (telemetryBadge) {
+    telemetryBadge.textContent = formatDisplayTelemetry(
+      nativeDisplayInfo,
+      innerWidth,
+      innerHeight,
+      window.devicePixelRatio || 1,
+      nativeWindows,
+    );
+  }
+  const scaleBadge = document.getElementById('stageScaleBadge');
+  if (scaleBadge) {
+    scaleBadge.textContent = `缩放 ${currentLayout.scale.toFixed(2)}× · ${Math.round(currentLayout.stageWidth)}×${Math.round(currentLayout.stageHeight)}`;
+  }
+}
+
+function resizeCanvases() {
+  resizeBg();
+  resizeCore();
   if (savedPreferences.performanceMode === 'static' && currentVisibility !== 'paused') {
     drawBg(animationTime, 0);
     drawCore(animationTime, 0);
   }
+}
+
+function fit(immediate = false) {
+  currentLayout = computeHudLayout(innerWidth, innerHeight, savedPreferences.uiScaleMode);
+  scale = currentLayout.scale;
+  applyStageLayout(currentLayout);
+  orbitDirty = true;
+  drawOrbit(0);
+  updateDisplayBadges();
+  if (immediate) {
+    window.clearTimeout(resizeTimer);
+    resizeCanvases();
+    return;
+  }
+  window.clearTimeout(resizeTimer);
+  resizeTimer = window.setTimeout(resizeCanvases, 90);
 }
 
 /* ---------- Toast（语义图标：ok / warn / busy + 底部细进度条） ---------- */
@@ -114,8 +199,8 @@ const scanStrip = (() => {
 })();
 let hexCache = null, bgBoostGrad = null, dust = [];
 function resizeBg() {
-  const d = bgDpr();
   const W = innerWidth, H = innerHeight;
+  const d = bgDpr() * bgCanvasScale(W, H);
   bg.width = Math.max(1, Math.round(W * d));
   bg.height = Math.max(1, Math.round(H * d));
   bgx.setTransform(d, 0, 0, d, 0, 0);
@@ -132,7 +217,7 @@ function resizeBg() {
   baseGlow.addColorStop(1, 'rgba(0,0,0,0)');
   h.fillStyle = baseGlow;
   h.fillRect(0, 0, W, H);
-  const R = 26 * Math.max(scale, .6), w = Math.sqrt(3) * R;
+  const R = 26 * Math.max(currentLayout.scale, .7), w = Math.sqrt(3) * R;
   const cx = W / 2, cy = H * .42, maxD = Math.hypot(cx, cy);
   for (let row = -1; row * R * 1.5 < H + R; row++) {
     for (let col = -1; col * w < W + w; col++) {
@@ -459,7 +544,7 @@ function makeCoreLayer(d: number, draw: (c: CanvasRenderingContext2D) => void) {
 let tickRingCache = null, segRingCache = null, reactorRingCache = null, radarCache = null;
 let coreOuterGlow = null, coreCenterGlow = null;
 function resizeCore() {
-  const d = coreDpr(window.devicePixelRatio, scale);
+  const d = coreDpr(window.devicePixelRatio, currentLayout.scale * (currentLayout.coreSize / CS));
   coreCv.width = Math.max(1, Math.round(CS * d));
   coreCv.height = Math.max(1, Math.round(CS * d));
   cx2.setTransform(d, 0, 0, d, 0, 0);
@@ -574,11 +659,14 @@ function drawCore(t, dt) {
   c.globalAlpha = 1;
 
   // 项目轨道椭圆（磁吸制动时轻微增亮）
+  const coreRatio = CS / currentLayout.coreSize;
   const orbitBraked = orbitNodes.some(p => p.hover);
   c.save(); c.setLineDash([2, 8]);
   c.strokeStyle = orbitBraked ? 'rgba(95,244,255,.42)' : 'rgba(95,244,255,.22)';
   c.lineWidth = orbitBraked ? 1.3 : 1;
-  c.beginPath(); c.ellipse(0, 0, ORX / breathe, ORY / breathe, 0, 0, TAU); c.stroke(); c.restore();
+  c.beginPath();
+  c.ellipse(0, 0, (currentLayout.orbitRx * coreRatio) / breathe, (currentLayout.orbitRy * coreRatio) / breathe, 0, 0, TAU);
+  c.stroke(); c.restore();
 
   // 雷达扫描扇区（离屏缓存旋转）
   if (radarCache) {
@@ -688,9 +776,11 @@ function drawCore(t, dt) {
 
   // 连接项目节点的数据线（悬停锁定增亮并加速光点流）
   if (orbitNodes.length) {
+    const coreRatio = CS / currentLayout.coreSize;
     c.save(); c.globalCompositeOperation = 'lighter';
     for (const p of orbitNodes) {
-      const x = p.x - 560, y = p.y - 44, dx = x - CS / 2, dy = y - CS / 2, L = Math.hypot(dx, dy);
+      const x = (p.x - currentLayout.coreLeft) * coreRatio, y = (p.y - currentLayout.coreTop) * coreRatio;
+      const dx = x - CS / 2, dy = y - CS / 2, L = Math.hypot(dx, dy);
       const ux = dx / L, uy = dy / L, s0 = 100;
       c.strokeStyle = p.hover ? 'rgba(135,252,255,.82)' : 'rgba(95,244,255,.16)';
       c.lineWidth = p.hover ? 1.8 : 1;
@@ -732,7 +822,6 @@ coreCv.addEventListener('dblclick', async event => {
 });
 
 /* ---------- 5 磁吸项目轨道 ---------- */
-const ORX = 336, ORY = 300, OCX = 960, OCY = 444;
 const orbitProjectLimit = 10;
 type ProjectLocation =
   | { kind: 'windows'; path: string }
@@ -1018,7 +1107,8 @@ function drawOrbit(dt) {
   orbitA += delta;
   for (const p of orbitNodes) {
     const a = orbitA + p.i * TAU / orbitNodes.length;
-    p.x = OCX + ORX * Math.cos(a); p.y = OCY + ORY * Math.sin(a);
+    p.x = currentLayout.orbitCx + currentLayout.orbitRx * Math.cos(a);
+    p.y = currentLayout.orbitCy + currentLayout.orbitRy * Math.sin(a);
     p.el.style.transform = `translate3d(${p.x.toFixed(1)}px,${p.y.toFixed(1)}px,0)`;
   }
 }
@@ -1215,6 +1305,10 @@ function applyHudPreferences(prefs: HudPreferences) {
   const noiseEl = $('#noise') as HTMLElement | null;
   if (scanEl) scanEl.hidden = !prefs.backgroundEffects;
   if (noiseEl) noiseEl.hidden = !prefs.backgroundEffects;
+  if (currentScaleMode !== prefs.uiScaleMode) {
+    currentScaleMode = prefs.uiScaleMode;
+    fit(true);
+  }
   orbitDirty = true;
   syncAnimationState();
   if (currentVisibility !== 'paused') {
@@ -1228,15 +1322,17 @@ function setupDesktopSettings() {
   const settingsDialog = document.getElementById('settingsDialog') as HTMLDialogElement | null;
   const form = document.getElementById('desktopSettings') as HTMLFormElement | null;
   const perfMode = document.getElementById('prefPerfMode') as HTMLSelectElement | null;
+  const uiScale = document.getElementById('prefUiScale') as HTMLSelectElement | null;
   const autoOcclusion = document.getElementById('prefAutoOcclusion') as HTMLInputElement | null;
   const hideIcons = document.getElementById('prefHideIcons') as HTMLInputElement | null;
   const orbitRotation = document.getElementById('prefOrbitRotation') as HTMLInputElement | null;
   const bgEffects = document.getElementById('prefBgEffects') as HTMLInputElement | null;
   const defaultsBtn = document.getElementById('desktopDefaults') as HTMLButtonElement | null;
   const statusEl = document.getElementById('desktopSettingsStatus');
-  if (!settingsDialog || !form || !perfMode || !autoOcclusion || !hideIcons || !orbitRotation || !bgEffects || !defaultsBtn || !statusEl) return;
+  if (!settingsDialog || !form || !perfMode || !uiScale || !autoOcclusion || !hideIcons || !orbitRotation || !bgEffects || !defaultsBtn || !statusEl) return;
 
   const perfCards = Array.from(document.querySelectorAll<HTMLButtonElement>('#perfModeCards .perf-card'));
+  const scaleButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('#uiScaleBlade button'));
   let pendingWrite = Promise.resolve();
 
   const syncPerfCards = (mode: PerformanceMode) => {
@@ -1245,9 +1341,16 @@ function setupDesktopSettings() {
     }
   };
 
+  const syncScaleButtons = (mode: UiScaleMode) => {
+    for (const button of scaleButtons) {
+      button.classList.toggle('active', button.dataset.value === mode);
+    }
+  };
+
   const readDraft = (): HudPreferences => ({
     ...savedPreferences,
     performanceMode: perfMode.value as PerformanceMode,
+    uiScaleMode: normalizeUiScaleMode(uiScale.value),
     autoOcclusionPause: autoOcclusion.checked,
     hideDesktopIcons: hideIcons.checked,
     orbitRotation: orbitRotation.checked,
@@ -1257,10 +1360,13 @@ function setupDesktopSettings() {
   const fillDesktopForm = (prefs: HudPreferences) => {
     perfMode.value = prefs.performanceMode;
     syncPerfCards(prefs.performanceMode);
+    uiScale.value = prefs.uiScaleMode;
+    syncScaleButtons(prefs.uiScaleMode);
     autoOcclusion.checked = prefs.autoOcclusionPause;
     hideIcons.checked = prefs.hideDesktopIcons;
     orbitRotation.checked = prefs.orbitRotation;
     bgEffects.checked = prefs.backgroundEffects;
+    updateDisplayBadges();
   };
 
   // Instant-Apply: persist and reflect desktop/performance preferences immediately.
@@ -1296,9 +1402,19 @@ function setupDesktopSettings() {
       applyInstant(readDraft());
     };
   }
-  for (const control of [perfMode, autoOcclusion, hideIcons, orbitRotation, bgEffects]) {
+  for (const button of scaleButtons) {
+    button.onclick = () => {
+      const mode = normalizeUiScaleMode(button.dataset.value);
+      if (mode === uiScale.value) return;
+      uiScale.value = mode;
+      syncScaleButtons(mode);
+      applyInstant(readDraft());
+    };
+  }
+  for (const control of [perfMode, uiScale, autoOcclusion, hideIcons, orbitRotation, bgEffects]) {
     control.onchange = () => {
       syncPerfCards(perfMode.value as PerformanceMode);
+      syncScaleButtons(normalizeUiScaleMode(uiScale.value));
       applyInstant(readDraft());
     };
   }
@@ -1453,12 +1569,28 @@ async function watchHudVisibility() {
   }
 }
 
+async function watchDisplayInfo() {
+  await listen<DisplayTelemetry>('hud-display-changed', ({ payload }) => {
+    nativeDisplayInfo = payload;
+    updateDisplayBadges();
+    fit(false);
+  });
+  const initial = await invoke<DisplayTelemetry>('get_display_info').catch(() => null);
+  if (initial) {
+    nativeDisplayInfo = initial;
+    updateDisplayBadges();
+  }
+}
+
 document.addEventListener('visibilitychange', syncAnimationState);
-addEventListener('resize', fit);
-fit();
+addEventListener('resize', () => fit(false));
+fit(true);
 applyHudPreferences(savedPreferences);
 if (isTauri()) {
   void watchHudVisibility().catch(error => console.error('无法读取窗口遮挡状态', error));
+}
+if (nativeWindows) {
+  void watchDisplayInfo().catch(error => console.error('无法读取显示器信息', error));
 }
 setTimeout(() => toast('系统上线。欢迎回来，先生。', 'J.A.R.V.I.S · ONLINE'), 600);
 })();

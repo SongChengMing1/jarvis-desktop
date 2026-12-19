@@ -62,9 +62,10 @@ html, body {
   pointer-events: none;
 }
 
-/* ---- 1920x1080 Scaled Stage ---- */
+/* ---- Elastic Adaptive Stage ---- */
 #stage {
-  position: absolute; left: 0; top: 0; width: 1920px; height: 1080px;
+  position: absolute; left: 0; top: 0;
+  width: var(--stage-w, 1920px); height: var(--stage-h, 1080px);
   transform-origin: 0 0; z-index: 5;
 }
 
@@ -173,7 +174,10 @@ body.jolt .panel { animation: jolt .45s var(--ease); }
 /* =========================================================
    1. CHRONO PANEL (Top-Left)
    ========================================================= */
-#clock { left: 56px; top: 46px; width: 476px; height: 204px; }
+#clock {
+  left: var(--left-x, 56px); top: var(--pad-y, 46px);
+  width: var(--left-w, 476px); height: var(--top-h, 204px);
+}
 #clock .body {
   display: flex; align-items: center; gap: 22px;
   padding: 15px 20px; height: calc(100% - 34px);
@@ -196,7 +200,10 @@ body.jolt .panel { animation: jolt .45s var(--ease); }
 /* =========================================================
    2. SYSTEM DIAGNOSTICS (Top-Right) + 18-pt Live Sparklines
    ========================================================= */
-#sys { right: 56px; top: 46px; width: 484px; height: 204px; }
+#sys {
+  left: var(--right-x, 1380px); top: var(--pad-y, 46px);
+  width: var(--right-w, 484px); height: var(--top-h, 204px);
+}
 #sys .body {
   display: grid; grid-template-columns: repeat(3, 1fr);
   padding: 10px 10px 8px; height: calc(100% - 34px); align-items: center;
@@ -230,7 +237,11 @@ body.jolt .panel { animation: jolt .45s var(--ease); }
 /* =========================================================
    3. COGNITIVE HORIZON (Mid-Left) — Knowledge Crystal Card
    ========================================================= */
-#horizon { left: 56px; top: 274px; width: 476px; height: 428px; display: flex; flex-direction: column; }
+#horizon {
+  left: var(--left-x, 56px); top: var(--horizon-top, 274px);
+  width: var(--left-w, 476px); height: var(--horizon-h, 428px);
+  display: flex; flex-direction: column;
+}
 #horizon .code { color: var(--c); }
 #horizon article {
   position: relative; flex: 1; min-height: 0; padding: 20px 24px 10px;
@@ -300,7 +311,11 @@ body.jolt .panel { animation: jolt .45s var(--ease); }
 /* =========================================================
    6. WSL TERMINAL (Bottom-Left) + Distro Status Pill
    ========================================================= */
-#term { left: 56px; top: 726px; width: 476px; height: 306px; cursor: pointer; display: flex; flex-direction: column; }
+#term {
+  left: var(--left-x, 56px); top: var(--term-top, 726px);
+  width: var(--left-w, 476px); height: var(--term-h, 306px);
+  cursor: pointer; display: flex; flex-direction: column;
+}
 #openDefaultWsl {
   display: inline-flex; align-items: center; gap: 8px;
   padding: 0; border: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit; cursor: pointer;
@@ -338,7 +353,10 @@ body.jolt .panel { animation: jolt .45s var(--ease); }
 /* =========================================================
    7. INTEL FEED / AI NEWS (Mid-Right)
    ========================================================= */
-#news { right: 56px; top: 274px; width: 484px; height: 356px; }
+#news {
+  left: var(--right-x, 1380px); top: var(--news-top, 274px);
+  width: var(--right-w, 484px); height: var(--news-h, 356px);
+}
 #news .vp {
   height: calc(100% - 34px); overflow: hidden; position: relative; padding: 8px 0;
   -webkit-mask: linear-gradient(transparent, #000 7%, #000 91%, transparent);
@@ -386,7 +404,11 @@ body:has(#newsDialog[open]) #news ul { animation-play-state: paused; }
 /* =========================================================
    8. GITHUB TRENDING (Bottom-Right) + Inline Period Pills
    ========================================================= */
-#gh { right: 56px; top: 654px; width: 484px; height: 378px; display: flex; flex-direction: column; }
+#gh {
+  left: var(--right-x, 1380px); top: var(--gh-top, 654px);
+  width: var(--right-w, 484px); height: var(--gh-h, 378px);
+  display: flex; flex-direction: column;
+}
 #gh .period-pills {
   display: inline-flex; border: 1px solid rgba(95, 244, 255, .24); flex: none; overflow: hidden;
 }
@@ -423,15 +445,21 @@ body:has(#newsDialog[open]) #news ul { animation-play-state: paused; }
 /* =========================================================
    4 & 5. CENTRAL AI CORE + MAGNETIC PROJECT ORBIT
    ========================================================= */
-#core { position: absolute; left: 560px; top: 44px; width: 800px; height: 800px; cursor: pointer; }
+#core {
+  position: absolute;
+  left: var(--core-left, 560px); top: var(--core-top, 44px);
+  width: var(--core-size, 800px); height: var(--core-size, 800px);
+  cursor: pointer;
+}
 #coreLabel {
-  position: absolute; left: 660px; width: 600px; top: 834px;
+  position: absolute; left: calc(var(--center-x, 960px) - 260px); width: 520px;
+  top: var(--core-label-top, 834px);
   text-align: center; font: 11.5px var(--mono); letter-spacing: 5px;
   color: var(--c); text-shadow: 0 0 8px rgba(95, 244, 255, .6);
 }
 #coreLabel b { color: #fff; font-weight: 500; }
 #projectActions {
-  position: absolute; left: 960px; top: 780px; transform: translateX(-50%); z-index: 9;
+  position: absolute; left: var(--center-x, 960px); top: var(--actions-top, 780px); transform: translateX(-50%); z-index: 9;
   display: inline-flex; align-items: center;
   border: 1px solid rgba(95, 244, 255, .28); background: rgba(3, 18, 32, .86);
   clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
@@ -446,7 +474,8 @@ body:has(#newsDialog[open]) #news ul { animation-play-state: paused; }
 #projectActions button:is(:hover, :focus-visible) { background: rgba(95, 244, 255, .16); color: #fff; outline: none; }
 
 .proj {
-  position: absolute; left: 0; top: 0; width: 168px; margin-left: -84px; margin-top: -24px;
+  position: absolute; left: 0; top: 0;
+  width: var(--proj-w, 168px); margin-left: calc(var(--proj-w, 168px) / -2); margin-top: -24px;
   padding: 7px 11px 7px 26px;
   border: 1px solid rgba(95, 244, 255, .3); background: rgba(3, 18, 34, .82);
   font: 12.5px var(--mono); color: #eefdff; text-align: left; cursor: pointer; z-index: 6;
@@ -473,7 +502,11 @@ body:has(#newsDialog[open]) #news ul { animation-play-state: paused; }
 /* =========================================================
    9. UNIFIED COMMAND DOCK + MODEL QUICK PILL + CHAT DRAWER
    ========================================================= */
-#cmdWrap { position: absolute; left: 556px; width: 808px; top: 974px; z-index: 14; }
+#cmdWrap {
+  position: absolute;
+  left: var(--cmd-left, 556px); width: var(--cmd-w, 808px); top: var(--cmd-top, 974px);
+  z-index: 14;
+}
 #cmd {
   height: 58px; display: flex; align-items: center; gap: 10px; padding: 0 14px 0 16px;
   border: 1px solid rgba(95, 244, 255, .36);
@@ -537,7 +570,9 @@ body:has(#newsDialog[open]) #news ul { animation-play-state: paused; }
 
 /* Floating Stream Reply Card */
 #reply {
-  position: absolute; left: 588px; width: 744px; bottom: 118px; z-index: 12;
+  position: absolute;
+  left: var(--reply-left, 588px); width: var(--reply-w, 744px); bottom: var(--reply-bottom, 118px);
+  z-index: 12;
   padding: 14px 18px 16px;
   border: 1px solid var(--c); background: var(--deck-bg);
   box-shadow: 0 0 32px rgba(95, 244, 255, .24), 0 12px 36px rgba(0, 6, 16, .72);
@@ -554,14 +589,17 @@ body:has(#newsDialog[open]) #news ul { animation-play-state: paused; }
 }
 #reply .rh #replyModel { margin-right: auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 75%; }
 #replyTxt {
-  max-height: 290px; overflow: auto; user-select: text; overflow-wrap: anywhere;
+  max-height: min(290px, calc(var(--stage-h, 1080px) * 0.27)); overflow: auto; user-select: text; overflow-wrap: anywhere;
   font: 14.5px/1.75 var(--sans); color: #e6fdff; white-space: pre-wrap; min-height: 40px;
   scrollbar-color: var(--line) transparent;
 }
 
 /* Right-Side AI Chat Drawer */
 #chatPanel {
-  position: absolute; right: 44px; top: 38px; width: 504px; height: 1004px; z-index: 20;
+  position: absolute;
+  right: var(--chat-right, 44px); top: var(--chat-top, 38px);
+  width: var(--chat-w, 504px); height: var(--chat-h, 1004px);
+  z-index: 20;
   border: 1px solid var(--line-strong); background: var(--deck-bg);
   box-shadow: -12px 0 40px rgba(0, 6, 16, .76), inset 0 0 40px rgba(26, 168, 255, .08);
   clip-path: polygon(16px 0, 100% 0, 100% 100%, 0 100%, 0 16px);
@@ -629,7 +667,11 @@ body:has(#newsDialog[open]) #news ul { animation-play-state: paused; }
 .codeBlock > img, .svgDialog > img { width: 100%; object-fit: contain; background: #f5f9fc; vertical-align: middle; }
 .codeBlock > img { height: 260px; }
 #replyTxt .codeBlock > img { height: 200px; }
-.hudDialog.svgDialog { width: 94vw; height: 92vh; max-height: none; }
+.hudDialog.svgDialog {
+  width: calc(94vw / var(--hud-dialog-scale, 1));
+  height: calc(92vh / var(--hud-dialog-scale, 1));
+  max-height: none;
+}
 .svgDialog > img { flex: 1; min-height: 0; }
 .svgDialog.dark > img { background: #041422; }
 .codeBlock pre { white-space: pre; overflow-wrap: normal; padding: 12px; tab-size: 2; }
@@ -650,8 +692,12 @@ body:has(#newsDialog[open]) #news ul { animation-play-state: paused; }
    UNIFIED HOLOGRAPHIC OVERLAY DECKS (<dialog>)
    ========================================================= */
 .hudDialog {
-  position: fixed; inset: 0; width: min(700px, calc(100vw - 36px));
-  height: fit-content; max-height: min(650px, calc(100vh - 36px)); margin: auto;
+  position: fixed; inset: 0;
+  zoom: var(--hud-dialog-scale, 1);
+  width: min(700px, calc(100vw / var(--hud-dialog-scale, 1) - 36px));
+  height: fit-content;
+  max-height: min(650px, calc(100vh / var(--hud-dialog-scale, 1) - 36px));
+  margin: auto;
   padding: 0; color: var(--c2); border: 1px solid var(--line-strong); overflow: hidden;
   background: var(--deck-bg);
   box-shadow: 0 24px 64px rgba(0, 4, 12, .86), 0 0 36px rgba(30, 175, 255, .22), inset 0 1px 0 rgba(95, 244, 255, .42);
@@ -698,7 +744,10 @@ body:has(#newsDialog[open]) #news ul { animation-play-state: paused; }
 #questionDialog footer { display: flex; align-items: center; gap: 10px; padding: 14px 20px 18px; flex-wrap: wrap; }
 #questionModel { flex: 1 1 160px; font: 12.5px/1.6 var(--sans); color: var(--c-muted); overflow-wrap: anywhere; }
 
-#horizonDialog { width: min(740px, calc(100vw - 36px)); height: min(590px, calc(100vh - 36px)); }
+#horizonDialog {
+  width: min(740px, calc(100vw / var(--hud-dialog-scale, 1) - 36px));
+  height: min(590px, calc(100vh / var(--hud-dialog-scale, 1) - 36px));
+}
 #horizonDialog article {
   flex: 1; min-height: 0; overflow: auto; overflow-wrap: anywhere; padding: 20px 26px 24px;
   font: 15.5px/1.82 var(--sans); user-select: text; scrollbar-color: var(--line) transparent;
@@ -761,7 +810,11 @@ body:has(#newsDialog[open]) #news ul { animation-play-state: paused; }
 #horizonList:empty::after { content: "这里还没有卡片"; display: block; padding: 32px; text-align: center; color: var(--dim); }
 
 /* ---- News & Trending Expanded Dialogs ---- */
-#newsDialog { width: min(920px, 94vw); height: min(760px, 86vh); max-height: 94vh; }
+#newsDialog {
+  width: min(920px, calc(94vw / var(--hud-dialog-scale, 1)));
+  height: min(760px, calc(86vh / var(--hud-dialog-scale, 1)));
+  max-height: calc(94vh / var(--hud-dialog-scale, 1));
+}
 #newsDialog header { flex-wrap: wrap; }
 #expandedStatus { font: 12px var(--sans); color: var(--c-muted); margin-left: auto; }
 #expandedNews {
@@ -777,7 +830,11 @@ body:has(#newsDialog[open]) #news ul { animation-play-state: paused; }
 #expandedNews em { font-style: normal; color: var(--c); }
 #expandedNews .empty { text-align: center; padding: 60px 10px; }
 
-#trendDialog { width: min(940px, 94vw); height: min(780px, 86vh); max-height: 94vh; }
+#trendDialog {
+  width: min(940px, calc(94vw / var(--hud-dialog-scale, 1)));
+  height: min(780px, calc(86vh / var(--hud-dialog-scale, 1)));
+  max-height: calc(94vh / var(--hud-dialog-scale, 1));
+}
 #trendDialog header, #trendTools { flex-wrap: wrap; flex: none; }
 #trendDialog select { height: 30px; max-width: 210px; font-size: 12.5px; }
 #trendDetail, #trendTools { font: 12px var(--sans); color: var(--c-muted); }
@@ -813,15 +870,15 @@ body:has(#newsDialog[open]) #news ul { animation-play-state: paused; }
 #projectRemoval { padding: 14px 20px; border-top: 1px solid rgba(255, 182, 72, .35); background: rgba(255, 182, 72, .08); font-size: 13px; }
 #projectRemovalPath { max-height: 7em; overflow: auto; }
 #projectRemoval .projectRowActions { justify-content: flex-end; margin-top: 10px; }
-#wslDialog { width: min(460px, calc(100vw - 36px)); }
+#wslDialog { width: min(460px, calc(100vw / var(--hud-dialog-scale, 1) - 36px)); }
 
 /* =========================================================
    THE CROWN JEWEL: REDESIGNED SETTINGS DECK (ZERO GRAY TEXT!)
    ========================================================= */
 #settingsDialog {
-  width: min(900px, calc(100vw - 36px));
-  height: min(670px, calc(100vh - 36px));
-  max-height: calc(100vh - 36px);
+  width: min(900px, calc(100vw / var(--hud-dialog-scale, 1) - 36px));
+  height: min(670px, calc(100vh / var(--hud-dialog-scale, 1) - 36px));
+  max-height: calc(100vh / var(--hud-dialog-scale, 1) - 36px);
 }
 #settingsLiveSync {
   font: 12px var(--sans); color: var(--ok); opacity: 0;
@@ -1117,6 +1174,7 @@ input.hud-toggle[type="checkbox"]:focus-visible { outline: 1px solid var(--c); o
    ========================================================= */
 #toasts {
   position: fixed; right: 24px; bottom: 24px; z-index: 95;
+  zoom: var(--hud-dialog-scale, 1);
   display: flex; flex-direction: column; gap: 10px; align-items: flex-end; pointer-events: none;
 }
 .toast {
@@ -1152,6 +1210,20 @@ input.hud-toggle[type="checkbox"]:focus-visible { outline: 1px solid var(--c); o
 @keyframes toastIn { from { transform: translate3d(36px, 0, 0); opacity: 0; } }
 @keyframes toastOut { to { transform: translate3d(24px, 0, 0); opacity: 0; } }
 @keyframes barDrain { to { transform: scaleX(0); } }
+
+/* ---- Compact Stage Refinements ---- */
+#stage.stage-compact #clock .body { padding: 10px 14px; gap: 14px; }
+#stage.stage-compact #clock svg { width: 114px; height: 114px; }
+#stage.stage-compact #clock .t { font-size: 52px; }
+#stage.stage-compact #sys .body { padding: 6px 6px 4px; }
+#stage.stage-compact .gauge svg.dial { width: 112px; height: 92px; }
+#stage.stage-compact .gauge .val { top: 32px; font-size: 21px; }
+#stage.stage-compact .gauge .lb { top: 58px; }
+#stage.stage-compact .gauge .spark { width: 96px; }
+#stage.stage-compact #horizon article { padding: 14px 18px 8px; }
+#stage.stage-compact #horizon h2 { font-size: 24px; }
+#stage.stage-compact #horizonSummary { -webkit-line-clamp: 2; }
+#stage.stage-compact #gh .repo { height: 62px; }
 
 /* ---- Responsive Breakpoints ---- */
 @media (max-width: 720px) {

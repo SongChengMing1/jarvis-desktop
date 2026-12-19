@@ -37,6 +37,7 @@ test('preferences normalize defaults, partial configs, and legacy trending model
   const base = defaultPreferences();
   assert.deepEqual(base, {
     performanceMode: 'standard',
+    uiScaleMode: 'auto',
     autoOcclusionPause: true,
     hideDesktopIcons: true,
     orbitRotation: true,
@@ -47,6 +48,7 @@ test('preferences normalize defaults, partial configs, and legacy trending model
 
   const partial = normalizePreferences({ performanceMode: 'eco', trendingPeriod: 'weekly' }, 'legacy-model-1');
   assert.equal(partial.performanceMode, 'eco');
+  assert.equal(partial.uiScaleMode, 'auto');
   assert.equal(partial.autoOcclusionPause, true);
   assert.equal(partial.hideDesktopIcons, true);
   assert.equal(partial.orbitRotation, true);
@@ -56,17 +58,20 @@ test('preferences normalize defaults, partial configs, and legacy trending model
 
   const invalid = normalizePreferences({
     performanceMode: 'turbo',
+    uiScaleMode: 'giant',
     autoOcclusionPause: 'no',
     trendingPeriod: 'yearly',
     trendingModelId: '  custom-id  ',
   }, 'legacy-ignored');
   assert.equal(invalid.performanceMode, 'standard');
+  assert.equal(invalid.uiScaleMode, 'auto');
   assert.equal(invalid.autoOcclusionPause, true);
   assert.equal(invalid.trendingPeriod, 'daily');
   assert.equal(invalid.trendingModelId, 'custom-id');
 
   assert.equal(sameDesktopPreferences(base, { ...base, trendingPeriod: 'monthly' }), true);
   assert.equal(sameDesktopPreferences(base, { ...base, orbitRotation: false }), false);
+  assert.equal(sameDesktopPreferences(base, { ...base, uiScaleMode: 'comfortable' }), false);
   assert.equal(sameTrendingPreferences(base, { ...base, orbitRotation: false }), true);
   assert.equal(sameTrendingPreferences(base, { ...base, trendingModelId: 'm2' }), false);
 });
@@ -196,6 +201,12 @@ test('Stage 08 UI/UX: settings deck uses Telemetry Inspector without inline gray
   assert.match(html, /id="settingsInspector"/);
   assert.match(html, /id="settingsInspectorText"/);
   assert.match(html, /id="settingsLiveSync"/);
+  // Stage 09 adaptive display controls live in #desktopSettings without inline helper paragraphs.
+  const desktopForm = html.match(/id="desktopSettings"[\s\S]*?(?=<\/form>)/)?.[0] ?? '';
+  assert.match(desktopForm, /id="uiScaleBlade"/);
+  assert.match(desktopForm, /id="prefUiScale"/);
+  assert.match(desktopForm, /id="displayTelemetryBadge"/);
+  assert.match(desktopForm, /id="stageScaleBadge"/);
   // Command dock keeps gear SVG on settings button, quick model pill, and omits slash command palette.
   assert.match(html, /id="openSettings"[\s\S]*?<svg[\s\S]*?M19\.4 15/);
   assert.match(html, /id="dockModelPill"/);
