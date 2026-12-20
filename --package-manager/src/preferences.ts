@@ -1,8 +1,10 @@
 import { normalizeUiScaleMode, type UiScaleMode } from './hudLayout.ts';
 import { normalizePerformanceMode, type PerformanceMode } from './hudPerf.ts';
+import { normalizeHudTheme, type HudTheme } from './theme.ts';
 import type { Period } from './trendingData.ts';
 
 export interface HudPreferences {
+  theme: HudTheme;
   performanceMode: PerformanceMode;
   uiScaleMode: UiScaleMode;
   autoOcclusionPause: boolean;
@@ -18,6 +20,7 @@ const validPeriods: readonly Period[] = ['daily', 'weekly', 'monthly'];
 
 export function defaultPreferences(): HudPreferences {
   return {
+    theme: 'jarvis',
     performanceMode: 'standard',
     uiScaleMode: 'auto',
     autoOcclusionPause: true,
@@ -42,6 +45,7 @@ export function normalizePreferences(raw: unknown, legacyTrendingModelId = ''): 
   const rawModel = typeof data.trendingModelId === 'string' ? data.trendingModelId.trim() : '';
   const fallbackModel = typeof legacyTrendingModelId === 'string' ? legacyTrendingModelId.trim() : '';
   return {
+    theme: normalizeHudTheme(data.theme),
     performanceMode: normalizePerformanceMode(data.performanceMode),
     uiScaleMode: normalizeUiScaleMode(data.uiScaleMode),
     autoOcclusionPause: bool(data.autoOcclusionPause, base.autoOcclusionPause),
@@ -54,7 +58,8 @@ export function normalizePreferences(raw: unknown, legacyTrendingModelId = ''): 
 }
 
 export function sameDesktopPreferences(a: HudPreferences, b: HudPreferences): boolean {
-  return a.performanceMode === b.performanceMode
+  return a.theme === b.theme
+    && a.performanceMode === b.performanceMode
     && a.uiScaleMode === b.uiScaleMode
     && a.autoOcclusionPause === b.autoOcclusionPause
     && a.hideDesktopIcons === b.hideDesktopIcons

@@ -12,6 +12,11 @@ import {
   sameDesktopPreferences,
   sameTrendingPreferences,
 } from '../src/preferences.ts';
+import {
+  applyDocumentTheme,
+  getThemePalette,
+  normalizeHudTheme,
+} from '../src/theme.ts';
 
 function mockNode(id = '', dataset = {}, attrs = {}) {
   return Object.assign(new EventTarget(), {
@@ -36,6 +41,7 @@ function mockNode(id = '', dataset = {}, attrs = {}) {
 test('preferences normalize defaults, partial configs, and legacy trending model id', () => {
   const base = defaultPreferences();
   assert.deepEqual(base, {
+    theme: 'jarvis',
     performanceMode: 'standard',
     uiScaleMode: 'auto',
     autoOcclusionPause: true,
@@ -46,7 +52,8 @@ test('preferences normalize defaults, partial configs, and legacy trending model
     trendingModelId: '',
   });
 
-  const partial = normalizePreferences({ performanceMode: 'eco', trendingPeriod: 'weekly' }, 'legacy-model-1');
+  const partial = normalizePreferences({ theme: 'ivory', performanceMode: 'eco', trendingPeriod: 'weekly' }, 'legacy-model-1');
+  assert.equal(partial.theme, 'ivory');
   assert.equal(partial.performanceMode, 'eco');
   assert.equal(partial.uiScaleMode, 'auto');
   assert.equal(partial.autoOcclusionPause, true);
@@ -57,12 +64,14 @@ test('preferences normalize defaults, partial configs, and legacy trending model
   assert.equal(partial.trendingModelId, 'legacy-model-1');
 
   const invalid = normalizePreferences({
+    theme: 'neon-pink',
     performanceMode: 'turbo',
     uiScaleMode: 'giant',
     autoOcclusionPause: 'no',
     trendingPeriod: 'yearly',
     trendingModelId: '  custom-id  ',
   }, 'legacy-ignored');
+  assert.equal(invalid.theme, 'jarvis');
   assert.equal(invalid.performanceMode, 'standard');
   assert.equal(invalid.uiScaleMode, 'auto');
   assert.equal(invalid.autoOcclusionPause, true);
@@ -70,10 +79,37 @@ test('preferences normalize defaults, partial configs, and legacy trending model
   assert.equal(invalid.trendingModelId, 'custom-id');
 
   assert.equal(sameDesktopPreferences(base, { ...base, trendingPeriod: 'monthly' }), true);
+  assert.equal(sameDesktopPreferences(base, { ...base, theme: 'ivory' }), false);
   assert.equal(sameDesktopPreferences(base, { ...base, orbitRotation: false }), false);
   assert.equal(sameDesktopPreferences(base, { ...base, uiScaleMode: 'comfortable' }), false);
   assert.equal(sameTrendingPreferences(base, { ...base, orbitRotation: false }), true);
   assert.equal(sameTrendingPreferences(base, { ...base, trendingModelId: 'm2' }), false);
+});
+
+test('theme registry normalizes ids, supplies distinct palettes, and syncs document data-theme', t => {
+  assert.equal(normalizeHudTheme('ivory'), 'ivory');
+  assert.equal(normalizeHudTheme('jarvis'), 'jarvis');
+  assert.equal(normalizeHudTheme('unknown'), 'jarvis');
+
+  const jarvis = getThemePalette('jarvis');
+  const ivory = getThemePalette('ivory');
+  assert.equal(jarvis.hasScanStrip, true);
+  assert.equal(ivory.hasScanStrip, false);
+  assert.equal(ivory.clock.secArc, '#C47239');
+  assert.equal(ivory.clock.handShape, 'dot');
+  assert.equal(ivory.gauge.arc, '#C47239');
+
+  const docMock = { documentElement: { dataset: {} } };
+  const oldDoc = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  t.after(() => {
+    if (oldDoc) Object.defineProperty(globalThis, 'document', oldDoc);
+    else delete globalThis.document;
+  });
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: docMock });
+  applyDocumentTheme('ivory');
+  assert.equal(docMock.documentElement.dataset.theme, 'ivory');
+  applyDocumentTheme('jarvis');
+  assert.equal(docMock.documentElement.dataset.theme, 'jarvis');
 });
 
 test('performance modes control eco 15fps, static 0fps, and occlusion override', () => {
@@ -223,6 +259,16 @@ test('Minimalist HUD v3: omits bottom-right toasts, settings telemetry bar, and 
   assert.match(desktopForm, /id="perfFpsBadge"/);
   assert.match(desktopForm, /id="perfProcessBadge"/);
   assert.match(desktopForm, /id="copyPerfReport"/);
+  // Stage 13 multi-theme selector lives only in #desktopSettings (dock remains uncluttered) and CSS omits backdrop-filter.
+  assert.match(desktopForm, /id="themeModeCards"/);
+  assert.match(desktopForm, /data-theme="jarvis"/);
+  assert.match(desktopForm, /data-theme="ivory"/);
+  assert.match(desktopForm, /id="prefTheme"/);
+  const cmdDock = html.match(/<div id="cmd">[\s\S]*?<\/div>/)?.[0] ?? '';
+  assert.doesNotMatch(cmdDock, /theme|主题/i);
+  const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
+  assert.doesNotMatch(css, /backdrop-filter\s*:/i);
+  assert.match(css, /html\[data-theme="ivory"\]/);
   // Command dock keeps gear SVG on settings button, quick model pill, and omits slash command palette.
   assert.match(html, /id="openSettings"[\s\S]*?<svg[\s\S]*?M19\.4 15/);
   assert.match(html, /id="dockModelPill"/);

@@ -167,8 +167,8 @@
       <div id="dockModelPop" role="menu" aria-label="快速切换对话模型"></div>
       <div id="cmd">
         <svg class="core-glyph" width="24" height="24" viewBox="0 0 26 26" aria-hidden="true">
-          <circle cx="13" cy="13" r="10.5" fill="none" stroke="#5ff4ff" stroke-width="1.5" stroke-dasharray="14 4 3 4"/>
-          <circle cx="13" cy="13" r="3.6" fill="#5ff4ff"/>
+          <circle cx="13" cy="13" r="10.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="14 4 3 4"/>
+          <circle cx="13" cy="13" r="3.6" fill="currentColor"/>
         </svg>
         <input id="cmdIn" autocomplete="off" spellcheck="false" placeholder="对 DeepSeek 说点什么…">
         <button type="button" class="dock-pill" id="dockModelPill" aria-haspopup="menu" aria-expanded="false" title="快速切换 AI 模型">
@@ -600,21 +600,39 @@
         <form id="desktopSettings" autocomplete="off" hidden>
           <div class="settingsBody">
             <div class="sec-hd">
-              <h3>渲染档位</h3>
+              <h3>外观主题</h3>
               <button type="button" class="h-btn sm" id="desktopDefaults">恢复默认</button>
+            </div>
+            <div class="theme-grid" id="themeModeCards">
+              <button type="button" class="theme-card active" data-theme="jarvis" aria-pressed="true">
+                <div class="theme-preview jarvis-prev" aria-hidden="true"><i></i><i class="orb-p"></i><i></i></div>
+                <div class="tc-foot"><span>冰蓝全息 · J.A.R.V.I.S.</span><span class="tc-dot"></span></div>
+              </button>
+              <button type="button" class="theme-card" data-theme="ivory" aria-pressed="false">
+                <div class="theme-preview ivory-prev" aria-hidden="true"><i></i><i class="orb-p"></i><i></i></div>
+                <div class="tc-foot"><span>暖米白 · 璇玑星晷</span><span class="tc-dot"></span></div>
+              </button>
+            </div>
+            <select id="prefTheme" class="sr-select" aria-label="外观主题">
+              <option value="jarvis">冰蓝全息</option>
+              <option value="ivory">暖米白</option>
+            </select>
+
+            <div class="sec-hd">
+              <h3>渲染档位</h3>
             </div>
             <div class="perf-grid" id="perfModeCards">
               <button type="button" class="perf-card active" data-mode="standard">
                 <div class="top"><strong>标准</strong><span class="hz num">30 FPS</span></div>
-                <svg class="wave" viewBox="0 0 180 20" aria-hidden="true"><path d="M0 10 Q15 2 30 10 T60 10 T90 10 T120 10 T150 10 T180 10" fill="none" stroke="#5ff4ff" stroke-width="1.6"/></svg>
+                <svg class="wave" viewBox="0 0 180 20" aria-hidden="true"><path d="M0 10 Q15 2 30 10 T60 10 T90 10 T120 10 T150 10 T180 10" fill="none" stroke="var(--c)" stroke-width="1.6"/></svg>
               </button>
               <button type="button" class="perf-card" data-mode="eco">
                 <div class="top"><strong>省电</strong><span class="hz num">15 FPS</span></div>
-                <svg class="wave" viewBox="0 0 180 20" aria-hidden="true"><path d="M0 10 Q30 3 60 10 T120 10 T180 10" fill="none" stroke="#5ff4ff" stroke-width="1.6" opacity=".75"/></svg>
+                <svg class="wave" viewBox="0 0 180 20" aria-hidden="true"><path d="M0 10 Q30 3 60 10 T120 10 T180 10" fill="none" stroke="var(--c)" stroke-width="1.6" opacity=".75"/></svg>
               </button>
               <button type="button" class="perf-card" data-mode="static">
                 <div class="top"><strong>静态</strong><span class="hz num">0 FPS</span></div>
-                <svg class="wave" viewBox="0 0 180 20" aria-hidden="true"><path d="M0 10 L180 10" fill="none" stroke="#ffb648" stroke-width="1.6" stroke-dasharray="4 4"/></svg>
+                <svg class="wave" viewBox="0 0 180 20" aria-hidden="true"><path d="M0 10 L180 10" fill="none" stroke="var(--warn)" stroke-width="1.6" stroke-dasharray="4 4"/></svg>
               </button>
             </div>
             <select id="prefPerfMode" class="sr-select" aria-label="性能模式">

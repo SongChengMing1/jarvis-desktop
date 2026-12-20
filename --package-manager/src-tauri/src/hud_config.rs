@@ -29,6 +29,14 @@ pub(crate) struct Project {
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
+pub(crate) enum HudTheme {
+    #[default]
+    Jarvis,
+    Ivory,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub(crate) enum PerformanceMode {
     #[default]
     Standard,
@@ -62,6 +70,8 @@ fn default_true() -> bool {
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub(crate) struct HudPreferences {
+    #[serde(default)]
+    pub(crate) theme: HudTheme,
     pub(crate) performance_mode: PerformanceMode,
     #[serde(default)]
     pub(crate) ui_scale_mode: UiScaleMode,
@@ -80,6 +90,7 @@ pub(crate) struct HudPreferences {
 impl Default for HudPreferences {
     fn default() -> Self {
         Self {
+            theme: HudTheme::Jarvis,
             performance_mode: PerformanceMode::Standard,
             ui_scale_mode: UiScaleMode::Auto,
             auto_occlusion_pause: true,
@@ -336,6 +347,7 @@ mod tests {
         });
         fs::write(&path, partial.to_string()).unwrap();
         let merged = HudConfig::load(&path).unwrap();
+        assert_eq!(merged.preferences.theme, HudTheme::Jarvis);
         assert_eq!(merged.preferences.performance_mode, PerformanceMode::Eco);
         assert_eq!(merged.preferences.ui_scale_mode, UiScaleMode::Auto);
         assert!(merged.preferences.auto_occlusion_pause);
@@ -345,6 +357,7 @@ mod tests {
         assert_eq!(merged.preferences.trending_period, TrendingPeriod::Daily);
 
         let updated = HudPreferences {
+            theme: HudTheme::Ivory,
             performance_mode: PerformanceMode::Static,
             ui_scale_mode: UiScaleMode::Comfortable,
             auto_occlusion_pause: false,

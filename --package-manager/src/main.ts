@@ -46,6 +46,17 @@ import {
   savePreviewPreferences,
   type HudPreferences,
 } from './preferences';
+import {
+  applyDocumentTheme,
+  buildArmillaryStaticLayer,
+  createArmillarySunGradient,
+  createIvoryBoostGradient,
+  drawArmillaryCore,
+  drawIvoryBackground,
+  getThemePalette,
+  normalizeHudTheme,
+  type HudTheme,
+} from './theme';
 
 (() => {
 'use strict';
@@ -64,6 +75,7 @@ const legacyTrendingModel = (() => {
 let savedPreferences: HudPreferences = nativeWindows
   ? normalizePreferences(null, legacyTrendingModel)
   : loadPreviewPreferences(legacyTrendingModel);
+applyDocumentTheme(savedPreferences.theme);
 
 document.addEventListener('contextmenu', event => {
   if (event.target instanceof HTMLElement && event.target.matches('input, textarea, [contenteditable="true"]')) return;
@@ -262,6 +274,13 @@ function drawHexGrid(h: CanvasRenderingContext2D, W: number, H: number) {
     }
   }
 }
+function drawBackgroundBase(h: CanvasRenderingContext2D, W: number, H: number) {
+  if (savedPreferences.theme === 'ivory') {
+    drawIvoryBackground(h, W, H, currentLayout.scale);
+    return;
+  }
+  drawHexGrid(h, W, H);
+}
 function resizeBg() {
   const W = innerWidth, H = innerHeight;
   const mode = savedPreferences.performanceMode;
@@ -274,26 +293,31 @@ function resizeBg() {
     hexCache = null;
     bgBoostGrad = null;
     dust = [];
-    drawHexGrid(bgx, W, H);
+    drawBackgroundBase(bgx, W, H);
     bgStaticDrawn = true;
     return;
   }
-  // 预烘焙底色、基础辉光与六边形网格
+  // 预烘焙底色、基础辉光与网格/点阵
   hexCache = document.createElement('canvas');
   hexCache.width = bg.width; hexCache.height = bg.height;
   const h = hexCache.getContext('2d', { alpha: false });
   h.setTransform(d, 0, 0, d, 0, 0);
-  drawHexGrid(h, W, H);
+  drawBackgroundBase(h, W, H);
   bgStaticDrawn = false;
-  bgBoostGrad = bgx.createRadialGradient(W / 2, H * .42, 0, W / 2, H * .42, H * .8);
-  bgBoostGrad.addColorStop(0, 'rgba(20,110,170,.24)');
-  bgBoostGrad.addColorStop(.5, 'rgba(6,30,60,.08)');
-  bgBoostGrad.addColorStop(1, 'rgba(0,0,0,0)');
+  if (savedPreferences.theme === 'ivory') {
+    bgBoostGrad = createIvoryBoostGradient(bgx, W, H);
+  } else {
+    bgBoostGrad = bgx.createRadialGradient(W / 2, H * .42, 0, W / 2, H * .42, H * .8);
+    bgBoostGrad.addColorStop(0, 'rgba(20,110,170,.24)');
+    bgBoostGrad.addColorStop(.5, 'rgba(6,30,60,.08)');
+    bgBoostGrad.addColorStop(1, 'rgba(0,0,0,0)');
+  }
   dust = Array.from({ length: DUST_COUNT }, () => ({ x: rand(0, W), y: rand(0, H), v: rand(4, 18), s: rand(.5, 1.8), p: rand(0, TAU) }));
 }
 function drawBg(t, dt) {
   const W = innerWidth, H = innerHeight;
   if (W <= 0 || H <= 0) return;
+  const palette = getThemePalette(savedPreferences.theme);
   const dynamicBg = currentVisibility === 'active'
     && savedPreferences.backgroundEffects
     && savedPreferences.performanceMode !== 'static';
@@ -315,26 +339,29 @@ function drawBg(t, dt) {
     bgx.globalAlpha = 1;
   }
   if (!dynamicBg) return;
-  // 扫描带（复用离屏渐变条，零每帧对象分配）
-  const sy = (t * 60) % (H + 300) - 150;
-  bgx.drawImage(scanStrip, 0, sy - 120, W, 125);
+  // 扫描带（仅冰蓝主题启用，复用离屏渐变条，零每帧对象分配）
+  if (palette.hasScanStrip) {
+    const sy = (t * 60) % (H + 300) - 150;
+    bgx.drawImage(scanStrip, 0, sy - 120, W, 125);
+  }
   // 尘埃分桶批量绘制（仅 4 次 fillStyle 切换；省电模式减半粒子）
+  const dustColors = palette.dustColors;
   const dustLimit = savedPreferences.performanceMode === 'eco' ? 32 : dust.length;
   dustCounts.fill(0);
   for (let di = 0; di < dustLimit; di++) {
     const p = dust[di];
     p.y -= p.v * dt; p.x += Math.sin(t + p.p) * 6 * dt;
     if (p.y < -5) { p.y = H + 5; p.x = rand(0, W); }
-    const b = clamp(Math.floor((.5 + .5 * Math.sin(t * 2 + p.p)) * DUST_COLORS.length), 0, DUST_COLORS.length - 1);
+    const b = clamp(Math.floor((.5 + .5 * Math.sin(t * 2 + p.p)) * dustColors.length), 0, dustColors.length - 1);
     const idx = dustCounts[b]++;
     dustBucketsX[b][idx] = p.x;
     dustBucketsY[b][idx] = p.y;
     dustBucketsS[b][idx] = p.s;
   }
-  for (let b = 0; b < DUST_COLORS.length; b++) {
+  for (let b = 0; b < dustColors.length; b++) {
     const count = dustCounts[b];
     if (!count) continue;
-    bgx.fillStyle = DUST_COLORS[b];
+    bgx.fillStyle = dustColors[b];
     const xs = dustBucketsX[b], ys = dustBucketsY[b], ss = dustBucketsS[b];
     for (let i = 0; i < count; i++) bgx.fillRect(xs[i], ys[i], ss[i], ss[i]);
   }
@@ -342,24 +369,36 @@ function drawBg(t, dt) {
 
 /* ---------- 1 时钟 ---------- */
 const clkRing = $('#clkRing');
-(function buildClock() {
-  let s = '<circle cx="70" cy="70" r="66" fill="none" stroke="rgba(95,244,255,.25)"/>';
+let secTxt: Element | null = null;
+let secArc: Element | null = null;
+let secArcGlow: Element | null = null;
+let secHand: Element | null = null;
+function renderClockSvg(theme: HudTheme) {
+  const p = getThemePalette(theme).clock;
+  let s = `<circle cx="70" cy="70" r="66" fill="none" stroke="${p.outerRing}"/>`;
   for (let i = 0; i < 60; i++) {
-    const a = i / 60 * TAU - Math.PI / 2, L = i % 5 ? 4 : 9;
-    s += `<line x1="${70 + 60 * Math.cos(a)}" y1="${70 + 60 * Math.sin(a)}" x2="${70 + (60 - L) * Math.cos(a)}" y2="${70 + (60 - L) * Math.sin(a)}" stroke="rgba(95,244,255,${i % 5 ? .35 : .9})" stroke-width="${i % 5 ? 1 : 1.6}"/>`;
+    const a = i / 60 * TAU - Math.PI / 2, major = i % 5 === 0, L = major ? (p.handShape === 'dot' ? 7 : 9) : (p.handShape === 'dot' ? 3 : 4);
+    s += `<line x1="${70 + 60 * Math.cos(a)}" y1="${70 + 60 * Math.sin(a)}" x2="${70 + (60 - L) * Math.cos(a)}" y2="${70 + (60 - L) * Math.sin(a)}" stroke="${major ? p.tickMajor : p.tickMinor}" stroke-width="${major ? 1.6 : 1}" stroke-linecap="${p.lineCap}"/>`;
   }
-  s += '<circle id="secArcGlow" cx="70" cy="70" r="44" fill="none" stroke="rgba(95,244,255,.24)" stroke-width="7" stroke-dasharray="276.46" stroke-dashoffset="276.46" transform="rotate(-90 70 70)"/>';
-  s += '<circle id="secArc" cx="70" cy="70" r="44" fill="none" stroke="#5ff4ff" stroke-width="3" stroke-dasharray="276.46" stroke-dashoffset="276.46" transform="rotate(-90 70 70)"/>';
-  s += '<circle cx="70" cy="70" r="36" fill="none" stroke="rgba(95,244,255,.2)" stroke-dasharray="2 4"/>';
-  s += '<g id="secHand"><polygon points="70,8 66,16 74,16" fill="#fff"/></g>';
-  s += '<text id="secTxt" x="70" y="76" text-anchor="middle" fill="#fff" font-family="Consolas,monospace" font-size="20">00</text>';
-  s += '<text x="70" y="94" text-anchor="middle" fill="#5ff4ff" font-family="Consolas,monospace" font-size="8" letter-spacing="2">SEC</text>';
+  s += `<circle id="secArcGlow" cx="70" cy="70" r="44" fill="none" stroke="${p.secArcGlow}" stroke-width="${p.handShape === 'dot' ? 6 : 7}" stroke-linecap="${p.lineCap}" stroke-dasharray="276.46" stroke-dashoffset="276.46" transform="rotate(-90 70 70)"/>`;
+  s += `<circle id="secArc" cx="70" cy="70" r="44" fill="none" stroke="${p.secArc}" stroke-width="3" stroke-linecap="${p.lineCap}" stroke-dasharray="276.46" stroke-dashoffset="276.46" transform="rotate(-90 70 70)"/>`;
+  s += `<circle cx="70" cy="70" r="36" fill="none" stroke="${p.innerDash}" stroke-dasharray="2 4"/>`;
+  s += p.handShape === 'dot'
+    ? `<g id="secHand"><circle cx="70" cy="11" r="3.2" fill="${p.handFill}"/></g>`
+    : `<g id="secHand"><polygon points="70,8 66,16 74,16" fill="${p.handFill}"/></g>`;
+  s += `<text id="secTxt" x="70" y="76" text-anchor="middle" fill="${p.secText}" font-family="Consolas,monospace" font-weight="${p.textWeight}" font-size="20">00</text>`;
+  s += `<text x="70" y="94" text-anchor="middle" fill="${p.secLabel}" font-family="Consolas,monospace" font-size="8" letter-spacing="2">SEC</text>`;
   clkRing.innerHTML = s;
-  $('#clkT').innerHTML = '<span id="clkH">00</span><span class="colon">:</span><span id="clkM">00</span>';
-})();
+  secTxt = $('#secTxt');
+  secArc = $('#secArc');
+  secArcGlow = $('#secArcGlow');
+  secHand = $('#secHand');
+  lastClockSec = -1;
+}
+$('#clkT').innerHTML = '<span id="clkH">00</span><span class="colon">:</span><span id="clkM">00</span>';
 const clkH = $('#clkH'), clkM = $('#clkM'), clkD = $('#clkD'), clkW = $('#clkW');
-const secTxt = $('#secTxt'), secArc = $('#secArc'), secArcGlow = $('#secArcGlow'), secHand = $('#secHand');
 let lastClockMinute = '', lastClockDay = '', lastClockSec = -1;
+renderClockSvg(savedPreferences.theme);
 const WEEK = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
 function tickClock() {
   const n = new Date(), p = v => String(v).padStart(2, '0');
@@ -378,13 +417,13 @@ function tickClock() {
   }
   if (seconds !== lastClockSec) {
     lastClockSec = seconds;
-    secTxt.textContent = p(seconds);
+    if (secTxt) secTxt.textContent = p(seconds);
   }
   const sec = seconds + n.getMilliseconds() / 1000;
   const offset = (276.46 * (1 - sec / 60)).toFixed(2);
-  secArc.setAttribute('stroke-dashoffset', offset);
-  secArcGlow.setAttribute('stroke-dashoffset', offset);
-  secHand.setAttribute('transform', `rotate(${(sec * 6).toFixed(1)} 70 70)`);
+  secArc?.setAttribute('stroke-dashoffset', offset);
+  secArcGlow?.setAttribute('stroke-dashoffset', offset);
+  secHand?.setAttribute('transform', `rotate(${(sec * 6).toFixed(1)} 70 70)`);
 }
 
 /* ---------- 2 系统状态（环形仪表 + 18 点微趋势折线） ---------- */
@@ -424,24 +463,58 @@ function updateSparkline(s: StatItem, sample: number | null) {
   }
   s.sp.setAttribute('points', pts);
 }
+function applyGaugeTheme(theme: HudTheme) {
+  const gp = getThemePalette(theme).gauge;
+  for (const s of stats) {
+    if (!s.el) continue;
+    const ticks = s.el.querySelectorAll<SVGLineElement>('svg.dial line');
+    ticks.forEach((line, idx) => {
+      line.setAttribute('stroke', idx % 5 ? gp.tickMinor : gp.tickMajor);
+      line.setAttribute('stroke-linecap', gp.lineCap);
+    });
+    const track = s.el.querySelector<SVGCircleElement>('circle.dialTrack');
+    if (track) {
+      track.setAttribute('stroke', gp.track);
+      track.setAttribute('stroke-linecap', gp.lineCap);
+    }
+    const hot = s.hot;
+    s.arc?.setAttribute('stroke', hot ? gp.arcHot : gp.arc);
+    s.arc?.setAttribute('stroke-linecap', gp.lineCap);
+    s.arcGlow?.setAttribute('stroke', hot ? gp.arcHotGlow : gp.arcGlow);
+    s.arcGlow?.setAttribute('stroke-linecap', gp.lineCap);
+    s.sp?.setAttribute('stroke', hot ? gp.sparkHot : gp.spark);
+    const needle = s.nd?.querySelector<SVGCircleElement>('circle');
+    if (needle) {
+      needle.setAttribute('fill', gp.needleFill);
+      if (gp.needleStroke === 'none') {
+        needle.removeAttribute('stroke');
+        needle.removeAttribute('stroke-width');
+      } else {
+        needle.setAttribute('stroke', hot ? gp.arcHot : gp.needleStroke);
+        needle.setAttribute('stroke-width', '1.4');
+      }
+    }
+  }
+}
 (function buildGauges() {
+  const gp = getThemePalette(savedPreferences.theme).gauge;
   $('#gauges').innerHTML = stats.map(s => {
     let ticks = '';
     for (let i = 0; i < 36; i++) {
       const a = (i / 36) * TAU * .75 + Math.PI * .75;
-      ticks += `<line x1="${64 + 56 * Math.cos(a)}" y1="${62 + 56 * Math.sin(a)}" x2="${64 + 52 * Math.cos(a)}" y2="${62 + 52 * Math.sin(a)}" stroke="rgba(95,244,255,${i % 5 ? .26 : .78})"/>`;
+      ticks += `<line x1="${64 + 56 * Math.cos(a)}" y1="${62 + 56 * Math.sin(a)}" x2="${64 + 52 * Math.cos(a)}" y2="${62 + 52 * Math.sin(a)}" stroke="${i % 5 ? gp.tickMinor : gp.tickMajor}" stroke-linecap="${gp.lineCap}"/>`;
     }
     return `<div class="gauge" id="g-${s.k}">
       <svg class="dial" width="128" height="106" viewBox="0 0 128 112">
         ${ticks}
-        <circle cx="64" cy="62" r="${R_G}" fill="none" stroke="rgba(95,244,255,.11)" stroke-width="6" stroke-dasharray="${C_G * .75} ${C_G}" transform="rotate(135 64 62)"/>
-        <circle class="arcGlow" cx="64" cy="62" r="${R_G}" fill="none" stroke="rgba(95,244,255,.22)" stroke-width="10" stroke-dasharray="0 ${C_G}" transform="rotate(135 64 62)"/>
-        <circle class="arc" cx="64" cy="62" r="${R_G}" fill="none" stroke="#5ff4ff" stroke-width="6" stroke-dasharray="0 ${C_G}" transform="rotate(135 64 62)"/>
-        <g class="nd"><circle cx="64" cy="${62 - R_G}" r="2.8" fill="#fff"/></g>
+        <circle class="dialTrack" cx="64" cy="62" r="${R_G}" fill="none" stroke="${gp.track}" stroke-width="6" stroke-linecap="${gp.lineCap}" stroke-dasharray="${C_G * .75} ${C_G}" transform="rotate(135 64 62)"/>
+        <circle class="arcGlow" cx="64" cy="62" r="${R_G}" fill="none" stroke="${gp.arcGlow}" stroke-width="10" stroke-linecap="${gp.lineCap}" stroke-dasharray="0 ${C_G}" transform="rotate(135 64 62)"/>
+        <circle class="arc" cx="64" cy="62" r="${R_G}" fill="none" stroke="${gp.arc}" stroke-width="6" stroke-linecap="${gp.lineCap}" stroke-dasharray="0 ${C_G}" transform="rotate(135 64 62)"/>
+        <g class="nd"><circle cx="64" cy="${62 - R_G}" r="2.8" fill="${gp.needleFill}"${gp.needleStroke === 'none' ? '' : ` stroke="${gp.needleStroke}" stroke-width="1.4"`}/></g>
       </svg>
       <div class="val num">0<small>%</small></div>
       <div class="lb">${s.lb}</div>
-      <svg class="spark" viewBox="0 0 108 18" aria-hidden="true"><polyline class="sp-line" fill="none" stroke="#5ff4ff" stroke-width="1.3" points=""/></svg>
+      <svg class="spark" viewBox="0 0 108 18" aria-hidden="true"><polyline class="sp-line" fill="none" stroke="${gp.spark}" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" points=""/></svg>
       <div class="sub num"></div>
     </div>`;
   }).join('');
@@ -568,9 +641,14 @@ function drawStats(dt) {
     if (hot !== s.hot) {
       s.hot = hot;
       s.el.classList.toggle('hot', hot);
-      s.arc.setAttribute('stroke', hot ? '#ffb648' : '#5ff4ff');
-      s.arcGlow.setAttribute('stroke', hot ? 'rgba(255,182,72,.26)' : 'rgba(95,244,255,.22)');
-      s.sp?.setAttribute('stroke', hot ? '#ffb648' : '#5ff4ff');
+      const gp = getThemePalette(savedPreferences.theme).gauge;
+      s.arc.setAttribute('stroke', hot ? gp.arcHot : gp.arc);
+      s.arcGlow.setAttribute('stroke', hot ? gp.arcHotGlow : gp.arcGlow);
+      s.sp?.setAttribute('stroke', hot ? gp.sparkHot : gp.spark);
+      const needle = s.nd?.querySelector<SVGCircleElement>('circle');
+      if (needle && gp.needleStroke !== 'none') {
+        needle.setAttribute('stroke', hot ? gp.arcHot : gp.needleStroke);
+      }
     }
     if (!nativeWindows) s.subEl.textContent = s.sub(s);
   }
@@ -627,11 +705,29 @@ const RING_STYLES = {
 } as const;
 let tickRingCache = null, segRingCache = null, reactorRingCache = null, radarCache = null;
 let coreOuterGlow = null, coreCenterGlow = null;
+let armillaryStaticCache: HTMLCanvasElement | null = null;
+let armillarySunGrad: CanvasGradient | null = null;
 function resizeCore() {
   const d = coreDpr(window.devicePixelRatio, currentLayout.scale * (currentLayout.coreSize / CS), savedPreferences.performanceMode);
   coreCv.width = Math.max(1, Math.round(CS * d));
   coreCv.height = Math.max(1, Math.round(CS * d));
   cx2.setTransform(d, 0, 0, d, 0, 0);
+
+  if (savedPreferences.theme === 'ivory') {
+    // 暖米白主题：仅保留璇玑星晷静态离屏环，释放冰蓝离屏缓存以控显存
+    tickRingCache = null;
+    segRingCache = null;
+    reactorRingCache = null;
+    radarCache = null;
+    coreOuterGlow = null;
+    coreCenterGlow = null;
+    armillaryStaticCache = buildArmillaryStaticLayer(d);
+    armillarySunGrad = createArmillarySunGradient(cx2);
+    return;
+  }
+
+  armillaryStaticCache = null;
+  armillarySunGrad = null;
 
   // 按实际外径裁剪离屏缓存尺寸，大幅减少显存与填充带宽（reactorRingCache 体积缩减 ~93%）
   tickRingCache = makeCoreLayer(d, TICK_LAYER_SIZE, c => {
@@ -727,7 +823,12 @@ function activate() {
   setTimeout(() => { if (core.state === 'active') setCoreState('idle'); }, 1600);
 }
 function drawCore(t, dt) {
-  if (!tickRingCache || !segRingCache || !reactorRingCache) return;
+  const isIvory = savedPreferences.theme === 'ivory';
+  if (isIvory) {
+    if (!armillaryStaticCache || !armillarySunGrad) return;
+  } else if (!tickRingCache || !segRingCache || !reactorRingCache) {
+    return;
+  }
   const c = cx2;
   const target = core.state === 'thinking' ? 2.2 : core.state === 'active' ? 1.6 : core.hover ? 1 : 0;
   core.boost += (target - core.boost) * Math.min(1, dt * 3);
@@ -735,11 +836,69 @@ function drawCore(t, dt) {
   const B = core.boost, A = core.act, sp = 1 + B * 1.6 + A * 6;
   core.rot += dt * sp;
   const R = core.rot;
+  const breathe = 1 + Math.sin(t * 2) * .015 + A * .06;
+  const coreRatio = CS / currentLayout.coreSize;
+  const orbitBraked = orbitNodes.some(p => p.hover);
+
+  if (core.state === 'thinking') {
+    core.think += dt;
+    if (core.think > .35) { core.think = 0; core.waves.push({ r: isIvory ? 68 : 100, d: 0, life: .7 }); }
+  }
+
+  if (isIvory) {
+    c.save();
+    c.clearRect(0, 0, CS, CS);
+    c.translate(CS / 2, CS / 2);
+    c.scale(breathe, breathe);
+    drawArmillaryCore(c, {
+      t,
+      rot: R,
+      boost: B,
+      act: A,
+      breathe,
+      orbitRx: currentLayout.orbitRx * coreRatio,
+      orbitRy: currentLayout.orbitRy * coreRatio,
+      orbitBraked,
+      throttled: currentVisibility === 'throttled' || savedPreferences.performanceMode === 'eco',
+      staticLayer: armillaryStaticCache!,
+      sunGradient: armillarySunGrad!,
+      waves: core.waves,
+      dt,
+    });
+    c.restore();
+
+    if (orbitNodes.length) {
+      c.save();
+      for (const p of orbitNodes) {
+        const x = (p.x - currentLayout.coreLeft) * coreRatio, y = (p.y - currentLayout.coreTop) * coreRatio;
+        const dx = x - CS / 2, dy = y - CS / 2, L = Math.hypot(dx, dy);
+        if (L <= 1) continue;
+        const ux = dx / L, uy = dy / L, s0 = 270;
+        if (L > s0 + 26) {
+          c.strokeStyle = p.hover ? 'rgba(196,114,57,.72)' : 'rgba(116,98,78,.16)';
+          c.lineWidth = p.hover ? 1.6 : 1;
+          c.beginPath();
+          c.moveTo(CS / 2 + ux * s0, CS / 2 + uy * s0);
+          c.lineTo(x - ux * 26, y - uy * 26);
+          c.stroke();
+        }
+        const f = ((t * (p.hover ? 1.0 : .36) + p.i * .21) % 1);
+        const start = Math.min(s0, L - 26);
+        const q = start + Math.max(0, L - 26 - start) * f;
+        c.fillStyle = p.hover ? '#C47239' : 'rgba(196,114,57,.65)';
+        c.beginPath();
+        c.arc(CS / 2 + ux * q, CS / 2 + uy * q, p.hover ? 3.2 : 2.1, 0, TAU);
+        c.fill();
+      }
+      c.restore();
+    }
+    return;
+  }
+
   c.save();
   c.clearRect(0, 0, CS, CS);
   c.translate(CS / 2, CS / 2);
   c.globalCompositeOperation = 'lighter';
-  const breathe = 1 + Math.sin(t * 2) * .015 + A * .06;
   c.scale(breathe, breathe);
 
   // 外层辉光（复用缓存渐变）
@@ -748,8 +907,6 @@ function drawCore(t, dt) {
   c.globalAlpha = 1;
 
   // 项目轨道椭圆（磁吸制动时轻微增亮）
-  const coreRatio = CS / currentLayout.coreSize;
-  const orbitBraked = orbitNodes.some(p => p.hover);
   c.save(); c.setLineDash([2, 8]);
   c.strokeStyle = orbitBraked ? 'rgba(95,244,255,.42)' : 'rgba(95,244,255,.22)';
   c.lineWidth = orbitBraked ? 1.3 : 1;
@@ -843,11 +1000,6 @@ function drawCore(t, dt) {
   c.restore();
   c.fillStyle = 'rgba(255,255,255,.9)'; c.beginPath(); c.arc(0, 0, 14 + Math.sin(t * 4) * 2 + B * 3, 0, TAU); c.fill();
 
-  // 思考：数据脉冲环
-  if (core.state === 'thinking') {
-    core.think += dt;
-    if (core.think > .35) { core.think = 0; core.waves.push({ r: 100, d: 0, life: .7 }); }
-  }
   // 冲击波（原地压缩，避免每帧分配新数组）
   if (core.waves.length) {
     let keep = 0;
@@ -1399,6 +1551,7 @@ async function savePreferences(patch: Partial<HudPreferences>): Promise<HudPrefe
 }
 
 let appliedPerfMode: PerformanceMode = savedPreferences.performanceMode;
+let appliedTheme: HudTheme = savedPreferences.theme;
 const perfTracker = new PerfTracker(60);
 let perfTrackingEnabled = false;
 let latestProcessMetrics: HudProcessMetrics | null = null;
@@ -1464,19 +1617,26 @@ function applyHudPreferences(prefs: HudPreferences) {
   const isStatic = prefs.performanceMode === 'static';
   const isEco = prefs.performanceMode === 'eco';
   const modeChanged = prefs.performanceMode !== appliedPerfMode;
+  const themeChanged = prefs.theme !== appliedTheme;
   appliedPerfMode = prefs.performanceMode;
+  appliedTheme = prefs.theme;
+  applyDocumentTheme(prefs.theme);
   document.documentElement.classList.toggle('hud-static', isStatic);
   document.documentElement.classList.toggle('hud-eco', isEco);
   const vignetteEl = $('#vignette') as HTMLElement | null;
-  if (vignetteEl) vignetteEl.classList.toggle('with-scan', prefs.backgroundEffects);
+  if (vignetteEl) vignetteEl.classList.toggle('with-scan', prefs.backgroundEffects && prefs.theme !== 'ivory');
   const noiseEl = $('#noise') as HTMLElement | null;
-  const showNoise = prefs.backgroundEffects && prefs.performanceMode === 'standard';
+  const showNoise = prefs.backgroundEffects && prefs.performanceMode === 'standard' && prefs.theme !== 'ivory';
   if (showNoise) ensureNoise();
   if (noiseEl) noiseEl.hidden = !showNoise;
+  if (themeChanged) {
+    renderClockSvg(prefs.theme);
+    applyGaugeTheme(prefs.theme);
+  }
   if (currentScaleMode !== prefs.uiScaleMode) {
     currentScaleMode = prefs.uiScaleMode;
     fit(true);
-  } else if (modeChanged) {
+  } else if (modeChanged || themeChanged) {
     resizeCanvases();
   }
   if (modeChanged) perfTracker.reset();
@@ -1487,12 +1647,14 @@ function applyHudPreferences(prefs: HudPreferences) {
     drawBg(animationTime, 0);
     drawOrbit(0);
     drawCore(animationTime, 0);
+    tickClock();
   }
 }
 
 function setupDesktopSettings() {
   const settingsDialog = document.getElementById('settingsDialog') as HTMLDialogElement | null;
   const form = document.getElementById('desktopSettings') as HTMLFormElement | null;
+  const prefTheme = document.getElementById('prefTheme') as HTMLSelectElement | null;
   const perfMode = document.getElementById('prefPerfMode') as HTMLSelectElement | null;
   const uiScale = document.getElementById('prefUiScale') as HTMLSelectElement | null;
   const autoOcclusion = document.getElementById('prefAutoOcclusion') as HTMLInputElement | null;
@@ -1506,6 +1668,7 @@ function setupDesktopSettings() {
   const statusEl = document.getElementById('desktopSettingsStatus');
   if (!settingsDialog || !form || !perfMode || !uiScale || !autoOcclusion || !hideIcons || !orbitRotation || !bgEffects || !defaultsBtn || !statusEl) return;
 
+  const themeCards = Array.from(document.querySelectorAll<HTMLButtonElement>('#themeModeCards .theme-card'));
   const perfCards = Array.from(document.querySelectorAll<HTMLButtonElement>('#perfModeCards .perf-card'));
   const scaleButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('#uiScaleBlade button'));
   const perfVisibilityBadge = document.getElementById('perfVisibilityBadge');
@@ -1629,6 +1792,14 @@ function setupDesktopSettings() {
       });
   };
 
+  const syncThemeCards = (theme: HudTheme) => {
+    for (const card of themeCards) {
+      const selected = card.dataset.theme === theme;
+      card.classList.toggle('active', selected);
+      card.setAttribute('aria-pressed', String(selected));
+    }
+  };
+
   const syncPerfCards = (mode: PerformanceMode) => {
     for (const card of perfCards) {
       card.classList.toggle('active', card.dataset.mode === mode);
@@ -1643,6 +1814,7 @@ function setupDesktopSettings() {
 
   const readDraft = (): HudPreferences => ({
     ...savedPreferences,
+    theme: normalizeHudTheme(prefTheme?.value ?? savedPreferences.theme),
     performanceMode: perfMode.value as PerformanceMode,
     uiScaleMode: normalizeUiScaleMode(uiScale.value),
     autoOcclusionPause: autoOcclusion.checked,
@@ -1652,6 +1824,8 @@ function setupDesktopSettings() {
   });
 
   const fillDesktopForm = (prefs: HudPreferences) => {
+    if (prefTheme) prefTheme.value = prefs.theme;
+    syncThemeCards(prefs.theme);
     perfMode.value = prefs.performanceMode;
     syncPerfCards(prefs.performanceMode);
     uiScale.value = prefs.uiScaleMode;
@@ -1719,6 +1893,15 @@ function setupDesktopSettings() {
     };
   }
 
+  for (const card of themeCards) {
+    card.onclick = () => {
+      const theme = normalizeHudTheme(card.dataset.theme);
+      if (theme === (prefTheme?.value ?? savedPreferences.theme)) return;
+      if (prefTheme) prefTheme.value = theme;
+      syncThemeCards(theme);
+      applyInstant({ ...readDraft(), theme });
+    };
+  }
   for (const card of perfCards) {
     card.onclick = () => {
       const mode = card.dataset.mode as PerformanceMode | undefined;
@@ -1737,8 +1920,10 @@ function setupDesktopSettings() {
       applyInstant(readDraft());
     };
   }
-  for (const control of [perfMode, uiScale, autoOcclusion, hideIcons, orbitRotation, bgEffects]) {
+  for (const control of [prefTheme, perfMode, uiScale, autoOcclusion, hideIcons, orbitRotation, bgEffects]) {
+    if (!control) continue;
     control.onchange = () => {
+      if (prefTheme) syncThemeCards(normalizeHudTheme(prefTheme.value));
       syncPerfCards(perfMode.value as PerformanceMode);
       syncScaleButtons(normalizeUiScaleMode(uiScale.value));
       applyInstant(readDraft());
