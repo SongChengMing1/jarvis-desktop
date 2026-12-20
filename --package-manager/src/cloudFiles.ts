@@ -36,6 +36,16 @@ export interface CloudFilesController {
 }
 
 const PREVIEW_FILES_KEY = 'jarvis.cloudVault.files.preview.v1';
+const SPINNER_SVG = `<svg class="cvSpinner" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3.2-6.9"/></svg>`;
+
+type PendingAction =
+  | null
+  | { kind: 'loading' }
+  | { kind: 'create' }
+  | { kind: 'upload' }
+  | { kind: 'trash'; fileId: string }
+  | { kind: 'rename'; fileId: string }
+  | { kind: 'download'; fileId: string };
 
 interface PreviewFileRecord extends DriveFileItem {
   folderKey: string;
@@ -140,6 +150,7 @@ export function initCloudFiles(options: CloudFilesOptions): CloudFilesController
   let items: DriveFileItem[] = [];
   let searchQuery = '';
   let busy = false;
+  let pendingAction: PendingAction = null;
   let unlistenProgress: (() => void) | null = null;
 
   container.innerHTML = '';
@@ -223,25 +234,40 @@ export function initCloudFiles(options: CloudFilesOptions): CloudFilesController
     stack.forEach((crumb, idx) => {
       if (idx > 0) {
         const sep = document.createElement('span');
+        sep.className = 'cfCrumbSep';
         sep.textContent = '/';
         breadcrumbs.append(sep);
       }
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.textContent = crumb.name;
-      btn.disabled = idx === stack.length - 1;
-      btn.addEventListener('click', () => {
-        stack = stack.slice(0, idx + 1);
-        void loadList();
-      });
+      btn.title = crumb.name;
+      const isCurrent = idx === stack.length - 1;
+      btn.classList.toggle('current', isCurrent);
+      btn.disabled = isCurrent || busy;
+      if (!isCurrent) {
+        btn.addEventListener('click', () => {
+          if (busy) return;
+          stack = stack.slice(0, idx + 1);
+          void loadList();
+        });
+      }
       breadcrumbs.append(btn);
     });
+    if (busy) {
+      const spin = document.createElement('span');
+      spin.className = 'cfCrumbSpin';
+      spin.setAttribute('aria-label', '处理中');
+      spin.innerHTML = SPINNER_SVG;
+      breadcrumbs.append(spin);
+    }
   };
 
   const showInlinePrompt = (
     placeholder: string,
     initialValue: string,
     confirmText: string,
+    busyText: string,
     onConfirm: (value: string) => Promise<void>,
   ) => {
     inlineBar.innerHTML = '';
@@ -258,20 +284,33 @@ export function initCloudFiles(options: CloudFilesOptions): CloudFilesController
     cancelBtn.type = 'button';
     cancelBtn.className = 'h-btn';
     cancelBtn.textContent = '取消';
+    let submitting = false;
     const close = () => {
+      if (submitting) return;
       inlineBar.hidden = true;
       inlineBar.innerHTML = '';
     };
-    const submit = () => {
+    const submit = async () => {
+      if (submitting) return;
       const value = input.value.trim();
       if (!value) return;
-      close();
-      void onConfirm(value);
+      submitting = true;
+      input.disabled = true;
+      okBtn.disabled = true;
+      cancelBtn.disabled = true;
+      okBtn.innerHTML = `${SPINNER_SVG}<span>${busyText}</span>`;
+      try {
+        await onConfirm(value);
+      } finally {
+        submitting = false;
+        inlineBar.hidden = true;
+        inlineBar.innerHTML = '';
+      }
     };
-    okBtn.addEventListener('click', submit);
+    okBtn.addEventListener('click', () => void submit());
     cancelBtn.addEventListener('click', close);
     input.addEventListener('keydown', e => {
-      if (e.key === 'Enter') submit();
+      if (e.key === 'Enter') void submit();
       if (e.key === 'Escape') close();
     });
     inlineBar.append(input, okBtn, cancelBtn);
@@ -300,6 +339,16 @@ export function initCloudFiles(options: CloudFilesOptions): CloudFilesController
 
     newFolderBtn.disabled = busy;
     uploadBtn.disabled = busy;
+    if (pendingAction?.kind === 'create') {
+      newFolderBtn.innerHTML = `${SPINNER_SVG}<span>创建中…</span>`;
+    } else {
+      newFolderBtn.textContent = '＋ 文件夹';
+    }
+    if (pendingAction?.kind === 'upload') {
+      uploadBtn.innerHTML = `${SPINNER_SVG}<span>上传中…</span>`;
+    } else {
+      uploadBtn.textContent = '↑ 上传文件';
+    }
     renderBreadcrumbs();
 
     const q = searchQuery.trim().toLowerCase();
@@ -324,7 +373,10 @@ export function initCloudFiles(options: CloudFilesOptions): CloudFilesController
 
     for (const item of list) {
       const row = document.createElement('div');
-      row.className = 'cfRow';
+      const isRowTrashing = pendingAction?.kind === 'trash' && pendingAction.fileId === item.id;
+      const isRowRenaming = pendingAction?.kind === 'rename' && pendingAction.fileId === item.id;
+      const isRowDownloading = pendingAction?.kind === 'download' && pendingAction.fileId === item.id;
+      row.className = 'cfRow' + (isRowTrashing || isRowRenaming || isRowDownloading ? ' is-busy' : '');
 
       const main = document.createElement('button');
       main.type = 'button';
@@ -338,9 +390,18 @@ export function initCloudFiles(options: CloudFilesOptions): CloudFilesController
       name.textContent = item.name;
       main.append(tag, name);
       if (item.isFolder) {
-        main.addEventListener('click', () => {
+        main.title = '双击进入文件夹';
+        const enterFolder = () => {
+          if (busy) return;
           stack.push({ id: item.id, name: item.name });
           void loadList();
+        };
+        main.addEventListener('dblclick', enterFolder);
+        main.addEventListener('keydown', e => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            enterFolder();
+          }
         });
       } else {
         const extHint = document.createElement('span');
@@ -364,7 +425,8 @@ export function initCloudFiles(options: CloudFilesOptions): CloudFilesController
         const dl = document.createElement('button');
         dl.type = 'button';
         dl.className = 'cfGhostBtn';
-        dl.textContent = '下载';
+        if (isRowDownloading) dl.innerHTML = `${SPINNER_SVG}<span>下载中</span>`;
+        else dl.textContent = '下载';
         dl.disabled = busy;
         dl.addEventListener('click', () => void handleDownload(item));
         acts.append(dl);
@@ -372,15 +434,17 @@ export function initCloudFiles(options: CloudFilesOptions): CloudFilesController
       const rn = document.createElement('button');
       rn.type = 'button';
       rn.className = 'cfGhostBtn';
-      rn.textContent = '重命名';
+      if (isRowRenaming) rn.innerHTML = `${SPINNER_SVG}<span>保存中</span>`;
+      else rn.textContent = '重命名';
       rn.disabled = busy;
       rn.addEventListener('click', () => {
-        showInlinePrompt('输入新名称', item.name, '保存', newName => handleRename(item, newName));
+        showInlinePrompt('输入新名称', item.name, '保存', '保存中…', newName => handleRename(item, newName));
       });
       const del = document.createElement('button');
       del.type = 'button';
       del.className = 'cfGhostBtn';
-      del.textContent = '回收站';
+      if (isRowTrashing) del.innerHTML = `${SPINNER_SVG}<span>删除中</span>`;
+      else del.textContent = '删除';
       del.disabled = busy;
       del.addEventListener('click', () => void handleTrash(item));
       acts.append(rn, del);
@@ -393,10 +457,13 @@ export function initCloudFiles(options: CloudFilesOptions): CloudFilesController
   const loadList = async () => {
     if (!isConnected()) {
       items = [];
+      pendingAction = null;
+      busy = false;
       renderList();
       return;
     }
     busy = true;
+    pendingAction = { kind: 'loading' };
     renderList();
     try {
       if (nativeWindows) {
@@ -413,12 +480,14 @@ export function initCloudFiles(options: CloudFilesOptions): CloudFilesController
       onToast?.(String(err), '云端文件');
     } finally {
       busy = false;
+      pendingAction = null;
       renderList();
     }
   };
 
   const handleCreateFolder = async (name: string) => {
     busy = true;
+    pendingAction = { kind: 'create' };
     renderList();
     try {
       if (nativeWindows) {
@@ -442,13 +511,13 @@ export function initCloudFiles(options: CloudFilesOptions): CloudFilesController
     } catch (err) {
       onToast?.(String(err), '云端文件');
     } finally {
-      busy = false;
       await loadList();
     }
   };
 
   const handleRename = async (item: DriveFileItem, newName: string) => {
     busy = true;
+    pendingAction = { kind: 'rename', fileId: item.id };
     renderList();
     try {
       if (nativeWindows) {
@@ -466,13 +535,13 @@ export function initCloudFiles(options: CloudFilesOptions): CloudFilesController
     } catch (err) {
       onToast?.(String(err), '云端文件');
     } finally {
-      busy = false;
       await loadList();
     }
   };
 
   const handleTrash = async (item: DriveFileItem) => {
     busy = true;
+    pendingAction = { kind: 'trash', fileId: item.id };
     renderList();
     try {
       if (nativeWindows) {
@@ -485,7 +554,6 @@ export function initCloudFiles(options: CloudFilesOptions): CloudFilesController
     } catch (err) {
       onToast?.(String(err), '云端文件');
     } finally {
-      busy = false;
       await loadList();
     }
   };
@@ -496,6 +564,7 @@ export function initCloudFiles(options: CloudFilesOptions): CloudFilesController
       return;
     }
     busy = true;
+    pendingAction = { kind: 'upload' };
     renderList();
     try {
       const result = await invoke<{ uploaded: DriveFileItem[]; cancelled: boolean }>(
@@ -508,7 +577,6 @@ export function initCloudFiles(options: CloudFilesOptions): CloudFilesController
     } catch (err) {
       onToast?.(String(err), '云端文件');
     } finally {
-      busy = false;
       progressBar.hidden = true;
       await loadList();
     }
@@ -519,6 +587,7 @@ export function initCloudFiles(options: CloudFilesOptions): CloudFilesController
     const files = Array.from(fileList);
     if (!files.length) return;
     busy = true;
+    pendingAction = { kind: 'upload' };
     renderList();
     let okCount = 0;
     try {
@@ -555,7 +624,6 @@ export function initCloudFiles(options: CloudFilesOptions): CloudFilesController
     } catch (err) {
       onToast?.(String(err), '云端文件');
     } finally {
-      busy = false;
       progressBar.hidden = true;
       await loadList();
     }
@@ -567,6 +635,7 @@ export function initCloudFiles(options: CloudFilesOptions): CloudFilesController
       return;
     }
     busy = true;
+    pendingAction = { kind: 'download', fileId: item.id };
     renderList();
     try {
       const saved = await invoke<string | null>('cloud_download_file', {
@@ -581,6 +650,7 @@ export function initCloudFiles(options: CloudFilesOptions): CloudFilesController
       onToast?.(String(err), '云端文件');
     } finally {
       busy = false;
+      pendingAction = null;
       progressBar.hidden = true;
       renderList();
     }
@@ -591,7 +661,7 @@ export function initCloudFiles(options: CloudFilesOptions): CloudFilesController
     renderList();
   });
   newFolderBtn.addEventListener('click', () => {
-    showInlinePrompt('输入新文件夹名称', '', '创建', name => handleCreateFolder(name));
+    showInlinePrompt('输入新文件夹名称', '', '创建', '创建中…', name => handleCreateFolder(name));
   });
   uploadBtn.addEventListener('click', () => void handleUploadPick());
   cancelTransferBtn.addEventListener('click', () => {

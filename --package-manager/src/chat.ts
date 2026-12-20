@@ -180,7 +180,7 @@ export function setupChat(native: boolean, thinking: (busy: boolean) => void, to
     const addCard = document.createElement('button');
     addCard.type = 'button';
     addCard.className = 'engine-card add' + (!profiles.value ? ' active' : '');
-    addCard.textContent = '＋ 新增引擎';
+    addCard.textContent = '+ 新增配置';
     addCard.onclick = () => {
       if (fields.disabled) return;
       fill();
@@ -281,12 +281,15 @@ export function setupChat(native: boolean, thinking: (busy: boolean) => void, to
     modelSnapshot = currentModelSnapshot();
     setSectionDirty('models', false);
   };
-  el('addAi').onclick = () => {
-    fill();
-    modelSnapshot = '';
-    syncModelDirty();
-    profileName.focus();
-  };
+  const addAiBtn = el('addAi');
+  if (addAiBtn) {
+    addAiBtn.onclick = () => {
+      fill();
+      modelSnapshot = '';
+      syncModelDirty();
+      profileName.focus();
+    };
+  }
 
   dialog.addEventListener('prepare-settings', prepareModels);
   registerSectionReset('models', prepareModels);
@@ -374,6 +377,11 @@ export function setupChat(native: boolean, thinking: (busy: boolean) => void, to
     quickModel.disabled = true;
     try {
       updateConfigs(await invoke<Settings[]>('save_ai_settings', { settings, key: '' }));
+      const pill = el('dockModelPill');
+      if (pill) {
+        pill.classList.add('pulse');
+        window.setTimeout(() => pill.classList.remove('pulse'), 550);
+      }
       toast(`已切换至 ${labelFor(settings)}`);
     } catch (error) {
       quickModel.value = saved.id;
@@ -383,6 +391,16 @@ export function setupChat(native: boolean, thinking: (busy: boolean) => void, to
       quickModel.disabled = false;
     }
   };
+
+  const toggleAiKey = el<HTMLButtonElement>('toggleAiKey');
+  if (toggleAiKey) {
+    toggleAiKey.onclick = () => {
+      const shown = key.type === 'password';
+      key.type = shown ? 'text' : 'password';
+      toggleAiKey.classList.toggle('active', shown);
+      toggleAiKey.setAttribute('aria-pressed', String(shown));
+    };
+  }
 
   async function configure(action: 'save' | 'test' | 'clear') {
     if (fields.disabled || !native || configuring) return;

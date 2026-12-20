@@ -188,7 +188,8 @@ export function setupTrending(
     const error = errors.get(current);
     const date = snapshot ? new Date(snapshot.time).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
     const status = !native ? '模拟数据' : busy ? '刷新中…' : error ? (snapshot ? '刷新失败 · 缓存' : '刷新失败') : date;
-    el('trendLabel').textContent = periods[current] + '趋势';
+    const trendLabel = el('trendLabel');
+    if (trendLabel) trendLabel.textContent = periods[current] + '趋势';
     el('trendStatus').textContent = status;
     el('trendStatus').title = error || date;
     el('trendBeacon')?.classList.toggle('busy', busy);

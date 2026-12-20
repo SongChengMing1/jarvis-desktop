@@ -108,7 +108,6 @@ export function setupNews(native: boolean, models: () => Settings[], toast: (tex
     sourceList.replaceChildren();
     for (const source of draft) {
       const row = document.createElement('li');
-      row.dataset.tip = `订阅地址：${source.url}（勾选后纳入每 6 小时自动更新队列）`;
       const label = document.createElement('label');
       const toggle = document.createElement('input');
       toggle.type = 'checkbox';
@@ -126,7 +125,10 @@ export function setupNews(native: boolean, models: () => Settings[], toast: (tex
       if (!builtins.some(b => b.url === source.url)) {
         const remove = document.createElement('button');
         remove.type = 'button';
-        remove.textContent = '移除';
+        remove.className = 'icon-btn danger f-del';
+        remove.title = '移除订阅源';
+        remove.setAttribute('aria-label', `移除 ${source.name}`);
+        remove.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>';
         remove.onclick = () => {
           draft = draft.filter(s => s !== source);
           sourceRows();

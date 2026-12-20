@@ -7,7 +7,7 @@ import {
   type AutostartStatus,
 } from './autostart';
 import { setupTrending } from './trending';
-import { flashSettingsSync, registerSectionReset, setInspectorTip, setSectionDirty, setupSettings } from './settings';
+import { flashSettingsSync, registerSectionReset, setSectionDirty, setupSettings } from './settings';
 import { setupNews } from './news';
 import { setupChat } from './chat';
 import { invoke, isTauri } from '@tauri-apps/api/core';
@@ -160,21 +160,43 @@ function fit(immediate = false) {
   resizeTimer = window.setTimeout(resizeCanvases, 90);
 }
 
-/* ---------- Toast（语义图标：ok / warn / busy + 底部细进度条） ---------- */
-type ToastKind = 'ok' | 'warn' | 'busy';
-function toast(msg: string, sub = 'J.A.R.V.I.S', kind: ToastKind = 'ok') {
-  const el = document.createElement('div');
-  el.className = `toast ${kind}`;
-  const icon = document.createElement('span');
-  icon.className = 't-ic';
-  icon.textContent = kind === 'ok' ? '✓' : kind === 'warn' ? '◆' : '';
-  const label = document.createElement('small');
-  label.textContent = sub;
-  const bar = document.createElement('span');
-  bar.className = 't-bar';
-  el.append(icon, label, document.createTextNode(msg), bar);
-  $('#toasts').appendChild(el);
-  setTimeout(() => el.remove(), 2650);
+/* ---------- 原地微反馈（无右下角弹窗） ---------- */
+let coreFeedbackTimer: number | undefined;
+function flashCoreStatus(text: string, tone: 'ok' | 'warn' = 'ok') {
+  const label = $('#coreLabel') as HTMLElement | null;
+  const st = $('#coreState') as HTMLElement | null;
+  if (!label || !st) return;
+  st.textContent = text;
+  label.classList.toggle('engaged', tone === 'ok');
+  label.classList.toggle('warn', tone === 'warn');
+  window.clearTimeout(coreFeedbackTimer);
+  coreFeedbackTimer = window.setTimeout(() => {
+    label.classList.remove('engaged', 'warn');
+    st.textContent = { idle: '待命', thinking: '思考中…', active: '已激活' }[core.state] || '待命';
+  }, 1800);
+}
+
+const headerTimers = new Map<string, number>();
+function flashHeaderStatus(id: string, text: string, tone: 'ok' | 'warn' = 'ok', ms = 1600) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.textContent = text;
+  el.classList.toggle('warn', tone === 'warn');
+  el.classList.add('show');
+  window.clearTimeout(headerTimers.get(id));
+  headerTimers.set(id, window.setTimeout(() => {
+    el.classList.remove('show', 'warn');
+  }, ms));
+}
+
+function flashControl(el: HTMLElement | null, ms = 1000) {
+  if (!el) return;
+  el.classList.add('ok-flash');
+  window.setTimeout(() => el.classList.remove('ok-flash'), ms);
+}
+
+function silentNotify(_msg: string, _sub?: string) {
+  // Bottom-right floating toasts are intentionally removed; all feedback stays in-place.
 }
 
 /* ---------- 噪点纹理（按需懒加载，仅标准模式 + 背景特效启用） ---------- */
@@ -555,9 +577,7 @@ function drawStats(dt) {
   if (anyHot !== lastSysHot) {
     lastSysHot = anyHot;
     const beacon = $('#sysBeacon');
-    const statusText = $('#sysStatus');
     if (beacon) beacon.className = anyHot ? 'beacon warn' : 'beacon ok';
-    if (statusText) statusText.textContent = anyHot ? 'MK-VII · HIGH LOAD' : 'MK-VII · NOMINAL';
   }
 }
 
@@ -686,7 +706,10 @@ const sphBs = SPH_COLORS.map(() => new Float32Array(SPH_COUNT));
 const sphCounts = new Int32Array(SPH_COLORS.length);
 function setCoreState(s) {
   core.state = s;
-  $('#coreState').textContent = { idle: 'STANDBY 待命', thinking: 'PROCESSING 思考中…', active: 'ENGAGED 激活' }[s];
+  const label = $('#coreLabel') as HTMLElement | null;
+  if (label && !label.classList.contains('engaged') && !label.classList.contains('warn')) {
+    $('#coreState').textContent = { idle: '待命', thinking: '思考中…', active: '已激活' }[s];
+  }
   $('#cmd').classList.toggle('busy', s === 'thinking');
 }
 let flashAnimation: Animation | undefined;
@@ -877,17 +900,17 @@ let openingVsCode = false;
 coreCv.addEventListener('dblclick', async event => {
   if (!inCore(event) || openingVsCode) return;
   activate();
-  const label = '能量核心';
   if (!nativeWindows) {
-    toast('预览 · 启动 VS Code', label);
+    flashCoreStatus('预览 · 启动 VS Code');
     return;
   }
   openingVsCode = true;
+  flashCoreStatus('正在启动 VS Code…');
   try {
     await invoke('open_vscode');
-    toast('已请求打开 VS Code', label);
+    flashCoreStatus('已启动 VS Code');
   } catch (error) {
-    toast(typeof error === 'string' ? error : '无法启动 VS Code', label);
+    flashCoreStatus(typeof error === 'string' ? error : '无法启动 VS Code', 'warn');
   } finally {
     openingVsCode = false;
   }
@@ -978,9 +1001,9 @@ function syncProjectOrbit() {
   }
 }
 
-function showProjectMessage(message: string, label = '全部项目') {
+function showProjectMessage(message: string, tone: 'ok' | 'warn' = 'ok') {
   if (!projectDialog.open) {
-    toast(message, label);
+    flashCoreStatus(message, tone);
     return;
   }
   projectDialogMessage.textContent = message;
@@ -988,7 +1011,6 @@ function showProjectMessage(message: string, label = '全部项目') {
 }
 
 async function openProject(project: Project, control: HTMLButtonElement) {
-  const label = `项目 · ${project.name}`;
   if (removingProject === project || openingProjects.has(project) || !savedProjects.includes(project)) return;
   const openedFromList = projectDialog.contains(control);
   openingProjects.add(project);
@@ -1005,10 +1027,10 @@ async function openProject(project: Project, control: HTMLButtonElement) {
       }
     }
     if (openedFromList && projectDialog.open) projectDialog.close();
-    const message = nativeWindows ? '已请求 VS Code 打开项目' : '预览 · 用 VS Code 打开项目';
-    showProjectMessage(historyError ? `${message}。${historyError}` : message, label);
+    const message = nativeWindows ? `已打开 ${project.name}` : `预览 · 打开 ${project.name}`;
+    showProjectMessage(historyError ? `${message}（${historyError}）` : message, historyError ? 'warn' : 'ok');
   } catch (error) {
-    showProjectMessage(typeof error === 'string' ? error : '无法打开项目', label);
+    showProjectMessage(typeof error === 'string' ? error : '无法打开项目', 'warn');
   } finally {
     control.removeAttribute('aria-busy');
     openingProjects.delete(project);
@@ -1114,7 +1136,7 @@ confirmProjectRemovalButton.addEventListener('click', async () => {
 
 addProjectButton.addEventListener('click', async () => {
   if (!nativeWindows) {
-    toast('在 Windows 桌面版中可以添加本机或 WSL 项目');
+    flashCoreStatus('桌面版支持添加本机或 WSL 项目');
     return;
   }
   if (addProjectButton.getAttribute('aria-busy') === 'true') return;
@@ -1125,9 +1147,10 @@ addProjectButton.addEventListener('click', async () => {
     if (project) {
       savedProjects.push(project);
       syncProjectOrbit();
+      flashCoreStatus(`已添加 ${project.name}`);
     }
   } catch (error) {
-    toast(typeof error === 'string' ? error : '无法选择项目目录');
+    flashCoreStatus(typeof error === 'string' ? error : '无法选择项目目录', 'warn');
   } finally {
     addProjectButton.removeAttribute('aria-busy');
   }
@@ -1159,7 +1182,8 @@ const hudReady = nativeWindows ? invoke<HudConfig>('load_hud_config').then(confi
   applyHudPreferences(savedPreferences);
   applyTrendingPreferences?.(savedPreferences);
 }).catch(error => {
-  toast(typeof error === 'string' ? error : '无法读取 HUD 配置');
+  console.error('无法读取 HUD 配置', error);
+  flashCoreStatus(typeof error === 'string' ? error : '无法读取配置', 'warn');
 }) : Promise.resolve();
 
 let orbitDirty = true;
@@ -1271,11 +1295,10 @@ function showWslMessage(message: string) {
 
 async function openWsl(control: HTMLButtonElement, distro: string | null = null) {
   if (openingWsl) return;
-  const label = distro ? `WSL · ${distro}` : 'WSL · 系统默认';
   const fromList = wslList.contains(control);
   if (!nativeWindows) {
     showWslMessage(fromList ? `预览 · 打开 ${distro}` : '');
-    if (!fromList) toast('预览 · 打开默认 WSL 终端', label);
+    if (!fromList) flashHeaderStatus('wslFlash', '✓ 预览终端');
     return;
   }
 
@@ -1286,11 +1309,11 @@ async function openWsl(control: HTMLButtonElement, distro: string | null = null)
     await invoke('open_wsl_terminal', { distro });
     if (fromList && wslDialog.open) wslDialog.close();
     if (fromList) showWslMessage('');
-    toast('已请求打开 WSL 终端', label);
+    flashHeaderStatus('wslFlash', distro ? `✓ ${distro}` : '✓ 已启动终端');
   } catch (error) {
     const message = typeof error === 'string' ? error : '无法打开 WSL 终端';
     if (fromList || wslDialog.open) showWslMessage(message);
-    if (!wslDialog.open) toast(message, label);
+    if (!wslDialog.open) flashHeaderStatus('wslFlash', message, 'warn', 2400);
   } finally {
     control.removeAttribute('aria-busy');
     openingWsl = false;
@@ -1351,8 +1374,13 @@ wslDistributionsButton.addEventListener('click', () => {
 refreshWslButton.addEventListener('click', () => void refreshWslDistributions());
 $('#closeWsl').addEventListener('click', () => wslDialog.close());
 if (!nativeWindows) {
-  $('#wslLogLabel').textContent = '预览日志';
-  $('#wslDialogTitle').textContent = 'WSL 发行版 · 预览';
+  const logLabel = document.getElementById('wslLogLabel');
+  if (logLabel) logLabel.textContent = '预览日志';
+  const wslTitle = document.getElementById('wslDialogTitle');
+  if (wslTitle) {
+    const labelSpan = wslTitle.querySelector('span:last-child');
+    if (labelSpan) labelSpan.textContent = 'WSL 发行版 · 预览';
+  }
 }
 void refreshWslDistributions();
 
@@ -1412,14 +1440,14 @@ async function openCloudVaultWorkbench() {
         cloudVaultController = initCloudVault({
           nativeWindows,
           onStatusChange: applyCloudDockBadge,
-          onToast: (message, title) => toast(message, title),
+          onToast: silentNotify,
         });
         cloudVaultController.onVisibilityChange(currentVisibility);
         cloudVaultController.open();
       })
       .catch(error => {
         console.error('无法加载云匣模块', error);
-        toast('无法加载云匣模块，请重试', 'CLOUD VAULT');
+        flashCoreStatus('云匣模块加载失败', 'warn');
       })
       .finally(() => {
         cloudVaultLoading = null;
@@ -1550,7 +1578,8 @@ function setupDesktopSettings() {
       const report = formatPerfReport(snap, latestProcessMetrics, displayText, nativeWindows);
       try {
         await navigator.clipboard.writeText(report);
-        flashSettingsSync('✓ 已复制性能报告');
+        flashControl(copyPerfReportBtn, 1100);
+        flashSettingsSync('✓ 已复制报告');
       } catch {
         statusEl.classList.add('error');
         statusEl.textContent = '无法写入剪贴板，请检查系统权限';
@@ -1574,12 +1603,7 @@ function setupDesktopSettings() {
     autostartBadge.textContent = view.badgeText;
     autostartBadge.classList.toggle('live', view.badgeTone === 'live');
     autostartBadge.classList.toggle('cost', view.badgeTone === 'cost');
-    if (autostartCard) {
-      autostartCard.dataset.tip = view.tip;
-      if (autostartCard.matches(':hover') || autostartCard.contains(document.activeElement)) {
-        setInspectorTip(view.tip);
-      }
-    }
+    if (autostartCard) autostartCard.title = view.tip;
   };
 
   const refreshAutostart = () => {
@@ -1739,10 +1763,10 @@ function setupDesktopSettings() {
 }
 
 /* ---------- AI 对话与各面板 ---------- */
-setupSettings(nativeWindows, toast);
-const { getModels, askQuestion } = setupChat(nativeWindows, busy => setCoreState(busy ? 'thinking' : 'idle'), toast);
-const syncHorizon = setupHorizon(nativeWindows, toast, askQuestion, getModels);
-const trendingController = setupTrending(nativeWindows, getModels, toast, {
+setupSettings(nativeWindows, silentNotify);
+const { getModels, askQuestion } = setupChat(nativeWindows, busy => setCoreState(busy ? 'thinking' : 'idle'), silentNotify);
+const syncHorizon = setupHorizon(nativeWindows, silentNotify, askQuestion, getModels);
+const trendingController = setupTrending(nativeWindows, getModels, silentNotify, {
   get: () => ({
     trendingPeriod: savedPreferences.trendingPeriod,
     trendingModelId: savedPreferences.trendingModelId,
@@ -1753,7 +1777,7 @@ const trendingController = setupTrending(nativeWindows, getModels, toast, {
 });
 const syncTrending = trendingController.sync;
 applyTrendingPreferences = trendingController.applyPreferences;
-const syncNews = setupNews(nativeWindows, getModels, toast);
+const syncNews = setupNews(nativeWindows, getModels, silentNotify);
 setupDesktopSettings();
 
 /* ---------- 主循环与可见状态（30fps 标准 / 15fps 省电 / 静态节能 / 部分遮挡 12fps / 全遮挡暂停） ---------- */
@@ -1931,5 +1955,4 @@ if (isTauri()) {
 if (nativeWindows) {
   void watchDisplayInfo().catch(error => console.error('无法读取显示器信息', error));
 }
-setTimeout(() => toast('系统上线。欢迎回来，先生。', 'J.A.R.V.I.S · ONLINE'), 600);
 })();

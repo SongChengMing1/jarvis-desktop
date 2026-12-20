@@ -190,17 +190,23 @@ test('markup keeps GitHub panel header minimal and omits default language filter
   assert.doesNotMatch(trendingForm, /Language|langFilter/i);
 });
 
-test('Stage 08 UI/UX: settings deck uses Telemetry Inspector without inline gray paragraphs', async t => {
+test('Minimalist HUD v3: omits bottom-right toasts, settings telemetry bar, and engineering jargon', async t => {
   const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-  // Settings panes omit verbose inline <p> / <small> helper blocks in favor of badges + #settingsInspector.
+  // Settings panes omit verbose inline <p> / <small> helper blocks, bottom telemetry bar, and info-i icons.
   for (const id of ['aiForm', 'feedSettings', 'trendingSettings', 'desktopSettings']) {
     const block = html.match(new RegExp(`id="${id}"[\\s\\S]*?(?=</(?:form|section)>)`))?.[0] ?? '';
     assert.ok(block.length > 0, `expected settings pane #${id}`);
     assert.doesNotMatch(block, /<p\b|<small\b/, `#${id} should not contain inline gray <p>/<small> helper text`);
   }
-  assert.match(html, /id="settingsInspector"/);
-  assert.match(html, /id="settingsInspectorText"/);
+  assert.doesNotMatch(html, /id="toasts"/);
+  assert.doesNotMatch(html, /id="settingsInspector"|id="settingsInspectorText"/);
+  assert.doesNotMatch(html, /class="info-i"|data-tip=|nav-foot/);
+  assert.doesNotMatch(html, /DPAPI|hud\.json|MK-VII|CONTROL DECK|id="tag"/);
   assert.match(html, /id="settingsLiveSync"/);
+  // Desktop expand buttons use the four-corner expand SVG icon.
+  assert.match(html, /id="horizonExpand"[\s\S]*?M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5/);
+  assert.match(html, /id="expandNews"[\s\S]*?M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5/);
+  assert.match(html, /id="trendExpand"[\s\S]*?M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5/);
   // Stage 09 adaptive display controls live in #desktopSettings without inline helper paragraphs.
   const desktopForm = html.match(/id="desktopSettings"[\s\S]*?(?=<\/form>)/)?.[0] ?? '';
   assert.match(desktopForm, /id="uiScaleBlade"/);
@@ -211,7 +217,7 @@ test('Stage 08 UI/UX: settings deck uses Telemetry Inspector without inline gray
   assert.match(desktopForm, /id="autostartCard"/);
   assert.match(desktopForm, /id="prefAutostart"/);
   assert.match(desktopForm, /id="autostartStateBadge"/);
-  // Stage 11 live performance telemetry bar lives in #desktopSettings without inline helper paragraphs.
+  // Stage 11 live performance telemetry strip lives in #desktopSettings without badge clutter.
   assert.match(desktopForm, /id="perfTelemetryBar"/);
   assert.match(desktopForm, /id="perfVisibilityBadge"/);
   assert.match(desktopForm, /id="perfFpsBadge"/);
@@ -227,9 +233,8 @@ test('Stage 08 UI/UX: settings deck uses Telemetry Inspector without inline gray
   const orbitActions = html.match(/<div id="projectActions">[\s\S]*?<\/div>/)?.[0] ?? '';
   assert.doesNotMatch(orbitActions, /轨道运行/);
 
-  // Telemetry Inspector dynamically updates on hover/focus and resets on close.
+  // Header live-sync pill flashes cleanly without bottom inspector bar.
   const dialog = mockNode('settingsDialog');
-  const inspectorText = mockNode('settingsInspectorText');
   const liveSync = Object.assign(mockNode('settingsLiveSync'), {
     classes: new Set(),
     classList: {
@@ -238,7 +243,7 @@ test('Stage 08 UI/UX: settings deck uses Telemetry Inspector without inline gray
     },
   });
   liveSync.classList.owner = liveSync;
-  const nodes = { settingsDialog: dialog, settingsInspectorText: inspectorText, settingsLiveSync: liveSync };
+  const nodes = { settingsDialog: dialog, settingsLiveSync: liveSync };
   const oldDoc = Object.getOwnPropertyDescriptor(globalThis, 'document');
   t.after(() => {
     if (oldDoc) Object.defineProperty(globalThis, 'document', oldDoc);
@@ -252,18 +257,9 @@ test('Stage 08 UI/UX: settings deck uses Telemetry Inspector without inline gray
     },
   });
 
-  const settings = await import(`../src/settings.ts?inspector=${Date.now()}`);
+  const settings = await import(`../src/settings.ts?liveSync=${Date.now()}`);
   settings.setupSettings(false, () => {});
-  const tipHost = { dataset: { tip: '窗口遮挡 ≥ 95% 自动暂停动画与采样。' } };
-  const evt = new Event('mouseover');
-  Object.defineProperty(evt, 'target', { value: { closest: () => tipHost } });
-  dialog.dispatchEvent(evt);
-  assert.equal(inspectorText.textContent, tipHost.dataset.tip);
-
-  settings.flashSettingsSync('✓ 已即时同步');
-  assert.equal(liveSync.textContent, '✓ 已即时同步');
+  settings.flashSettingsSync('✓ 已同步');
+  assert.equal(liveSync.textContent, '✓ 已同步');
   assert.equal(liveSync.classes.has('show'), true);
-
-  dialog.dispatchEvent(new Event('mouseleave'));
-  assert.match(inspectorText.textContent, /悬停或聚焦任意配置项/);
 });

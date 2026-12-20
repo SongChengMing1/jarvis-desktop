@@ -43,8 +43,12 @@ export function setupHorizon(native: boolean, toast: (message: string) => void,
       const button = el(name);
       const marked = state.saved.includes(id);
       button.setAttribute('aria-pressed', String(marked));
+      button.classList?.toggle('active', marked);
       button.title = marked ? '取消收藏' : '收藏';
-      button.textContent = marked ? '★ 已收藏' : '☆ 收藏';
+      button.setAttribute('aria-label', marked ? '取消收藏' : '收藏');
+      if (!button.querySelector?.('svg')) {
+        button.textContent = marked ? '★ 已收藏' : '☆ 收藏';
+      }
       button.onclick = () => {
         toggleSave(state, id);
         persist();

@@ -15,9 +15,8 @@ const resetHandlers = new Map<SettingsSection, () => void>();
 let currentSection: SettingsSection = 'models';
 let pendingAction: { kind: 'switch'; target: SettingsSection } | { kind: 'close' } | null = null;
 let syncBadgeTimer: number | undefined;
-const DEFAULT_INSPECTOR_TIP = '悬停或聚焦任意配置项，此处即时显示技术规格、隐私边界与性能说明。';
 
-export function flashSettingsSync(message = '✓ 已即时同步至桌面') {
+export function flashSettingsSync(message = '✓ 已同步') {
   if (typeof document === 'undefined' || typeof document.getElementById !== 'function') return;
   const badge = document.getElementById('settingsLiveSync');
   if (!badge) return;
@@ -27,12 +26,6 @@ export function flashSettingsSync(message = '✓ 已即时同步至桌面') {
     window.clearTimeout(syncBadgeTimer);
     syncBadgeTimer = window.setTimeout(() => badge.classList.remove('show'), 1400);
   }
-}
-
-export function setInspectorTip(tip: string) {
-  if (typeof document === 'undefined' || typeof document.getElementById !== 'function') return;
-  const text = document.getElementById('settingsInspectorText');
-  if (text) text.textContent = tip || DEFAULT_INSPECTOR_TIP;
 }
 
 function getDialog() {
@@ -202,19 +195,7 @@ export function setupSettings(native: boolean, toast: (message: string) => void)
     dirtySections.clear();
     updateNavBadges();
     hideUnsavedBanner();
-    setInspectorTip(DEFAULT_INSPECTOR_TIP);
   });
-
-  // Telemetry Inspector Bar: show contextual engineering/privacy spec on hover or focus.
-  const inspectTarget = (event: Event) => {
-    const target = event.target;
-    if (!(target && typeof (target as HTMLElement).closest === 'function')) return;
-    const host = (target as HTMLElement).closest<HTMLElement>('[data-tip]');
-    if (host?.dataset?.tip) setInspectorTip(host.dataset.tip);
-  };
-  dialog?.addEventListener('mouseover', inspectTarget);
-  dialog?.addEventListener('focusin', inspectTarget);
-  dialog?.addEventListener('mouseleave', () => setInspectorTip(DEFAULT_INSPECTOR_TIP));
 
   if (native) void listen('open-settings', () => openSettings()).catch(() => toast('托盘设置入口不可用'));
 }

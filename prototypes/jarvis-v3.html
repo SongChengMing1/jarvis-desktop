@@ -1,0 +1,2645 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>J.A.R.V.I.S. v3 · 极净桌面与设置中心视觉原型</title>
+<style>
+/* =========================================================
+   J.A.R.V.I.S. v3 · MINIMALIST ICE-BLUE HUD DESIGN SYSTEM
+   Zero Toasts · Zero Telemetry Bar · Zero Backdrop-Filter
+   Quiet Chrome · Unified Linear SVG Icons · Chamfered Deck
+   ========================================================= */
+:root {
+  --c: #5ff4ff;
+  --c2: #a8f6ff;
+  --c3: #1aa8ff;
+  --c-bright: #effdff;
+  --c-muted: rgba(146, 214, 232, .66);
+  --dim: rgba(95, 244, 255, .34);
+  --line: rgba(95, 244, 255, .22);
+  --line-soft: rgba(95, 244, 255, .10);
+  --line-strong: rgba(95, 244, 255, .58);
+  --bg: #02060d;
+  --panel-bg: linear-gradient(155deg, rgba(7, 32, 54, .70), rgba(2, 11, 22, .64));
+  --deck-bg: linear-gradient(155deg, #071e31, #030d19 88%);
+  --rail-bg: rgba(2, 10, 20, .60);
+  --surface: rgba(4, 20, 35, .52);
+  --surface-hover: rgba(95, 244, 255, .075);
+  --ok: #6effb8;
+  --warn: #ffb648;
+  --danger: #ff7a7a;
+  --violet: #c9a6ff;
+  --mono: "Cascadia Code", "JetBrains Mono", "Consolas", monospace;
+  --sans: "Microsoft YaHei UI", "PingFang SC", "Segoe UI", sans-serif;
+  --ease: cubic-bezier(.22, 1, .36, 1);
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+[hidden] { display: none !important; }
+html, body {
+  width: 100%; height: 100%; overflow: hidden;
+  background: var(--bg); color: var(--c2);
+  font-family: var(--sans); user-select: none;
+  -webkit-font-smoothing: antialiased;
+}
+.num { font-variant-numeric: tabular-nums; }
+
+.hud-paused *, .hud-paused *::before, .hud-paused *::after { animation-play-state: paused !important; }
+.hud-static #news ul.rolling, .hud-static #cmd .core-glyph, .hud-static #term .cur, .hud-static #clock .t .colon,
+.hud-eco #cmd .core-glyph, .hud-eco #term .cur { animation-play-state: paused !important; }
+
+/* ---- Ambient Layers ---- */
+#bg { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 0; }
+#vignette {
+  position: fixed; inset: 0; z-index: 48; pointer-events: none;
+  background:
+    repeating-linear-gradient(to bottom, rgba(110, 238, 255, .022) 0 1px, transparent 1px 3px),
+    radial-gradient(ellipse at 50% 44%, transparent 48%, rgba(0, 4, 10, .68) 100%);
+}
+#flash {
+  position: fixed; inset: 0; z-index: 60; pointer-events: none; opacity: 0;
+  background: radial-gradient(circle at 50% 42%, rgba(190, 252, 255, .48), rgba(50, 195, 255, .12) 42%, transparent 72%);
+}
+
+/* =========================================================
+   PROTOTYPE REVIEW SWITCHER (Not part of production HUD)
+   ========================================================= */
+.proto-bar {
+  position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 120;
+  display: flex; align-items: center; gap: 6px; flex-wrap: nowrap; max-width: calc(100vw - 24px);
+  padding: 5px 10px;
+  border: 1px solid rgba(95, 244, 255, .36);
+  background: rgba(3, 14, 26, .94);
+  box-shadow: 0 8px 24px rgba(0, 4, 12, .72);
+  font: 11.5px var(--sans); color: var(--c-muted);
+  transition: opacity .2s var(--ease), transform .2s var(--ease);
+}
+.proto-bar.collapsed {
+  left: auto; right: 12px; transform: none; padding: 4px 8px;
+}
+.proto-bar.collapsed .proto-items { display: none; }
+.proto-tag {
+  font: 600 10px var(--mono); letter-spacing: 1.5px; color: var(--c);
+  padding: 2px 6px; border: 1px solid rgba(95, 244, 255, .32); white-space: nowrap;
+}
+.proto-items { display: flex; align-items: center; gap: 5px; overflow-x: auto; }
+.proto-sep { width: 1px; height: 14px; background: rgba(95, 244, 255, .2); flex: none; }
+.proto-btn {
+  height: 24px; padding: 0 8px; flex: none;
+  border: 1px solid rgba(95, 244, 255, .22); background: rgba(95, 244, 255, .04);
+  color: var(--c2); font: 11.5px var(--sans); cursor: pointer; white-space: nowrap;
+  transition: border-color .15s, background .15s, color .15s;
+}
+.proto-btn:hover { border-color: var(--c); color: #fff; background: rgba(95, 244, 255, .14); }
+.proto-btn.on { border-color: var(--c); background: rgba(95, 244, 255, .22); color: #fff; }
+.proto-note { font: 11px var(--sans); color: rgba(146, 214, 232, .58); white-space: nowrap; padding: 0 4px; }
+
+/* ---- 1920x1080 Scaled Stage ---- */
+#stage {
+  position: absolute; left: 0; top: 0; width: 1920px; height: 1080px;
+  transform-origin: 0 0; z-index: 5;
+}
+
+/* =========================================================
+   UNIFIED HOLOGRAPHIC PANEL SYSTEM (Quiet Chrome + Chamfer)
+   ========================================================= */
+.panel {
+  position: absolute;
+  background: var(--panel-bg);
+  border: 1px solid var(--line);
+  box-shadow: inset 0 0 28px rgba(32, 180, 255, .05), 0 8px 28px rgba(0, 6, 14, .42);
+  clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 14px 100%, 0 calc(100% - 14px));
+  transition: border-color .22s var(--ease), box-shadow .22s var(--ease);
+}
+.panel::before {
+  content: ""; position: absolute; left: 18px; right: 24px; top: 0; height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(95, 244, 255, .52) 50%, transparent);
+  opacity: .55; pointer-events: none; transition: opacity .22s;
+}
+.panel::after {
+  content: ""; position: absolute; left: 0; top: 0; width: 14px; height: 14px;
+  border-top: 2px solid var(--c); border-left: 2px solid var(--c);
+  pointer-events: none; opacity: .82;
+}
+.panel:hover, .panel:focus-within {
+  border-color: rgba(95, 244, 255, .46);
+  box-shadow: inset 0 0 32px rgba(48, 210, 255, .085), 0 0 20px rgba(32, 180, 255, .10);
+}
+.panel:hover::before, .panel:focus-within::before { opacity: 1; }
+
+.panel .hd {
+  position: relative; display: flex; align-items: center; gap: 9px;
+  height: 36px; padding: 0 14px;
+  border-bottom: 1px solid var(--line-soft);
+  font: 11.5px var(--mono); letter-spacing: 1.8px; color: var(--c);
+}
+.panel .hd b { font-weight: 600; color: var(--c-bright); letter-spacing: 2px; white-space: nowrap; }
+.panel .hd .zh { font: 500 12px var(--sans); color: rgba(168, 246, 255, .74); letter-spacing: .8px; white-space: nowrap; }
+.panel .hd .hd-num {
+  margin-left: auto; font: 11px var(--mono); letter-spacing: .8px;
+  color: var(--c-muted); white-space: nowrap;
+}
+.panel .hd .hd-flash {
+  margin-left: auto; font: 11.5px var(--sans); color: var(--ok);
+  opacity: 0; transition: opacity .2s var(--ease); white-space: nowrap;
+}
+.panel .hd .hd-flash.show { opacity: 1; }
+
+/* Hover-reveal secondary chrome: calm at rest, crisp on hover/focus */
+.panel .hd .chrome {
+  display: flex; align-items: center; gap: 4px; flex: none;
+  opacity: .30; transition: opacity .2s var(--ease);
+}
+.panel:hover .hd .chrome, .panel:focus-within .hd .chrome { opacity: 1; }
+
+/* Status Diamond Beacon (Color communicates state directly) */
+.beacon {
+  width: 6px; height: 6px; flex: none; display: inline-block;
+  background: var(--c); transform: rotate(45deg);
+  box-shadow: 0 0 7px rgba(95, 244, 255, .72);
+  transition: background .2s, box-shadow .2s;
+}
+.beacon.ok { background: var(--ok); box-shadow: 0 0 7px rgba(110, 255, 184, .8); }
+.beacon.warn { background: var(--warn); box-shadow: 0 0 8px var(--warn); animation: pulseBeacon 1.2s ease-in-out infinite; }
+.beacon.busy { animation: pulseBeacon .85s ease-in-out infinite; }
+@keyframes pulseBeacon { 50% { opacity: .28; transform: rotate(45deg) scale(.82); } }
+
+/* Unified Linear SVG Icon Button */
+.icon-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 26px; height: 26px; padding: 0; flex: none;
+  border: 1px solid transparent; background: transparent;
+  color: var(--c2); cursor: pointer;
+  transition: border-color .16s, background .16s, color .16s, box-shadow .16s;
+}
+.icon-btn svg { width: 14px; height: 14px; display: block; stroke: currentColor; fill: none; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+.icon-btn:is(:hover, :focus-visible) {
+  border-color: var(--line-strong); background: rgba(95, 244, 255, .14); color: #fff; outline: none;
+}
+.icon-btn.bordered { border-color: var(--line); background: rgba(95, 244, 255, .045); }
+.icon-btn.lg { width: 32px; height: 32px; }
+.icon-btn.lg svg { width: 15px; height: 15px; }
+.icon-btn.active {
+  border-color: var(--c); background: rgba(95, 244, 255, .20); color: #fff;
+  box-shadow: 0 0 10px rgba(95, 244, 255, .24);
+}
+.icon-btn.active svg.fill-on-active { fill: currentColor; }
+.icon-btn.ok-flash { border-color: var(--ok) !important; color: var(--ok) !important; background: rgba(110, 255, 184, .14) !important; }
+.icon-btn.danger:hover { border-color: rgba(255, 122, 122, .65); background: rgba(255, 122, 122, .14); color: #ffb3b3; }
+.icon-btn.spinning svg { animation: spin .75s linear infinite; }
+
+/* Unified Action Buttons */
+.h-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  height: 32px; padding: 0 12px;
+  border: 1px solid var(--line); background: rgba(95, 244, 255, .045);
+  color: var(--c2); font: 12.5px var(--sans); cursor: pointer; white-space: nowrap;
+  transition: border-color .16s, background .16s, color .16s, box-shadow .16s;
+}
+.h-btn svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.h-btn:is(:hover, :focus-visible) {
+  border-color: var(--c); background: rgba(95, 244, 255, .14); color: #fff; outline: none;
+}
+.h-btn.primary {
+  border-color: rgba(95, 244, 255, .64); background: rgba(95, 244, 255, .16);
+  color: #fff; font-weight: 500;
+}
+.h-btn.primary:is(:hover, :focus-visible) {
+  background: rgba(95, 244, 255, .26); box-shadow: 0 0 14px rgba(95, 244, 255, .26);
+}
+.h-btn.danger { border-color: rgba(255, 122, 122, .38); color: #ffa4a4; background: rgba(255, 122, 122, .05); }
+.h-btn.danger:is(:hover, :focus-visible) { border-color: var(--danger); background: rgba(255, 122, 122, .16); color: #fff; }
+.h-btn.ok-flash { border-color: var(--ok) !important; background: rgba(110, 255, 184, .16) !important; color: var(--ok) !important; }
+.h-btn.sm { height: 28px; padding: 0 10px; font-size: 12px; }
+.h-btn:disabled { opacity: .42; cursor: default; }
+
+body.jolt .panel { animation: jolt .45s var(--ease); }
+@keyframes jolt {
+  0% { transform: translate3d(0, 0, 0); }
+  22% { transform: translate3d(-2px, 1px, 0); }
+  45% { transform: translate3d(2px, -1px, 0); }
+  100% { transform: translate3d(0, 0, 0); }
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* =========================================================
+   1. CHRONO PANEL (Top-Left)
+   ========================================================= */
+#clock { left: 56px; top: 46px; width: 476px; height: 204px; }
+#clock .body {
+  display: flex; align-items: center; gap: 22px;
+  padding: 15px 22px; height: calc(100% - 36px);
+}
+#clock svg { flex: none; }
+#clock .info { flex: 1; min-width: 0; }
+#clock .t {
+  font: 300 62px/1 var(--mono); color: #f0feff; letter-spacing: 2px;
+  text-shadow: 0 0 14px rgba(95, 244, 255, .68), 0 0 32px rgba(26, 168, 255, .32);
+}
+#clock .t .colon { animation: colonPulse 1s steps(1) infinite; opacity: .9; }
+@keyframes colonPulse { 50% { opacity: .22; } }
+#clock .d { margin-top: 9px; font: 14px var(--mono); color: var(--c); letter-spacing: 3px; }
+#clock .w {
+  margin-top: 8px; font: 500 16px/1.2 var(--sans);
+  color: #e6fdff; letter-spacing: 3px;
+}
+
+/* =========================================================
+   2. DIAGNOSTICS PANEL (Top-Right)
+   ========================================================= */
+#sys { right: 56px; top: 46px; width: 484px; height: 204px; }
+#sys .body {
+  display: grid; grid-template-columns: repeat(3, 1fr);
+  padding: 10px 10px 8px; height: calc(100% - 36px); align-items: center;
+}
+.gauge { position: relative; text-align: center; padding: 2px 4px; transition: background .2s; }
+.gauge:hover { background: rgba(95, 244, 255, .045); }
+.gauge svg.dial { display: block; margin: 0 auto; }
+.gauge .val {
+  position: absolute; left: 0; right: 0; top: 38px;
+  font: 500 24px/1 var(--mono); color: #fff;
+  text-shadow: 0 0 10px rgba(95, 244, 255, .65);
+}
+.gauge .val small { font-size: 11px; color: var(--c); margin-left: 1px; }
+.gauge .lb {
+  position: absolute; left: 0; right: 0; top: 68px;
+  font: 10px var(--mono); letter-spacing: 2.5px; color: var(--c);
+}
+.gauge .spark { display: block; width: 108px; height: 18px; margin: -4px auto 2px; opacity: .88; }
+.gauge .sub {
+  font: 10.5px var(--mono); color: var(--c-muted);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.gauge.hot .val { color: var(--warn); text-shadow: 0 0 10px var(--warn); }
+.gauge.hot .lb { color: var(--warn); }
+
+/* =========================================================
+   3. COGNITIVE HORIZON (Mid-Left)
+   ========================================================= */
+#horizon { left: 56px; top: 274px; width: 476px; height: 428px; display: flex; flex-direction: column; }
+#horizon .card-stage {
+  position: relative; flex: 1; min-height: 0; padding: 20px 24px 12px;
+  background: radial-gradient(ellipse at 90% 14%, rgba(26, 168, 255, .13), transparent 54%);
+  display: flex; flex-direction: column;
+  transition: opacity .2s var(--ease), transform .2s var(--ease);
+}
+#horizon .card-stage.switching { opacity: 0; transform: translate3d(10px, 0, 0); }
+#horizon .emblem {
+  position: absolute; right: 20px; top: 18px; width: 90px; height: 82px;
+  fill: none; stroke: var(--c); pointer-events: none;
+}
+#horizon .field-pill {
+  display: inline-flex; align-items: center; align-self: flex-start;
+  padding: 2px 9px; border: 1px solid rgba(95, 244, 255, .32);
+  background: rgba(95, 244, 255, .07);
+  font: 11px var(--sans); letter-spacing: 1.5px; color: var(--c);
+}
+#horizon h2 {
+  margin: 12px 100px 0 0; font: 600 27px/1.28 var(--sans);
+  letter-spacing: 1.4px; color: #f2feff;
+}
+#horizon .term {
+  margin: 4px 100px 0 0; font: 12.5px var(--mono);
+  color: rgba(146, 212, 238, .82); letter-spacing: .5px;
+}
+#horizon .hook {
+  margin-top: 18px; padding: 8px 12px;
+  border-left: 2px solid var(--c);
+  background: linear-gradient(90deg, rgba(95, 244, 255, .09), transparent);
+  font: 600 15.5px/1.48 var(--sans); color: #eafcff;
+}
+#horizon .summary {
+  margin-top: 12px; font: 14px/1.72 var(--sans); color: rgba(190, 234, 246, .88);
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+}
+#horizon .stepper {
+  display: flex; align-items: center; gap: 6px; margin-top: auto; padding-top: 6px;
+}
+#horizon .stepper button.seg {
+  position: relative; flex: 1; height: 18px; border: 0; padding: 0;
+  background: transparent; cursor: pointer;
+}
+#horizon .stepper button.seg::after {
+  content: ""; position: absolute; left: 0; right: 0; top: 7px; height: 3.5px;
+  background: rgba(95, 244, 255, .18); transition: background .2s, box-shadow .2s;
+}
+#horizon .stepper button.seg:hover::after { background: rgba(95, 244, 255, .52); }
+#horizon .stepper button.seg.current::after {
+  background: var(--c); box-shadow: 0 0 10px rgba(95, 244, 255, .82);
+}
+#horizon footer {
+  display: flex; align-items: center; gap: 6px;
+  padding: 12px 20px 14px; border-top: 1px solid var(--line-soft);
+}
+#horizon footer .spacer { flex: 1; }
+
+/* =========================================================
+   6. WSL TERMINAL (Bottom-Left)
+   ========================================================= */
+#term { left: 56px; top: 726px; width: 476px; height: 306px; cursor: pointer; overflow: visible; }
+#term .body { position: relative; height: calc(100% - 36px); overflow: hidden; }
+#term pre {
+  padding: 14px 16px; height: 100%; overflow: hidden;
+  font: 12.5px/1.62 var(--mono); color: #c4f7ff; white-space: pre;
+}
+#term .p { color: var(--c); }
+#term .ok { color: var(--ok); }
+#term .mut { color: var(--c-muted); }
+#term .cur {
+  display: inline-block; width: 7px; height: 13px; background: var(--c);
+  vertical-align: -2px; box-shadow: 0 0 8px var(--c); animation: colonPulse 1s steps(1) infinite;
+}
+#distroPill {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 24px; padding: 0 9px; margin-left: auto;
+  border: 1px solid rgba(110, 255, 184, .34); background: rgba(110, 255, 184, .07);
+  color: #dcffef; font: 11px var(--mono); cursor: pointer;
+  transition: border-color .16s, background .16s;
+}
+#distroPill:hover { border-color: var(--ok); background: rgba(110, 255, 184, .16); }
+#distroPill i { width: 5px; height: 5px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 6px var(--ok); }
+#distroPill svg { width: 11px; height: 11px; stroke: currentColor; fill: none; stroke-width: 2; }
+
+#distroMenu {
+  position: absolute; right: 12px; top: 40px; width: 236px; z-index: 30;
+  background: var(--deck-bg); border: 1px solid var(--line-strong);
+  box-shadow: 0 12px 32px rgba(0, 6, 14, .82);
+  padding: 5px;
+}
+#distroMenu button {
+  display: flex; align-items: center; justify-content: space-between; width: 100%;
+  padding: 8px 10px; border: 1px solid transparent; background: transparent;
+  color: var(--c2); font: 12px var(--mono); cursor: pointer; text-align: left;
+}
+#distroMenu button:hover { border-color: var(--line); background: rgba(95, 244, 255, .1); color: #fff; }
+#distroMenu button.active { border-color: rgba(110, 255, 184, .42); color: #fff; }
+#distroMenu .dot { width: 6px; height: 6px; border-radius: 50%; background: rgba(146, 214, 232, .35); }
+#distroMenu .dot.run { background: var(--ok); box-shadow: 0 0 6px var(--ok); }
+
+/* =========================================================
+   7. INTEL FEED / AI NEWS (Mid-Right)
+   ========================================================= */
+#news { right: 56px; top: 274px; width: 484px; height: 356px; }
+#news .vp {
+  height: calc(100% - 36px); overflow: hidden; position: relative; padding: 6px 0;
+  -webkit-mask: linear-gradient(transparent, #000 7%, #000 91%, transparent);
+  mask: linear-gradient(transparent, #000 7%, #000 91%, transparent);
+}
+#news ul { list-style: none; }
+#news ul.rolling { animation: newsScroll 50s linear infinite; }
+#news .vp:hover ul { animation-play-state: paused; }
+@keyframes newsScroll { to { transform: translate3d(0, -50%, 0); } }
+#news li {
+  position: relative; padding: 10px 16px 10px 18px;
+  border-bottom: 1px solid rgba(95, 244, 255, .075);
+  transition: background .16s; cursor: pointer;
+}
+#news li::before {
+  content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 2px;
+  background: var(--c); opacity: 0; transition: opacity .16s;
+}
+#news li:hover { background: var(--surface-hover); }
+#news li:hover::before { opacity: 1; }
+#news .tt {
+  display: block; font: 13.5px/1.44 var(--sans); color: #e8fcff;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+#news li:hover .tt { color: var(--c); }
+#news .mt {
+  margin-top: 4px; font: 10.5px var(--mono); color: var(--c-muted);
+  display: flex; align-items: center; gap: 10px;
+}
+#news .mt em { font-style: normal; color: rgba(95, 244, 255, .82); }
+
+/* =========================================================
+   8. GITHUB TRENDING (Bottom-Right)
+   ========================================================= */
+#gh { right: 56px; top: 654px; width: 484px; height: 378px; display: flex; flex-direction: column; }
+.period-pills {
+  display: inline-flex; margin-left: auto;
+  border: 1px solid var(--line); overflow: hidden;
+}
+.period-pills button {
+  padding: 2px 8px; border: 0; background: transparent;
+  color: var(--c-muted); font: 11px var(--sans); cursor: pointer;
+  transition: background .15s, color .15s;
+}
+.period-pills button + button { border-left: 1px solid rgba(95, 244, 255, .14); }
+.period-pills button:hover { color: #fff; background: rgba(95, 244, 255, .1); }
+.period-pills button.active { background: rgba(95, 244, 255, .20); color: #fff; }
+#repos { flex: 1; overflow: hidden; }
+.repo {
+  width: 100%; height: 68px; padding: 9px 16px; border: 0;
+  border-bottom: 1px solid rgba(95, 244, 255, .075); background: transparent;
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 10px;
+  align-items: center; text-align: left; cursor: pointer;
+  transition: background .16s;
+}
+.repo:hover { background: var(--surface-hover); }
+.repo .n { font: 13px var(--mono); color: #f2feff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.repo .n s { text-decoration: none; color: var(--c-muted); }
+.repo .st { font: 12px var(--mono); color: var(--c); text-align: right; font-variant-numeric: tabular-nums; }
+.repo .ds { font: 11.5px var(--sans); color: rgba(168, 246, 255, .66); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.repo .lg { font: 11px var(--mono); color: var(--c-muted); text-align: right; white-space: nowrap; }
+.repo .lg::before {
+  content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%;
+  background: var(--lc); margin-right: 5px; vertical-align: 1px;
+}
+.repo .bar { grid-column: 1 / 3; height: 2px; background: rgba(95, 244, 255, .09); }
+.repo .bar div { height: 100%; background: linear-gradient(90deg, var(--c3), var(--c)); }
+
+/* =========================================================
+   4 & 5. CENTRAL AI CORE + MAGNETIC PROJECT ORBIT
+   ========================================================= */
+#core { position: absolute; left: 560px; top: 44px; width: 800px; height: 800px; cursor: pointer; }
+#coreLabel {
+  position: absolute; left: 700px; width: 520px; top: 834px;
+  text-align: center; font: 11.5px var(--mono); letter-spacing: 4px;
+  color: rgba(95, 244, 255, .72); transition: color .2s;
+}
+#coreLabel b { color: #e8fcff; font-weight: 500; }
+#coreLabel.engaged { color: var(--ok); text-shadow: 0 0 12px rgba(110, 255, 184, .55); }
+#coreLabel.engaged b { color: var(--ok); }
+
+#projectActions {
+  position: absolute; left: 960px; top: 778px; transform: translateX(-50%); z-index: 9;
+  display: inline-flex; align-items: center;
+  border: 1px solid rgba(95, 244, 255, .26); background: rgba(3, 18, 32, .84);
+  clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
+}
+#projectActions button {
+  height: 30px; padding: 0 13px; border: 0; background: transparent;
+  color: var(--c2); font: 12px var(--sans); white-space: nowrap; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 6px;
+  transition: background .16s, color .16s;
+}
+#projectActions button svg { width: 13px; height: 13px; stroke: currentColor; fill: none; stroke-width: 1.8; }
+#projectActions button + button { border-left: 1px solid rgba(95, 244, 255, .15); }
+#projectActions button:hover { background: rgba(95, 244, 255, .16); color: #fff; }
+
+.proj {
+  position: absolute; left: 0; top: 0; width: 168px; margin-left: -84px; margin-top: -24px;
+  padding: 7px 11px 7px 26px;
+  border: 1px solid rgba(95, 244, 255, .28); background: rgba(3, 18, 34, .82);
+  font: 12.5px var(--mono); color: #eefdff; text-align: left; cursor: pointer; z-index: 6;
+  clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px);
+  transition: border-color .2s, box-shadow .2s, background .2s;
+}
+.proj::before {
+  content: ""; position: absolute; left: 9px; top: 13px; width: 7px; height: 7px;
+  border: 1px solid var(--c); transform: rotate(45deg); transition: background .2s;
+}
+.proj span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.proj .pi { font: 10px var(--mono); color: var(--c-muted); letter-spacing: .8px; margin-top: 1px; }
+.proj .path { max-height: 0; overflow: hidden; font: 10px var(--mono); color: var(--c); transition: max-height .2s var(--ease); }
+.proj:hover, .proj:focus-visible {
+  z-index: 10; border-color: var(--c); background: rgba(5, 28, 48, .94);
+  box-shadow: 0 0 22px rgba(95, 244, 255, .36); outline: none;
+}
+.proj:hover::before, .proj:focus-visible::before { background: var(--c); }
+.proj:hover .path, .proj:focus-visible .path { max-height: 22px; margin-top: 5px; padding-top: 4px; border-top: 1px solid rgba(95, 244, 255, .16); }
+
+/* =========================================================
+   9. UNIFIED COMMAND DOCK (Bottom Center)
+   ========================================================= */
+#cmdWrap { position: absolute; left: 556px; width: 808px; top: 974px; z-index: 14; }
+#cmd {
+  height: 58px; display: flex; align-items: center; gap: 8px; padding: 0 14px 0 16px;
+  border: 1px solid rgba(95, 244, 255, .34);
+  background: linear-gradient(180deg, rgba(6, 28, 48, .88), rgba(3, 14, 26, .92));
+  box-shadow: 0 0 26px rgba(26, 168, 255, .15), inset 0 1px 0 rgba(95, 244, 255, .26);
+  clip-path: polygon(16px 0, 100% 0, 100% calc(100% - 16px), calc(100% - 16px) 100%, 0 100%, 0 16px);
+  transition: border-color .2s, box-shadow .2s;
+}
+#cmd.focus {
+  border-color: var(--c);
+  box-shadow: 0 0 32px rgba(95, 244, 255, .30), inset 0 0 16px rgba(95, 244, 255, .08);
+}
+#cmd .core-glyph { flex: none; animation: spin 7s linear infinite; }
+#cmd.busy .core-glyph { animation-duration: .8s; }
+#cmd input {
+  flex: 1; min-width: 0; background: none; border: 0; outline: none;
+  color: #fff; font: 14.5px var(--sans); letter-spacing: .3px;
+  caret-color: var(--c); user-select: text;
+}
+#cmd input::placeholder { color: rgba(154, 224, 240, .42); }
+
+.dock-pill {
+  height: 32px; padding: 0 11px;
+  border: 1px solid var(--line); background: rgba(95, 244, 255, .05);
+  color: var(--c2); font: 12px var(--sans); cursor: pointer;
+  display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
+  transition: border-color .16s, background .16s, color .16s, box-shadow .16s;
+}
+.dock-pill:hover, .dock-pill[aria-expanded="true"] {
+  border-color: var(--c); background: rgba(95, 244, 255, .15); color: #fff;
+}
+.dock-pill.primary { border-color: rgba(95, 244, 255, .62); background: rgba(95, 244, 255, .16); color: #fff; }
+.dock-pill.pulse { border-color: var(--ok); color: var(--ok); box-shadow: 0 0 12px rgba(110, 255, 184, .3); }
+.dock-pill svg { width: 12px; height: 12px; stroke: currentColor; fill: none; stroke-width: 2; }
+.dock-sep { width: 1px; height: 18px; background: var(--line-soft); margin: 0 2px; flex: none; }
+
+.dock-icon {
+  position: relative; width: 32px; height: 32px; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid var(--line); background: rgba(95, 244, 255, .045);
+  color: var(--c2); cursor: pointer;
+  transition: border-color .16s, background .16s, color .16s;
+}
+.dock-icon svg { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+.dock-icon:hover, .dock-icon[aria-expanded="true"] { border-color: var(--c); background: rgba(95, 244, 255, .15); color: #fff; }
+.dock-icon .dot {
+  position: absolute; top: 5px; right: 5px; width: 5px; height: 5px; border-radius: 50%;
+  background: var(--c); box-shadow: 0 0 6px var(--c);
+}
+.dock-icon .dot.ok { background: var(--ok); box-shadow: 0 0 6px var(--ok); }
+.dock-icon .dot.off { background: rgba(146, 214, 232, .35); box-shadow: none; }
+#openSettings svg { transition: transform .3s var(--ease); }
+#openSettings:hover svg { transform: rotate(45deg); }
+
+#dockModelPop {
+  position: absolute; right: 170px; bottom: 68px; width: 248px;
+  background: var(--deck-bg); border: 1px solid var(--line-strong);
+  box-shadow: 0 -8px 28px rgba(0, 6, 16, .84);
+  padding: 5px; z-index: 25;
+}
+#dockModelPop button {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%;
+  padding: 8px 10px; border: 1px solid transparent; background: transparent;
+  color: var(--c2); font: 12.5px var(--sans); cursor: pointer; text-align: left;
+}
+#dockModelPop button:hover { background: rgba(95, 244, 255, .1); border-color: var(--line); color: #fff; }
+#dockModelPop button.active { border-color: var(--c); background: rgba(95, 244, 255, .16); color: #fff; }
+#dockModelPop small { font: 10.5px var(--mono); color: var(--c-muted); }
+
+/* Floating Stream Reply Card */
+#reply {
+  position: absolute; left: 588px; width: 744px; bottom: 118px; z-index: 12;
+  padding: 14px 18px 16px;
+  border: 1px solid var(--c); background: var(--deck-bg);
+  box-shadow: 0 12px 36px rgba(0, 6, 16, .78), 0 0 28px rgba(95, 244, 255, .20);
+  clip-path: polygon(14px 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%, 0 14px);
+  opacity: 0; transform: translate3d(0, 12px, 0); pointer-events: none; visibility: hidden;
+  transition: opacity .2s var(--ease), transform .2s var(--ease), visibility .2s;
+}
+#reply.show { opacity: 1; transform: translate3d(0, 0, 0); pointer-events: auto; visibility: visible; }
+#reply .rh {
+  display: flex; align-items: center; gap: 9px; margin-bottom: 10px;
+  padding-bottom: 8px; border-bottom: 1px solid var(--line-soft);
+  font: 11.5px var(--mono); color: var(--c);
+}
+#reply .rh b { margin-right: auto; font-weight: 500; }
+#replyTxt {
+  max-height: 240px; overflow: auto; user-select: text;
+  font: 14px/1.75 var(--sans); color: #e6fdff; white-space: pre-wrap;
+}
+
+/* =========================================================
+   RIGHT-SIDE AI CHAT DRAWER (Quiet Chrome + Unified Icons)
+   ========================================================= */
+#chatPanel {
+  position: absolute; right: 44px; top: 46px; width: 496px; height: 986px; z-index: 22;
+  border: 1px solid var(--line-strong); background: var(--deck-bg);
+  box-shadow: -12px 0 40px rgba(0, 6, 16, .78);
+  clip-path: polygon(16px 0, 100% 0, 100% 100%, 0 100%, 0 16px);
+  display: flex; flex-direction: column;
+  opacity: 0; visibility: hidden; transform: translate3d(106%, 0, 0);
+  transition: opacity .24s var(--ease), transform .24s var(--ease), visibility .24s;
+}
+#chatPanel.open { opacity: 1; visibility: visible; transform: translate3d(0, 0, 0); }
+#chatPanel header {
+  display: flex; align-items: center; gap: 10px;
+  height: 50px; padding: 0 18px; border-bottom: 1px solid var(--line-soft);
+}
+#chatPanel h2 { font: 600 14.5px var(--sans); letter-spacing: 1.5px; color: #fff; margin-right: auto; }
+.chat-tools {
+  display: flex; align-items: center; gap: 8px;
+  padding: 12px 18px; border-bottom: 1px solid var(--line-soft);
+}
+.chat-tools select { flex: 1; }
+#chatLog {
+  flex: 1; overflow: auto; padding: 14px 18px 22px; user-select: text;
+  display: flex; flex-direction: column; gap: 16px;
+}
+.msg { font: 14px/1.75 var(--sans); color: #e6fbff; }
+.msg .who { font: 10.5px var(--mono); letter-spacing: 1px; color: var(--c); margin-bottom: 5px; }
+.msg.user {
+  margin-left: 28px; padding: 10px 14px;
+  border-left: 2px solid var(--c3); background: rgba(26, 168, 255, .12);
+}
+.msg.ai { padding-bottom: 12px; border-bottom: 1px solid var(--line-soft); }
+.msg-acts { display: flex; justify-content: flex-end; gap: 4px; margin-top: 8px; opacity: .4; transition: opacity .15s; }
+.msg:hover .msg-acts { opacity: 1; }
+#chatPanel footer {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 12px 18px; border-top: 1px solid var(--line-soft);
+}
+
+/* =========================================================
+   UNIFIED HOLOGRAPHIC DIALOGS (Matches Cloud Vault v2)
+   ========================================================= */
+.hudDialog {
+  position: fixed; inset: 0; margin: auto; padding: 0;
+  width: min(880px, calc(100vw - 40px));
+  height: min(640px, calc(100vh - 64px));
+  color: var(--c2); border: 1px solid var(--line-strong); overflow: hidden;
+  background: var(--deck-bg);
+  box-shadow: 0 24px 68px rgba(0, 4, 12, .86), inset 0 0 36px rgba(32, 180, 255, .05);
+  clip-path: polygon(0 0, calc(100% - 18px) 0, 100% 18px, 100% 100%, 18px 100%, 0 calc(100% - 18px));
+}
+.hudDialog::before {
+  content: ""; position: absolute; left: 24px; right: 32px; top: 0; height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(95, 244, 255, .75) 50%, transparent);
+  pointer-events: none;
+}
+.hudDialog::after {
+  content: ""; position: absolute; left: 0; top: 0; width: 16px; height: 16px;
+  border-top: 2px solid var(--c); border-left: 2px solid var(--c);
+  pointer-events: none;
+}
+.hudDialog[open] { display: flex; flex-direction: column; animation: deckIn .18s var(--ease); }
+.hudDialog::backdrop { background: rgba(1, 6, 14, .74); }
+@keyframes deckIn { from { opacity: 0; transform: translate3d(0, 10px, 0) scale(.985); } }
+
+.hudDialog header {
+  flex: none; height: 50px; padding: 0 20px;
+  display: flex; align-items: center; gap: 12px;
+  border-bottom: 1px solid var(--line-soft);
+  background: rgba(3, 15, 28, .65);
+}
+.hudDialog header h2 {
+  display: flex; align-items: center; gap: 10px; margin-right: auto;
+  font: 600 15px var(--sans); color: #fff; letter-spacing: 1px;
+}
+.hudDialog header .sub-tag {
+  font: 500 10.5px var(--mono); letter-spacing: 2px; color: rgba(95, 244, 255, .56);
+}
+.deck-close {
+  height: 28px; padding: 0 10px;
+  border: 1px solid rgba(95, 244, 255, .24); background: rgba(95, 244, 255, .04);
+  color: var(--c-muted); font: 12px var(--sans); cursor: pointer;
+  display: inline-flex; align-items: center; gap: 6px;
+}
+.deck-close:hover { border-color: var(--c); color: #fff; }
+.deck-close kbd { font: 10px var(--mono); opacity: .68; }
+
+.live-sync {
+  font: 12px var(--sans); color: var(--ok);
+  opacity: 0; transition: opacity .2s var(--ease); white-space: nowrap;
+}
+.live-sync.show { opacity: 1; }
+
+/* =========================================================
+   SETTINGS CENTER (ZERO TELEMETRY BAR · ZERO BADGE SPAM)
+   ========================================================= */
+.deck-shell {
+  flex: 1; min-height: 0;
+  display: grid; grid-template-columns: 184px minmax(0, 1fr);
+}
+.rail {
+  display: flex; flex-direction: column; gap: 4px;
+  padding: 16px 12px;
+  border-right: 1px solid var(--line-soft);
+  background: var(--rail-bg);
+}
+.rail button {
+  position: relative; display: flex; align-items: center; gap: 10px; width: 100%;
+  padding: 10px 12px; border: 1px solid transparent; background: transparent;
+  color: var(--c-muted); font: 13px var(--sans); text-align: left; cursor: pointer;
+  transition: background .15s, border-color .15s, color .15s;
+}
+.rail button .idx { font: 10.5px var(--mono); color: rgba(95, 244, 255, .42); }
+.rail button:hover { background: rgba(95, 244, 255, .07); color: #e8fcff; }
+.rail button[aria-pressed="true"] {
+  border-color: rgba(95, 244, 255, .48);
+  background: linear-gradient(90deg, rgba(95, 244, 255, .17), rgba(95, 244, 255, .03));
+  color: #fff;
+}
+.rail button[aria-pressed="true"]::before {
+  content: ""; position: absolute; left: -1px; top: 6px; bottom: 6px; width: 2.5px;
+  background: var(--c); box-shadow: 0 0 8px var(--c);
+}
+.rail button[aria-pressed="true"] .idx { color: var(--c); }
+
+.deck-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
+.pane { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.pane-body { flex: 1; min-height: 0; overflow-y: auto; padding: 22px 26px; }
+.pane-foot {
+  flex: none; display: flex; align-items: center; gap: 10px;
+  padding: 12px 26px; border-top: 1px solid var(--line-soft);
+  background: rgba(3, 14, 26, .68);
+}
+.pane-foot .inline-msg { margin-right: auto; font: 12.5px var(--sans); color: var(--c); }
+.pane-foot .inline-msg.ok { color: var(--ok); }
+.pane-foot .inline-msg.warn { color: var(--warn); }
+
+/* Clean Section Headers */
+.sec-hd {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding-bottom: 8px; margin: 22px 0 14px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.sec-hd:first-child { margin-top: 0; }
+.sec-hd h3 { font: 600 13px var(--sans); letter-spacing: 1.5px; color: var(--c); }
+.sec-hd .meta-val { font: 11.5px var(--mono); color: var(--c-muted); }
+
+/* Clean Form Controls */
+.hud-input, .hud-select {
+  width: 100%; height: 34px; padding: 0 10px;
+  background: rgba(2, 13, 24, .85); border: 1px solid rgba(95, 244, 255, .24);
+  color: #f0feff; font: 13px var(--sans); outline: none; user-select: text; min-width: 0;
+  transition: border-color .16s, box-shadow .16s;
+}
+.hud-input.mono { font-family: var(--mono); font-size: 12.5px; }
+.hud-input:focus, .hud-select:focus { border-color: var(--c); box-shadow: 0 0 10px rgba(95, 244, 255, .18); }
+.hud-select { cursor: pointer; }
+.hud-select option { background: #041524; color: #effdff; }
+.hud-select.compact { width: auto; min-width: 176px; height: 32px; font-size: 12.5px; }
+.hud-select:disabled { opacity: .42; cursor: default; }
+
+/* Segmented Blade */
+.seg-blade {
+  display: inline-flex; border: 1px solid rgba(95, 244, 255, .26);
+  background: rgba(2, 12, 22, .80); overflow: hidden; flex: none;
+}
+.seg-blade button {
+  height: 30px; padding: 0 13px; border: 0; background: transparent;
+  color: var(--c-muted); font: 12.5px var(--sans); cursor: pointer; white-space: nowrap;
+  transition: background .15s, color .15s;
+}
+.seg-blade button + button { border-left: 1px solid rgba(95, 244, 255, .14); }
+.seg-blade button:hover:not(:disabled) { color: #fff; background: rgba(95, 244, 255, .08); }
+.seg-blade button.active {
+  background: rgba(95, 244, 255, .20); color: #fff;
+  box-shadow: inset 0 -2px 0 var(--c);
+}
+
+/* Tactical Toggle */
+input.hud-toggle[type="checkbox"] {
+  -webkit-appearance: none; appearance: none; position: relative;
+  width: 40px; height: 22px; flex: none;
+  border: 1px solid rgba(95, 244, 255, .34); background: rgba(2, 14, 26, .9);
+  cursor: pointer; transition: border-color .18s, background .18s;
+  clip-path: polygon(5px 0, 100% 0, 100% calc(100% - 5px), calc(100% - 5px) 100%, 0 100%, 0 5px);
+}
+input.hud-toggle[type="checkbox"]::after {
+  content: ""; position: absolute; left: 3px; top: 3px; width: 14px; height: 14px;
+  background: rgba(146, 214, 232, .52);
+  transition: transform .18s var(--ease), background .18s;
+}
+input.hud-toggle[type="checkbox"]:checked { border-color: var(--c); background: rgba(95, 244, 255, .22); }
+input.hud-toggle[type="checkbox"]:checked::after {
+  transform: translate3d(18px, 0, 0); background: var(--c); box-shadow: 0 0 8px var(--c);
+}
+
+/* Quiet Setting Row (No Box-in-Box!) */
+.setting-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  min-height: 48px; padding: 10px 4px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.setting-row:last-child { border-bottom: 0; }
+.setting-row .r-label { font: 13.5px var(--sans); color: #eefdff; display: flex; align-items: center; gap: 10px; }
+
+/* 01 AI Model Strip & Form */
+.engine-strip { display: grid; grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); gap: 10px; margin-bottom: 18px; }
+.engine-card {
+  padding: 11px 13px; text-align: left;
+  border: 1px solid var(--line); background: var(--surface);
+  cursor: pointer; color: var(--c2);
+  transition: border-color .16s, background .16s;
+}
+.engine-card:hover { border-color: rgba(95, 244, 255, .48); background: var(--surface-hover); }
+.engine-card.active { border-color: var(--c); background: rgba(95, 244, 255, .14); box-shadow: inset 0 2px 0 var(--c); }
+.engine-card .e-name { display: block; font: 600 13px var(--sans); color: #fff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.engine-card .e-model { display: block; margin-top: 4px; font: 11px var(--mono); color: var(--c-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.engine-card.add {
+  border-style: dashed; display: flex; align-items: center; justify-content: center; gap: 6px;
+  color: var(--c); font: 12.5px var(--sans);
+}
+.engine-card.add svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 1.8; }
+
+.form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 16px; }
+.field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.field.full { grid-column: 1 / -1; }
+.field label, .field .fl { font: 12px var(--sans); color: var(--c-muted); }
+.input-group { display: flex; gap: 6px; }
+.input-group .hud-input { flex: 1; }
+
+/* 02 Quiet Feed List (No heavy boxes, hover-reveal delete) */
+.feed-list { list-style: none; margin-bottom: 14px; }
+.feed-list li {
+  display: flex; align-items: center; gap: 12px;
+  height: 44px; padding: 0 6px;
+  border-bottom: 1px solid var(--line-soft);
+  transition: background .14s;
+}
+.feed-list li:hover { background: var(--surface-hover); }
+.feed-list .f-name { font: 13.5px var(--sans); color: #effdff; }
+.feed-list .f-host { margin-left: auto; font: 11.5px var(--mono); color: var(--c-muted); }
+.feed-list .f-del { opacity: .16; transition: opacity .15s; }
+.feed-list li:hover .f-del, .feed-list li:focus-within .f-del { opacity: 1; }
+.add-feed-bar { display: flex; gap: 8px; align-items: center; margin-top: 12px; }
+.add-feed-bar .name-in { width: 144px; flex: none; }
+.add-feed-bar .url-in { flex: 1; }
+
+/* 04 Horizon Compact Controls */
+.sub-indent { padding-left: 16px; border-left: 1px solid var(--line); margin: 4px 0 8px 6px; }
+.mix-bar-wrap { padding: 14px 26px 0; border-top: 1px solid var(--line-soft); background: rgba(3, 14, 26, .52); }
+.mix-meta { display: flex; justify-content: space-between; font: 12px var(--mono); color: var(--c2); margin-bottom: 8px; }
+.mix-track { display: flex; height: 5px; gap: 2px; background: rgba(95, 244, 255, .12); }
+.mix-track i:nth-child(1) { background: var(--c); }
+.mix-track i:nth-child(2) { background: var(--c3); }
+.mix-track i:nth-child(3) { background: var(--ok); }
+.mix-track i:nth-child(4) { background: var(--violet); }
+
+/* 05 Performance Cards & Clean 2-Col Switches */
+.perf-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-bottom: 6px; }
+.perf-card {
+  padding: 14px 14px 12px; text-align: left;
+  border: 1px solid var(--line); background: var(--surface);
+  cursor: pointer; color: var(--c2);
+  clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
+  transition: border-color .16s, background .16s, box-shadow .16s;
+}
+.perf-card:hover { border-color: rgba(95, 244, 255, .5); background: var(--surface-hover); }
+.perf-card.active {
+  border-color: var(--c); background: rgba(95, 244, 255, .16);
+  box-shadow: inset 0 1px 0 rgba(95, 244, 255, .55);
+}
+.perf-card .top { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 8px; }
+.perf-card strong { font: 600 13.5px var(--sans); color: #fff; }
+.perf-card .hz { font: 600 13.5px var(--mono); color: var(--c); }
+.perf-card .wave { display: block; width: 100%; height: 20px; }
+
+.switch-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 28px; }
+.switch-item {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  height: 46px; border-bottom: 1px solid var(--line-soft);
+  cursor: pointer; font: 13.5px var(--sans); color: #eefdff;
+}
+.switch-item:hover { color: #fff; }
+.diag-strip {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 10px 4px; font: 12.5px var(--mono); color: var(--c2);
+}
+
+/* =========================================================
+   SECONDARY DIALOGS (Horizon Reader / News / Trending / Projects)
+   ========================================================= */
+.hudDialog.compact { width: min(720px, calc(100vw - 40px)); height: min(560px, calc(100vh - 64px)); }
+.reader-body { flex: 1; overflow-y: auto; padding: 22px 28px; user-select: text; }
+.reader-body .r-field { font: 11.5px var(--mono); letter-spacing: 1.5px; color: var(--c); margin-bottom: 10px; }
+.reader-body .r-hook {
+  padding: 10px 14px; border-left: 2px solid var(--c); background: rgba(95, 244, 255, .07);
+  font: 600 16.5px/1.5 var(--sans); color: #fff; margin-bottom: 18px;
+}
+.reader-body h4 { font: 600 12.5px var(--sans); letter-spacing: 1.2px; color: var(--c); margin: 18px 0 8px; }
+.reader-body p { font: 14.5px/1.8 var(--sans); color: #d6f5ff; }
+.chip-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.chip {
+  height: 28px; padding: 0 10px; border: 1px solid var(--line); background: rgba(95, 244, 255, .05);
+  color: var(--c2); font: 12px var(--sans); cursor: pointer;
+}
+.chip:hover { border-color: var(--c); color: #fff; background: rgba(95, 244, 255, .14); }
+
+.list-body { flex: 1; overflow-y: auto; padding: 8px 20px 18px; }
+.list-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 14px;
+  padding: 13px 8px; border-bottom: 1px solid var(--line-soft);
+  transition: background .14s;
+}
+.list-row:hover { background: var(--surface-hover); }
+.list-row .l-main { min-width: 0; flex: 1; }
+.list-row .l-title { font: 14px/1.45 var(--sans); color: #f0feff; }
+.list-row .l-sub { margin-top: 4px; font: 11.5px var(--mono); color: var(--c-muted); }
+.list-row .l-acts { display: flex; align-items: center; gap: 6px; opacity: .24; transition: opacity .15s; }
+.list-row:hover .l-acts { opacity: 1; }
+.list-toolbar {
+  display: flex; align-items: center; gap: 10px;
+  padding: 10px 20px; border-bottom: 1px solid var(--line-soft);
+}
+</style>
+</head>
+<body>
+  <canvas id="bg"></canvas>
+  <div id="vignette"></div>
+  <div id="flash"></div>
+
+  <!-- 原型评审快速切换条（仅原型评审用，不进入正式 HUD） -->
+  <div class="proto-bar" id="protoBar">
+    <span class="proto-tag">PROTOTYPE · v3</span>
+    <div class="proto-items">
+      <span class="proto-note">无右下角弹窗 · 无底部 Telemetry 栏</span>
+      <span class="proto-sep"></span>
+      <button type="button" class="proto-btn on" data-jump="desktop">桌面主舞台</button>
+      <button type="button" class="proto-btn" data-jump="settings:models">设置 · 01 模型</button>
+      <button type="button" class="proto-btn" data-jump="settings:feeds">02 新闻</button>
+      <button type="button" class="proto-btn" data-jump="settings:trending">03 趋势</button>
+      <button type="button" class="proto-btn" data-jump="settings:horizon">04 视界</button>
+      <button type="button" class="proto-btn" data-jump="settings:desktop">05 桌面性能</button>
+      <span class="proto-sep"></span>
+      <button type="button" class="proto-btn" data-jump="chat">对话抽屉</button>
+      <button type="button" class="proto-btn" data-jump="horizon">视界深读</button>
+      <button type="button" class="proto-btn" data-jump="news">全部新闻</button>
+      <button type="button" class="proto-btn" data-jump="trending">热门仓库</button>
+      <button type="button" class="proto-btn" data-jump="projects">全部项目</button>
+    </div>
+    <button type="button" class="proto-btn" id="toggleProtoBar" title="折叠/展开评审条">收起</button>
+  </div>
+
+  <!-- =========================================================
+       MAIN DESKTOP HUD STAGE (1920x1080 Scaled)
+       ========================================================= -->
+  <div id="stage">
+    <!-- 1. CHRONO -->
+    <section class="panel" id="clock">
+      <div class="hd">
+        <span class="beacon"></span><b>CHRONO</b><span class="zh">时间同步</span>
+      </div>
+      <div class="body">
+        <svg width="132" height="132" viewBox="0 0 140 140" id="clkRing"></svg>
+        <div class="info">
+          <div class="t num" id="clkT">00<span class="colon">:</span>00</div>
+          <div class="d num" id="clkD">2026.12.20</div>
+          <div class="w" id="clkW">星期日</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. DIAGNOSTICS -->
+    <section class="panel" id="sys">
+      <div class="hd">
+        <span class="beacon ok" id="sysBeacon"></span><b>DIAGNOSTICS</b><span class="zh">系统遥测</span>
+      </div>
+      <div class="body" id="gauges"></div>
+    </section>
+
+    <!-- 3. COGNITIVE HORIZON -->
+    <section class="panel" id="horizon" aria-label="认知视界">
+      <div class="hd">
+        <span class="beacon"></span><b>HORIZON</b><span class="zh">认知视界</span>
+        <span class="hd-num num" id="horizonCount">01 / 05</span>
+        <div class="chrome">
+          <button type="button" class="icon-btn" id="openHorizonRecords" title="阅读记录" aria-label="阅读记录">
+            <svg viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+          </button>
+        </div>
+      </div>
+      <article class="card-stage" id="horizonStage">
+        <svg class="emblem" viewBox="0 0 100 88" aria-hidden="true">
+          <path d="M0 44H100M50 0V88" stroke-dasharray="2 4" opacity=".28"/>
+          <circle cx="50" cy="44" r="39" stroke-dasharray="2 5" opacity=".42"/>
+          <path id="horizonGlyph" stroke-width="1.8" stroke-linejoin="round"/>
+        </svg>
+        <div class="field-pill" id="horizonField"></div>
+        <h2 id="horizonTitle"></h2>
+        <div class="term" id="horizonTerm"></div>
+        <p class="hook" id="horizonQuestion"></p>
+        <p class="summary" id="horizonSummary"></p>
+        <div class="stepper" id="horizonSteps"></div>
+      </article>
+      <footer>
+        <button type="button" class="icon-btn bordered lg" id="hPrev" title="上一张" aria-label="上一张">
+          <svg viewBox="0 0 24 24"><polyline points="15 18 9 12 15 6"/></svg>
+        </button>
+        <button type="button" class="icon-btn bordered lg" id="hNext" title="下一张" aria-label="下一张">
+          <svg viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"/></svg>
+        </button>
+        <span class="spacer"></span>
+        <button type="button" class="icon-btn bordered lg" id="hSave" title="收藏" aria-label="收藏" aria-pressed="false">
+          <svg class="fill-on-active" viewBox="0 0 24 24"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>
+        </button>
+        <button type="button" class="h-btn primary" id="hAsk">
+          <svg viewBox="0 0 24 24"><path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2z"/></svg>
+          问 AI
+        </button>
+        <button type="button" class="icon-btn bordered lg" id="hExpand" title="深读" aria-label="深读">
+          <svg viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>
+        </button>
+      </footer>
+    </section>
+
+    <!-- 6. WSL TERMINAL -->
+    <section class="panel" id="term" title="双击打开默认 WSL 终端">
+      <div class="hd">
+        <span class="beacon ok" id="wslBeacon"></span><b>WSL2</b><span class="zh">子系统终端</span>
+        <span class="hd-flash" id="wslFlash"></span>
+        <button type="button" id="distroPill" aria-expanded="false" aria-controls="distroMenu">
+          <i></i><span id="distroLabel">Ubuntu-24.04</span>
+          <svg viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>
+        </button>
+      </div>
+      <div id="distroMenu" hidden></div>
+      <div class="body"><pre id="termOut"></pre></div>
+    </section>
+
+    <!-- 7. INTEL FEED / AI NEWS -->
+    <section class="panel" id="news">
+      <div class="hd">
+        <span class="beacon" id="newsBeacon"></span><b>INTEL FEED</b><span class="zh">AI 情报流</span>
+        <span class="hd-flash" id="newsFlash"></span>
+        <div class="chrome" style="margin-left:auto">
+          <button type="button" class="icon-btn" id="refreshNews" title="刷新情报" aria-label="刷新情报">
+            <svg viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+          </button>
+          <button type="button" class="icon-btn" id="newsOptions" title="管理新闻源" aria-label="管理新闻源">
+            <svg viewBox="0 0 24 24"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+          </button>
+          <button type="button" class="icon-btn" id="expandNews" title="展开全部新闻" aria-label="展开全部新闻">
+            <svg viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="vp"><ul id="newsList" class="rolling"></ul></div>
+    </section>
+
+    <!-- 8. GITHUB TRENDING -->
+    <section class="panel" id="gh">
+      <div class="hd">
+        <span class="beacon" id="trendBeacon"></span><b>GITHUB</b>
+        <div class="period-pills" id="ghPeriodPills">
+          <button type="button" data-period="daily" class="active">日</button>
+          <button type="button" data-period="weekly">周</button>
+          <button type="button" data-period="monthly">月</button>
+        </div>
+        <div class="chrome">
+          <button type="button" class="icon-btn" id="trendRefresh" title="刷新榜单" aria-label="刷新榜单">
+            <svg viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+          </button>
+          <button type="button" class="icon-btn" id="trendExpand" title="展开热门仓库" aria-label="展开热门仓库">
+            <svg viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>
+          </button>
+        </div>
+      </div>
+      <div id="repos"></div>
+    </section>
+
+    <!-- 4 & 5. CENTRAL AI CORE + PROJECT ORBIT -->
+    <canvas id="core" aria-label="双击启动 VS Code"></canvas>
+    <div id="orbit"></div>
+    <div id="projectActions">
+      <button type="button" id="addProject">
+        <svg viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        添加项目
+      </button>
+      <button type="button" id="allProjects">
+        <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
+        全部项目 <span id="projectCount" class="num">5</span>
+      </button>
+    </div>
+    <div id="coreLabel">J.A.R.V.I.S · <b id="coreState">待命</b></div>
+
+    <!-- FLOATING STREAM REPLY -->
+    <div id="reply">
+      <div class="rh">
+        <span class="beacon" id="replyBeacon"></span>
+        <b id="replyModel">DeepSeek Flash</b>
+        <button type="button" class="icon-btn" id="replyOpenDrawer" title="在对话抽屉中查看" aria-label="在对话抽屉中查看">
+          <svg viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>
+        </button>
+        <button type="button" class="icon-btn" id="replyX" title="收起" aria-label="收起">
+          <svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div id="replyTxt"></div>
+    </div>
+
+    <!-- 9. UNIFIED COMMAND DOCK -->
+    <div id="cmdWrap">
+      <div id="dockModelPop" role="menu" hidden></div>
+      <div id="cmd">
+        <svg class="core-glyph" width="24" height="24" viewBox="0 0 26 26" aria-hidden="true">
+          <circle cx="13" cy="13" r="10.5" fill="none" stroke="#5ff4ff" stroke-width="1.5" stroke-dasharray="14 4 3 4"/>
+          <circle cx="13" cy="13" r="3.5" fill="#5ff4ff"/>
+        </svg>
+        <input id="cmdIn" autocomplete="off" spellcheck="false" placeholder="向 J.A.R.V.I.S. 提问…">
+        <button type="button" class="dock-pill" id="dockModelPill" aria-expanded="false">
+          <span id="dockModelLabel">日常对话</span>
+          <svg viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></svg>
+        </button>
+        <button type="button" class="dock-pill primary" id="sendChat">发送</button>
+        <span class="dock-sep"></span>
+        <button type="button" class="dock-icon" id="toggleChat" aria-expanded="false" title="对话记录" aria-label="对话记录">
+          <svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+          <i class="dot"></i>
+        </button>
+        <button type="button" class="dock-icon" id="openCloudVault" title="云匣" aria-label="云匣">
+          <svg viewBox="0 0 24 24"><path d="M6.5 19h11a4 4 0 0 0 .8-7.92A5.5 5.5 0 0 0 7.6 9.5a4.5 4.5 0 0 0-1.1 9.5z"/><rect x="10" y="13" width="4" height="3.5" rx=".7"/><path d="M10.7 13v-1.2a1.3 1.3 0 0 1 2.6 0V13"/></svg>
+          <i class="dot ok"></i>
+        </button>
+        <button type="button" class="dock-icon" id="openSettings" title="设置中心" aria-label="设置中心">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l-.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- RIGHT-SIDE CHAT DRAWER -->
+    <aside id="chatPanel" aria-label="对话记录">
+      <header>
+        <span class="beacon"></span>
+        <h2>对话记录</h2>
+        <button type="button" class="icon-btn bordered" id="newChat" title="新建对话" aria-label="新建对话">
+          <svg viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        </button>
+        <button type="button" class="icon-btn bordered danger" id="delChat" title="删除当前对话" aria-label="删除当前对话">
+          <svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
+        </button>
+        <button type="button" class="icon-btn bordered" id="hideChat" title="收起抽屉" aria-label="收起抽屉">
+          <svg viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"/></svg>
+        </button>
+      </header>
+      <div class="chat-tools">
+        <select id="chatHistory" class="hud-select">
+          <option>窗口遮挡检测性能优化</option>
+          <option>古德哈特定律与指标设计</option>
+        </select>
+      </div>
+      <div id="chatLog">
+        <div class="msg user">
+          <div class="who">YOU</div>
+          <div>如何让桌面常驻 HUD 在被全屏应用盖住时把 CPU 降到接近 0？</div>
+        </div>
+        <div class="msg ai">
+          <div class="who">日常对话 · deepseek-flash</div>
+          <div>核心是三层联动：原生层按工作区遮挡比例发出 active / throttled / paused 状态；前端收到 paused 时立即取消 rAF 循环、暂停全部 CSS 动画并停掉系统采样定时器；恢复可见时再按需续跑。</div>
+          <div class="msg-acts">
+            <button type="button" class="icon-btn copy-msg" title="复制回复" aria-label="复制回复">
+              <svg viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+            </button>
+            <button type="button" class="icon-btn regen-msg" title="重新生成" aria-label="重新生成">
+              <svg viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+            </button>
+          </div>
+        </div>
+      </div>
+      <footer>
+        <select id="chatModel" class="hud-select compact"></select>
+        <span class="meta-val num" id="chatCount">2 条消息</span>
+      </footer>
+    </aside>
+  </div>
+
+  <!-- =========================================================
+       SETTINGS CENTER DIALOG (ZERO TELEMETRY BAR · ZERO CLUTTER)
+       ========================================================= -->
+  <dialog class="hudDialog" id="settingsDialog" aria-labelledby="settingsTitle">
+    <header>
+      <h2 id="settingsTitle"><span class="beacon"></span>设置中心 <span class="sub-tag">SETTINGS</span></h2>
+      <span class="live-sync" id="settingsLiveSync">✓ 已同步</span>
+      <button type="button" class="deck-close" id="closeSettings">关闭 <kbd>ESC</kbd></button>
+    </header>
+    <div class="deck-shell">
+      <nav class="rail" id="settingsNav" aria-label="设置分类">
+        <button type="button" data-section="models" aria-pressed="true"><span class="idx">01</span><span>AI 模型</span></button>
+        <button type="button" data-section="feeds" aria-pressed="false"><span class="idx">02</span><span>新闻资讯</span></button>
+        <button type="button" data-section="trending" aria-pressed="false"><span class="idx">03</span><span>GitHub 趋势</span></button>
+        <button type="button" data-section="horizon" aria-pressed="false"><span class="idx">04</span><span>认知视界</span></button>
+        <button type="button" data-section="desktop" aria-pressed="false"><span class="idx">05</span><span>桌面与性能</span></button>
+      </nav>
+      <div class="deck-main">
+        <!-- 01 AI 模型 -->
+        <section class="pane" id="sec-models">
+          <div class="pane-body">
+            <div class="sec-hd"><h3>模型配置</h3></div>
+            <div class="engine-strip" id="engineStrip"></div>
+
+            <div class="sec-hd"><h3>连接参数</h3></div>
+            <div class="form-grid">
+              <div class="field">
+                <label for="aiName">配置名称</label>
+                <input id="aiName" class="hud-input" placeholder="如：日常对话、编程助手">
+              </div>
+              <div class="field">
+                <label for="aiPreset">服务预设</label>
+                <select id="aiPreset" class="hud-select">
+                  <option value="deepseek">DeepSeek</option>
+                  <option value="custom">自定义</option>
+                </select>
+              </div>
+              <div class="field">
+                <span class="fl">接口协议</span>
+                <div class="seg-blade" id="aiProtocolBlade">
+                  <button type="button" data-val="chatCompletions" class="active">Chat Completions</button>
+                  <button type="button" data-val="responses">Responses</button>
+                </div>
+              </div>
+              <div class="field">
+                <label for="aiModel">模型 ID</label>
+                <input id="aiModel" class="hud-input mono" placeholder="deepseek-flash">
+              </div>
+              <div class="field full">
+                <label for="aiUrl">API 地址</label>
+                <input id="aiUrl" class="hud-input mono" type="url" placeholder="https://api.deepseek.com">
+              </div>
+              <div class="field full">
+                <label for="aiKey">API Key</label>
+                <div class="input-group">
+                  <input id="aiKey" class="hud-input mono" type="password" value="sk-demo-98a4f2c1e0b7">
+                  <button type="button" class="icon-btn bordered lg" id="toggleAiKey" title="显示/隐藏密钥" aria-label="显示或隐藏密钥">
+                    <svg viewBox="0 0 24 24"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="pane-foot">
+            <button type="button" class="h-btn danger" id="clearAi">删除</button>
+            <span class="inline-msg" id="aiStatus"></span>
+            <button type="button" class="h-btn" id="testAi">测试连接</button>
+            <button type="button" class="h-btn primary" id="saveAi">保存并使用</button>
+          </div>
+        </section>
+
+        <!-- 02 新闻资讯 -->
+        <section class="pane" id="sec-feeds" hidden>
+          <div class="pane-body">
+            <div class="sec-hd"><h3>订阅源</h3></div>
+            <ul class="feed-list" id="feedSources"></ul>
+            <form class="add-feed-bar" id="addFeedForm">
+              <input id="feedName" class="hud-input name-in" placeholder="名称" required>
+              <input id="feedUrl" class="hud-input mono url-in" placeholder="https://… RSS 或 Atom" type="url" required>
+              <button type="submit" class="h-btn primary">添加</button>
+            </form>
+
+            <div class="sec-hd"><h3>标题翻译</h3></div>
+            <div class="setting-row">
+              <label class="r-label" for="newsAiToggle">
+                <input type="checkbox" class="hud-toggle" id="newsAiToggle" checked>
+                <span>外文标题自动译为中文</span>
+              </label>
+              <select id="newsModelSelect" class="hud-select compact"></select>
+            </div>
+          </div>
+          <div class="pane-foot">
+            <span class="inline-msg" id="feedStatus"></span>
+            <button type="button" class="h-btn primary" id="saveFeeds">保存设置</button>
+          </div>
+        </section>
+
+        <!-- 03 GitHub 趋势 -->
+        <section class="pane" id="sec-trending" hidden>
+          <div class="pane-body">
+            <div class="sec-hd"><h3>默认偏好</h3></div>
+            <div class="setting-row">
+              <span class="r-label">默认趋势周期</span>
+              <div class="seg-blade" id="trendPeriodBlade">
+                <button type="button" data-val="daily" class="active">今日</button>
+                <button type="button" data-val="weekly">本周</button>
+                <button type="button" data-val="monthly">本月</button>
+              </div>
+            </div>
+            <div class="setting-row">
+              <span class="r-label">简介翻译模型</span>
+              <select id="trendModelSelect" class="hud-select compact"></select>
+            </div>
+          </div>
+        </section>
+
+        <!-- 04 认知视界 -->
+        <section class="pane" id="sec-horizon" hidden>
+          <div class="pane-body">
+            <div class="sec-hd"><h3>智能推荐</h3></div>
+            <div class="setting-row">
+              <label class="r-label" for="horizonAiToggle">
+                <input type="checkbox" class="hud-toggle" id="horizonAiToggle" checked>
+                <span>启用 AI 推荐</span>
+              </label>
+              <select id="horizonModelSelect" class="hud-select compact"></select>
+            </div>
+            <div class="sub-indent" id="horizonAiOpts">
+              <div class="setting-row">
+                <label class="r-label" for="horizonDiscovery"><span>联网核验新概念</span></label>
+                <input type="checkbox" class="hud-toggle" id="horizonDiscovery" checked>
+              </div>
+              <div class="setting-row">
+                <label class="r-label" for="horizonFeedback"><span>发送领域反馈优化推荐</span></label>
+                <input type="checkbox" class="hud-toggle" id="horizonFeedback">
+              </div>
+              <div class="setting-row">
+                <span class="r-label">每日调用上限</span>
+                <div class="seg-blade" id="horizonBudgetBlade">
+                  <button type="button" data-val="2">2 次</button>
+                  <button type="button" data-val="4" class="active">4 次</button>
+                  <button type="button" data-val="6">6 次</button>
+                  <button type="button" data-val="8">8 次</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="sec-hd"><h3>职业画像</h3></div>
+            <div class="input-group" style="margin-bottom:12px">
+              <input id="horizonJob" class="hud-input" placeholder="职业（选填，例如软件工程师）" value="软件工程师">
+              <button type="button" class="icon-btn bordered lg" id="clearJobBtn" title="清空职业" aria-label="清空职业">
+                <svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+              </button>
+            </div>
+            <div class="form-grid" id="horizonWorkFields" style="margin-bottom:8px">
+              <div class="field">
+                <label for="horizonDuties">工作内容</label>
+                <input id="horizonDuties" class="hud-input" placeholder="选填，日常解决的问题" value="桌面客户端与前端架构">
+              </div>
+              <div class="field">
+                <label for="horizonFocus">关注方向</label>
+                <input id="horizonFocus" class="hud-input" placeholder="选填，希望拓展的领域" value="交互设计、系统性能">
+              </div>
+            </div>
+
+            <div class="sec-hd"><h3>推荐配比</h3></div>
+            <div class="setting-row">
+              <span class="r-label">推荐模式</span>
+              <div class="seg-blade" id="horizonModeBlade">
+                <button type="button" data-val="balanced" class="active">智能均衡</button>
+                <button type="button" data-val="custom">自定义</button>
+                <button type="button" data-val="dynamic">AI 动态</button>
+              </div>
+            </div>
+            <div class="setting-row">
+              <span class="r-label">每日卡片数量</span>
+              <div class="seg-blade" id="horizonQtyBlade">
+                <button type="button" data-val="3">3 张</button>
+                <button type="button" data-val="5" class="active">5 张</button>
+                <button type="button" data-val="7">7 张</button>
+              </div>
+            </div>
+          </div>
+          <div class="mix-bar-wrap">
+            <div class="mix-meta num">
+              <span id="horizonMixText">通识 40% · 跨界 30% · 直接相关 20% · 探索 10%</span>
+              <span id="horizonQtyText">每日 5 张</span>
+            </div>
+            <div class="mix-track"><i style="width:40%"></i><i style="width:30%"></i><i style="width:20%"></i><i style="width:10%"></i></div>
+          </div>
+          <div class="pane-foot">
+            <span class="inline-msg" id="horizonStatus"></span>
+            <button type="button" class="h-btn" id="horizonDefaults">恢复默认</button>
+            <button type="button" class="h-btn primary" id="horizonSave">保存设置</button>
+          </div>
+        </section>
+
+        <!-- 05 桌面与性能 -->
+        <section class="pane" id="sec-desktop" hidden>
+          <div class="pane-body">
+            <div class="sec-hd">
+              <h3>渲染档位</h3>
+              <button type="button" class="h-btn sm" id="desktopDefaults">恢复默认</button>
+            </div>
+            <div class="perf-grid" id="perfModeCards">
+              <button type="button" class="perf-card active" data-mode="standard">
+                <div class="top"><strong>标准</strong><span class="hz num">30 FPS</span></div>
+                <svg class="wave" viewBox="0 0 180 20"><path d="M0 10 Q15 2 30 10 T60 10 T90 10 T120 10 T150 10 T180 10" fill="none" stroke="#5ff4ff" stroke-width="1.6"/></svg>
+              </button>
+              <button type="button" class="perf-card" data-mode="eco">
+                <div class="top"><strong>省电</strong><span class="hz num">15 FPS</span></div>
+                <svg class="wave" viewBox="0 0 180 20"><path d="M0 10 Q30 3 60 10 T120 10 T180 10" fill="none" stroke="#5ff4ff" stroke-width="1.6" opacity=".72"/></svg>
+              </button>
+              <button type="button" class="perf-card" data-mode="static">
+                <div class="top"><strong>静态</strong><span class="hz num">0 FPS</span></div>
+                <svg class="wave" viewBox="0 0 180 20"><path d="M0 10 L180 10" fill="none" stroke="#ffb648" stroke-width="1.6" stroke-dasharray="4 4"/></svg>
+              </button>
+            </div>
+
+            <div class="sec-hd">
+              <h3>界面缩放</h3>
+              <span class="meta-val num" id="displayDim">1920×1080 · 1.00×</span>
+            </div>
+            <div class="setting-row">
+              <span class="r-label">缩放档位</span>
+              <div class="seg-blade" id="uiScaleBlade">
+                <button type="button" data-val="auto" class="active">自动</button>
+                <button type="button" data-val="compact">紧凑</button>
+                <button type="button" data-val="comfortable">舒适</button>
+                <button type="button" data-val="large">超大</button>
+              </div>
+            </div>
+
+            <div class="sec-hd"><h3>桌面行为</h3></div>
+            <div class="switch-grid">
+              <label class="switch-item">
+                <span>开机自动启动</span>
+                <input type="checkbox" class="hud-toggle" id="prefAutostart" checked>
+              </label>
+              <label class="switch-item">
+                <span>窗口遮挡自动节能</span>
+                <input type="checkbox" class="hud-toggle" id="prefAutoOcclusion" checked>
+              </label>
+              <label class="switch-item">
+                <span>隐藏桌面图标</span>
+                <input type="checkbox" class="hud-toggle" id="prefHideIcons" checked>
+              </label>
+              <label class="switch-item">
+                <span>项目轨道自动旋转</span>
+                <input type="checkbox" class="hud-toggle" id="prefOrbitRotation" checked>
+              </label>
+              <label class="switch-item">
+                <span>背景动态特效</span>
+                <input type="checkbox" class="hud-toggle" id="prefBgEffects" checked>
+              </label>
+            </div>
+
+            <div class="sec-hd"><h3>运行状态</h3></div>
+            <div class="diag-strip">
+              <span class="num" id="diagSummary">30 FPS · CPU 1.4% · 184 MB</span>
+              <button type="button" class="icon-btn bordered lg" id="copyPerfReport" title="复制运行报告" aria-label="复制运行报告">
+                <svg viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              </button>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- =========================================================
+       HORIZON READER DIALOG
+       ========================================================= -->
+  <dialog class="hudDialog compact" id="horizonDialog" aria-labelledby="hdTitle">
+    <header>
+      <h2 id="hdTitle"><span class="beacon"></span><span></span></h2>
+      <span class="meta-val num" id="hdCounter">01 / 05</span>
+      <button type="button" class="deck-close" data-close="horizonDialog">关闭 <kbd>ESC</kbd></button>
+    </header>
+    <div class="reader-body">
+      <div class="r-field" id="hdField"></div>
+      <div class="r-hook" id="hdQuestion"></div>
+      <h4>简介</h4>
+      <p id="hdSummary"></p>
+      <h4>应用示例</h4>
+      <p id="hdExample"></p>
+      <h4>关联概念</h4>
+      <div class="chip-row" id="hdRelations"></div>
+    </div>
+    <div class="pane-foot">
+      <button type="button" class="icon-btn bordered lg" id="hdPrev" title="上一张" aria-label="上一张">
+        <svg viewBox="0 0 24 24"><polyline points="15 18 9 12 15 6"/></svg>
+      </button>
+      <button type="button" class="icon-btn bordered lg" id="hdNext" title="下一张" aria-label="下一张">
+        <svg viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"/></svg>
+      </button>
+      <span style="margin-right:auto"></span>
+      <button type="button" class="icon-btn bordered lg" id="hdSave" title="收藏" aria-label="收藏">
+        <svg class="fill-on-active" viewBox="0 0 24 24"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>
+      </button>
+      <button type="button" class="h-btn primary" id="hdAsk">
+        <svg viewBox="0 0 24 24"><path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2z"/></svg>
+        问 AI
+      </button>
+    </div>
+  </dialog>
+
+  <!-- =========================================================
+       ALL NEWS DIALOG
+       ========================================================= -->
+  <dialog class="hudDialog" id="newsDialog" aria-labelledby="newsDialogTitle">
+    <header>
+      <h2 id="newsDialogTitle"><span class="beacon"></span>AI 情报流 <span class="sub-tag num" id="newsDialogCount">6</span></h2>
+      <button type="button" class="icon-btn bordered" id="refreshExpandedNews" title="刷新" aria-label="刷新">
+        <svg viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+      </button>
+      <button type="button" class="deck-close" data-close="newsDialog">关闭 <kbd>ESC</kbd></button>
+    </header>
+    <div class="list-body" id="expandedNewsList"></div>
+  </dialog>
+
+  <!-- =========================================================
+       GITHUB TRENDING DIALOG
+       ========================================================= -->
+  <dialog class="hudDialog" id="trendDialog" aria-labelledby="trendDialogTitle">
+    <header>
+      <h2 id="trendDialogTitle"><span class="beacon"></span>GitHub 热门仓库</h2>
+      <div class="seg-blade" id="trendDialogBlade">
+        <button type="button" data-val="daily" class="active">今日</button>
+        <button type="button" data-val="weekly">本周</button>
+        <button type="button" data-val="monthly">本月</button>
+      </div>
+      <button type="button" class="icon-btn bordered" id="reloadTrendDialog" title="刷新" aria-label="刷新">
+        <svg viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+      </button>
+      <button type="button" class="deck-close" data-close="trendDialog">关闭 <kbd>ESC</kbd></button>
+    </header>
+    <div class="list-toolbar">
+      <select id="trendLangFilter" class="hud-select compact">
+        <option value="all">全部语言</option>
+        <option value="Rust">Rust</option>
+        <option value="TypeScript">TypeScript</option>
+        <option value="Python">Python</option>
+      </select>
+      <span style="margin-right:auto"></span>
+      <button type="button" class="h-btn primary sm" id="translateReposBtn">
+        <svg viewBox="0 0 24 24"><path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2z"/></svg>
+        翻译简介
+      </button>
+    </div>
+    <div class="list-body" id="expandedTrendList"></div>
+  </dialog>
+
+  <!-- =========================================================
+       ALL PROJECTS DIALOG
+       ========================================================= -->
+  <dialog class="hudDialog compact" id="projectDialog" aria-labelledby="projectDialogTitle">
+    <header>
+      <h2 id="projectDialogTitle"><span class="beacon"></span>全部项目</h2>
+      <button type="button" class="h-btn primary sm" id="dialogAddProject">添加项目</button>
+      <button type="button" class="deck-close" data-close="projectDialog">关闭 <kbd>ESC</kbd></button>
+    </header>
+    <div class="list-body" id="projectList"></div>
+  </dialog>
+
+<script>
+(() => {
+  'use strict';
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+  const TAU = Math.PI * 2;
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const rand = (a, b) => a + Math.random() * (b - a);
+
+  /* ---- Mock Data ---- */
+  const MODELS = [
+    { id: 'm1', name: '日常对话', preset: 'deepseek', protocol: 'chatCompletions', model: 'deepseek-flash', url: 'https://api.deepseek.com', key: 'sk-demo-98a4f2c1e0b7' },
+    { id: 'm2', name: '深度推理', preset: 'deepseek', protocol: 'chatCompletions', model: 'deepseek-v4-pro', url: 'https://api.deepseek.com', key: 'sk-demo-55d1c9e4a210' },
+    { id: 'm3', name: 'OpenAI', preset: 'custom', protocol: 'responses', model: 'gpt-5-mini', url: 'https://api.openai.com/v1', key: 'sk-demo-open83f10a' },
+  ];
+  const FEEDS = [
+    { id: 'f1', name: 'OpenAI News', host: 'openai.com', enabled: true },
+    { id: 'f2', name: 'Anthropic Research', host: 'anthropic.com', enabled: true },
+    { id: 'f3', name: 'Hugging Face Blog', host: 'huggingface.co', enabled: true },
+    { id: 'f4', name: 'MIT Tech Review AI', host: 'technologyreview.com', enabled: false },
+  ];
+  const NEWS_ITEMS = [
+    { title: '新型桌面端本地推理引擎发布，冷启动延迟降至 120ms', src: 'Hugging Face', time: '14 分钟前' },
+    { title: '开源多模态编程助手在复杂重构基准测试中刷新纪录', src: 'OpenAI News', time: '42 分钟前' },
+    { title: '下一代低功耗神经网络编译器支持核显零拷贝管线', src: 'Anthropic', time: '2 小时前' },
+    { title: '研究团队提出自适应注意力剪枝，长上下文显存减半', src: 'MIT Tech', time: '3 小时前' },
+    { title: 'Rust WebView 渲染合成优化指南：高刷屏下保持低占用', src: 'Dev Weekly', time: '5 小时前' },
+    { title: '端到端加密个人知识库协议 2.0 草案进入社区评审', src: 'Security Wire', time: '6 小时前' },
+  ];
+  const REPOS = {
+    daily: [
+      { owner: 'astral-sh', name: 'ruff', desc: '极速 Python 代码检查与格式化工具', descEn: 'An extremely fast Python linter and code formatter, written in Rust.', lang: 'Rust', lc: '#dea584', stars: '+1,284', pct: 95 },
+      { owner: 'tauri-apps', name: 'tauri', desc: '用 Web 前端构建轻量、安全的跨平台桌面应用', descEn: 'Build smaller, faster, and more secure desktop applications.', lang: 'Rust', lc: '#dea584', stars: '+962', pct: 76 },
+      { owner: 'microsoft', name: 'playwright', desc: '现代 Web 应用跨浏览器端到端测试与自动化框架', descEn: 'Framework for Web Testing and Automation.', lang: 'TypeScript', lc: '#3178c6', stars: '+748', pct: 60 },
+      { owner: 'vllm-project', name: 'vllm', desc: '高吞吐、低显存占用的大语言模型推理与服务引擎', descEn: 'A high-throughput and memory-efficient inference engine for LLMs.', lang: 'Python', lc: '#3572a5', stars: '+619', pct: 50 },
+      { owner: 'zed-industries', name: 'zed', desc: '面向多人协作与 AI 辅助的高性能代码编辑器', descEn: 'Code at the speed of thought – high-performance editor.', lang: 'Rust', lc: '#dea584', stars: '+531', pct: 44 },
+    ],
+    weekly: [
+      { owner: 'deepseek-ai', name: 'FlashMLA', desc: '面向 Hopper GPU 的高效解码注意力内核', descEn: 'Efficient MLA decoding kernels for Hopper GPUs.', lang: 'Python', lc: '#3572a5', stars: '+4,820', pct: 96 },
+      { owner: 'tauri-apps', name: 'tauri', desc: '用 Web 前端构建轻量、安全的跨平台桌面应用', descEn: 'Build smaller, faster, and more secure desktop applications.', lang: 'Rust', lc: '#dea584', stars: '+3,410', pct: 72 },
+      { owner: 'oven-sh', name: 'bun', desc: '极速一体化 JavaScript 运行时与打包工具', descEn: 'Incredibly fast JavaScript runtime, bundler, and package manager.', lang: 'TypeScript', lc: '#3178c6', stars: '+2,890', pct: 61 },
+      { owner: 'astral-sh', name: 'uv', desc: '用 Rust 编写的超高速 Python 包与项目管理器', descEn: 'An extremely fast Python package and project manager.', lang: 'Rust', lc: '#dea584', stars: '+2,315', pct: 49 },
+      { owner: 'langchain-ai', name: 'langgraph', desc: '构建有状态、多角色 AI Agent 工作流编排框架', descEn: 'Build resilient language agents as graphs.', lang: 'Python', lc: '#3572a5', stars: '+1,980', pct: 42 },
+    ],
+    monthly: [
+      { owner: 'astral-sh', name: 'uv', desc: '用 Rust 编写的超高速 Python 包与项目管理器', descEn: 'An extremely fast Python package and project manager.', lang: 'Rust', lc: '#dea584', stars: '+14.2k', pct: 94 },
+      { owner: 'zed-industries', name: 'zed', desc: '面向多人协作与 AI 辅助的高性能代码编辑器', descEn: 'Code at the speed of thought – high-performance editor.', lang: 'Rust', lc: '#dea584', stars: '+11.6k', pct: 78 },
+      { owner: 'vllm-project', name: 'vllm', desc: '高吞吐、低显存占用的大语言模型推理与服务引擎', descEn: 'A high-throughput and memory-efficient inference engine for LLMs.', lang: 'Python', lc: '#3572a5', stars: '+9.8k', pct: 66 },
+      { owner: 'tauri-apps', name: 'tauri', desc: '用 Web 前端构建轻量、安全的跨平台桌面应用', descEn: 'Build smaller, faster, and more secure desktop applications.', lang: 'Rust', lc: '#dea584', stars: '+8.4k', pct: 56 },
+      { owner: 'microsoft', name: 'playwright', desc: '现代 Web 应用跨浏览器端到端测试与自动化框架', descEn: 'Framework for Web Testing and Automation.', lang: 'TypeScript', lc: '#3178c6', stars: '+7.1k', pct: 47 },
+    ],
+  };
+  const HORIZON_CARDS = [
+    {
+      id: 'h1', field: '系统思维', title: '古德哈特定律', term: "Goodhart's Law",
+      question: '为什么一个原本好用的指标，一旦变成考核目标就会迅速失真？',
+      summary: '当一项测量指标成为人们追求的目标本身时，它就不再是可靠的衡量标准。团队往往会围绕指标边界做局部优化，而非改善系统真实产出。',
+      example: '若仅以「代码行数」或「每日提交数」考核研发，开发者会倾向拆分无意义提交，反而拉低代码可维护性。',
+      relations: ['坎贝尔定律', '激励相容', '代理指标', '反馈回路'],
+      glyph: 'M20 66 L42 32 L58 50 L80 22 M70 22 H80 V32',
+    },
+    {
+      id: 'h2', field: '认知科学', title: '认知负荷理论', term: 'Cognitive Load Theory',
+      question: '为什么界面上多放几行解释文字，反而让用户更难看懂？',
+      summary: '人的工作记忆容量极其有限。界面中与任务无关的说明文字、状态徽章和弹窗提醒都会消耗「外在认知负荷」，挤占处理核心任务的心智带宽。',
+      example: '删去冗余灰字和底部提示栏，改用边框高亮和一致的图标位置传达状态，操作识别速度往往显著提升。',
+      relations: ['希克定律', '渐进式披露', '工作记忆', '格式塔原则'],
+      glyph: 'M28 58 A24 24 0 1 1 72 58 M38 44 H62 M50 32 V56',
+    },
+    {
+      id: 'h3', field: '计算机架构', title: '背压机制', term: 'Backpressure',
+      question: '当上游数据产出远快于下游消费时，如何避免内存被瞬间撑爆？',
+      summary: '背压允许下游消费者向上游反馈自身处理能力，通过限速、丢帧或合并批次防止缓冲队列无限膨胀，是高可靠实时系统的核心保护阀。',
+      example: '桌面 HUD 在全屏遮挡时停止上游采样和渲染帧派发，正是面向系统资源的典型背压控制。',
+      relations: ['流量控制', '环形缓冲区', '事件驱动', '帧预算'],
+      glyph: 'M18 44 H44 M44 30 V58 M56 36 L76 44 L56 52 Z',
+    },
+    {
+      id: 'h4', field: '经济学', title: '杰文斯悖论', term: 'Jevons Paradox',
+      question: '为什么一项技术把单次成本降得越低，总消耗量反而越高？',
+      summary: '效率提升会显著降低单位使用成本，从而刺激出远超预期的全新使用场景与需求增量，最终使总体资源消耗不降反升。',
+      example: '当 AI 推理延迟与价格大幅下降后，应用从偶发问答转向全天候自动化检索与摘要，总算力需求反而扩大。',
+      relations: ['反弹效应', '边际成本', '价格弹性'],
+      glyph: 'M22 64 Q48 60 56 42 T80 22 M22 24 V66 H80',
+    },
+    {
+      id: 'h5', field: '信息论', title: '信噪比', term: 'Signal-to-Noise Ratio',
+      question: '如何判断一个高频界面的设计是在「提供信息」还是在「制造噪音」？',
+      summary: '有效信号强度与背景干扰强度之比决定沟通效率。在视觉界面中，每一个不必要的边框、徽章和重复提示都会直接拉低核心信息的信噪比。',
+      example: '去掉右下角频繁弹出的确认浮窗，改为按钮原地轻闪对勾，既保留确定性反馈，又维持整个桌面的高信噪比。',
+      relations: ['香农熵', '视觉层次', '极简主义'],
+      glyph: 'M16 44 L28 44 L36 22 L46 66 L56 30 L64 54 L72 44 L84 44',
+    },
+  ];
+  const PROJECTS = [
+    { name: 'scifi_wallpaper', kind: 'WSL · Tauri', path: '\\\\wsl.localhost\\Ubuntu\\mnt\\d\\scifi_wallpaper' },
+    { name: 'nebula-engine', kind: 'Rust · GPU', path: 'D:\\Projects\\nebula-engine' },
+    { name: 'pulse-cli', kind: 'TypeScript', path: 'D:\\Projects\\pulse-cli' },
+    { name: 'vault-crypto', kind: 'Rust · Lib', path: '\\\\wsl.localhost\\Ubuntu\\home\\dev\\vault-crypto' },
+    { name: 'design-tokens', kind: 'Web · CSS', path: 'D:\\Projects\\design-tokens' },
+  ];
+  const DISTROS = [
+    { name: 'Ubuntu-24.04', running: true },
+    { name: 'ArchLinux', running: false },
+    { name: 'Debian', running: false },
+  ];
+
+  const state = {
+    activeModelId: 'm1',
+    editingModelId: 'm1',
+    horizonIdx: 0,
+    savedCards: new Set(['h2']),
+    period: 'daily',
+    translatedRepos: false,
+    activeDistro: 'Ubuntu-24.04',
+    perfMode: 'standard',
+    uiScale: 'auto',
+    orbitRotation: true,
+    bgEffects: true,
+    termLines: [
+      { cls: 'p', text: 'scm@JARVIS:~$ wsl --status' },
+      { cls: 'ok', text: 'Default Distribution: Ubuntu-24.04 (WSL2)' },
+      { cls: 'mut', text: 'Kernel: 6.6.36-microsoft-standard-WSL2' },
+      { cls: 'p', text: 'scm@JARVIS:/mnt/d/scifi_wallpaper$ git status -sb' },
+      { cls: '', text: '## main...origin/main' },
+      { cls: 'ok', text: 'working tree clean' },
+    ],
+  };
+
+  /* ---- In-Place Micro-Feedback Helpers (ZERO Toasts!) ---- */
+  let coreMsgTimer = 0;
+  function flashCoreStatus(text) {
+    const label = $('#coreLabel');
+    const st = $('#coreState');
+    st.textContent = text;
+    label.classList.add('engaged');
+    clearTimeout(coreMsgTimer);
+    coreMsgTimer = setTimeout(() => {
+      label.classList.remove('engaged');
+      st.textContent = core.state === 'thinking' ? '思考中…' : '待命';
+    }, 1800);
+  }
+  function flashElement(el, text, ms = 1300) {
+    if (!el) return;
+    const orig = el.dataset.origHtml || el.innerHTML;
+    el.dataset.origHtml = orig;
+    el.classList.add('ok-flash');
+    if (text) el.textContent = text;
+    clearTimeout(el._ft);
+    el._ft = setTimeout(() => {
+      el.classList.remove('ok-flash');
+      if (text) el.innerHTML = orig;
+    }, ms);
+  }
+  let syncTimer = 0;
+  function flashSettingsSync(msg = '✓ 已同步') {
+    const el = $('#settingsLiveSync');
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(syncTimer);
+    syncTimer = setTimeout(() => el.classList.remove('show'), 1300);
+  }
+  function flashInline(id, text, cls = 'ok', ms = 2000) {
+    const el = $('#' + id);
+    if (!el) return;
+    el.textContent = text;
+    el.className = 'inline-msg ' + cls;
+    clearTimeout(el._ft);
+    if (ms > 0) el._ft = setTimeout(() => { el.textContent = ''; }, ms);
+  }
+  function flashHeader(id, text, ms = 1400) {
+    const el = $('#' + id);
+    if (!el) return;
+    el.textContent = text;
+    el.classList.add('show');
+    clearTimeout(el._ft);
+    el._ft = setTimeout(() => el.classList.remove('show'), ms);
+  }
+
+  /* ---- Stage Scaling ---- */
+  let scale = 1;
+  function fitStage() {
+    const sx = innerWidth / 1920, sy = innerHeight / 1080;
+    const userMul = { auto: 1, compact: .93, comfortable: 1, large: 1.04 }[state.uiScale] || 1;
+    scale = Math.min(sx, sy);
+    const stage = $('#stage');
+    stage.style.transform = `translate3d(${((innerWidth - 1920 * scale) / 2).toFixed(1)}px, ${((innerHeight - 1080 * scale) / 2).toFixed(1)}px, 0) scale(${scale.toFixed(4)})`;
+    $('#displayDim').textContent = `${innerWidth}×${innerHeight} · ${(scale * userMul).toFixed(2)}×`;
+    resizeBg();
+  }
+
+  /* ---- Background Hex Canvas ---- */
+  const bg = $('#bg'), bgx = bg.getContext('2d', { alpha: false });
+  const DUST_COUNT = 54;
+  const DUST_COLS = ['rgba(150,240,255,.15)', 'rgba(150,240,255,.28)', 'rgba(150,240,255,.40)', 'rgba(150,240,255,.52)'];
+  const scanStrip = (() => {
+    const c = document.createElement('canvas'); c.width = 1; c.height = 120;
+    const x = c.getContext('2d');
+    const g = x.createLinearGradient(0, 0, 0, 119);
+    g.addColorStop(0, 'rgba(95,244,255,0)'); g.addColorStop(1, 'rgba(95,244,255,.055)');
+    x.fillStyle = g; x.fillRect(0, 0, 1, 119);
+    x.fillStyle = 'rgba(160,250,255,.12)'; x.fillRect(0, 118, 1, 1);
+    return c;
+  })();
+  let hexCache = null, bgBoostGrad = null, dust = [];
+  function resizeBg() {
+    const W = innerWidth, H = innerHeight;
+    bg.width = Math.max(1, W); bg.height = Math.max(1, H);
+    hexCache = document.createElement('canvas');
+    hexCache.width = bg.width; hexCache.height = bg.height;
+    const h = hexCache.getContext('2d', { alpha: false });
+    h.fillStyle = '#02060d'; h.fillRect(0, 0, W, H);
+    const g = h.createRadialGradient(W / 2, H * .42, 0, W / 2, H * .42, H * .78);
+    g.addColorStop(0, 'rgba(20,115,178,.22)'); g.addColorStop(.52, 'rgba(6,32,62,.14)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+    h.fillStyle = g; h.fillRect(0, 0, W, H);
+    const R = 26 * Math.max(scale, .65), w = Math.sqrt(3) * R;
+    const cx = W / 2, cy = H * .42, maxD = Math.hypot(cx, cy);
+    for (let row = -1; row * R * 1.5 < H + R; row++) {
+      for (let col = -1; col * w < W + w; col++) {
+        const x = col * w + (row & 1 ? w / 2 : 0), y = row * R * 1.5;
+        const dd = Math.hypot(x - cx, y - cy) / maxD;
+        const a = .018 + .095 * Math.pow(1 - dd, 2) + (Math.random() < .02 ? .08 : 0);
+        h.strokeStyle = `rgba(80,224,255,${a})`; h.lineWidth = 1;
+        h.beginPath();
+        for (let k = 0; k < 6; k++) {
+          const an = TAU / 6 * k + Math.PI / 6;
+          const px = x + R * .92 * Math.cos(an), py = y + R * .92 * Math.sin(an);
+          k ? h.lineTo(px, py) : h.moveTo(px, py);
+        }
+        h.closePath(); h.stroke();
+      }
+    }
+    bgBoostGrad = bgx.createRadialGradient(W / 2, H * .42, 0, W / 2, H * .42, H * .75);
+    bgBoostGrad.addColorStop(0, 'rgba(30,130,200,.24)'); bgBoostGrad.addColorStop(1, 'rgba(0,0,0,0)');
+    dust = Array.from({ length: DUST_COUNT }, () => ({ x: rand(0, W), y: rand(0, H), v: rand(4, 15), s: rand(.7, 1.7), p: rand(0, TAU) }));
+    drawBg(0, 0);
+  }
+  function drawBg(t, dt) {
+    const W = innerWidth, H = innerHeight;
+    if (!hexCache) return;
+    bgx.drawImage(hexCache, 0, 0, W, H);
+    if (core.boost > .02 && bgBoostGrad) {
+      bgx.globalAlpha = Math.min(1, core.boost * .4);
+      bgx.fillStyle = bgBoostGrad; bgx.fillRect(0, 0, W, H);
+      bgx.globalAlpha = 1;
+    }
+    if (!state.bgEffects || state.perfMode === 'static') return;
+    const sy = (t * 52) % (H + 240) - 120;
+    bgx.drawImage(scanStrip, 0, sy - 115, W, 120);
+    for (let b = 0; b < DUST_COLS.length; b++) {
+      bgx.fillStyle = DUST_COLS[b];
+      for (const p of dust) {
+        const bk = clamp(Math.floor((.5 + .5 * Math.sin(t * 1.8 + p.p)) * DUST_COLS.length), 0, 3);
+        if (bk === b) bgx.fillRect(p.x, p.y, p.s, p.s);
+      }
+    }
+    for (const p of dust) {
+      p.y -= p.v * dt; p.x += Math.sin(t + p.p) * 4 * dt;
+      if (p.y < -5) { p.y = H + 5; p.x = rand(0, W); }
+    }
+  }
+
+  /* ---- 1. Clock ---- */
+  (function buildClock() {
+    let s = '<circle cx="70" cy="70" r="65" fill="none" stroke="rgba(95,244,255,.22)"/>';
+    for (let i = 0; i < 60; i++) {
+      const a = i / 60 * TAU - Math.PI / 2, L = i % 5 ? 4 : 9;
+      s += `<line x1="${70 + 59 * Math.cos(a)}" y1="${70 + 59 * Math.sin(a)}" x2="${70 + (59 - L) * Math.cos(a)}" y2="${70 + (59 - L) * Math.sin(a)}" stroke="rgba(95,244,255,${i % 5 ? .3 : .85})" stroke-width="${i % 5 ? 1 : 1.5}"/>`;
+    }
+    s += '<circle id="secArcGlow" cx="70" cy="70" r="44" fill="none" stroke="rgba(95,244,255,.22)" stroke-width="6" stroke-dasharray="276.46" stroke-dashoffset="276.46" transform="rotate(-90 70 70)"/>';
+    s += '<circle id="secArc" cx="70" cy="70" r="44" fill="none" stroke="#5ff4ff" stroke-width="2.5" stroke-dasharray="276.46" stroke-dashoffset="276.46" transform="rotate(-90 70 70)"/>';
+    s += '<circle cx="70" cy="70" r="35" fill="none" stroke="rgba(95,244,255,.16)" stroke-dasharray="2 4"/>';
+    s += '<g id="secHand"><polygon points="70,9 66.5,16 73.5,16" fill="#fff"/></g>';
+    s += '<text id="secTxt" x="70" y="75" text-anchor="middle" fill="#fff" font-family="Consolas,monospace" font-size="19">00</text>';
+    s += '<text x="70" y="92" text-anchor="middle" fill="#5ff4ff" font-family="Consolas,monospace" font-size="8" letter-spacing="2">SEC</text>';
+    $('#clkRing').innerHTML = s;
+    $('#clkT').innerHTML = '<span id="clkH">00</span><span class="colon">:</span><span id="clkM">00</span>';
+  })();
+  const WEEK = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
+  let lastMin = '', lastDay = '', lastSec = -1;
+  function tickClock() {
+    const n = new Date(), p = v => String(v).padStart(2, '0');
+    const mk = `${n.getHours()}:${n.getMinutes()}`;
+    if (mk !== lastMin) { lastMin = mk; $('#clkH').textContent = p(n.getHours()); $('#clkM').textContent = p(n.getMinutes()); }
+    const dk = `${n.getFullYear()}-${n.getMonth()}-${n.getDate()}`;
+    if (dk !== lastDay) {
+      lastDay = dk;
+      $('#clkD').textContent = `${n.getFullYear()}.${p(n.getMonth() + 1)}.${p(n.getDate())}`;
+      $('#clkW').textContent = WEEK[n.getDay()];
+    }
+    if (n.getSeconds() !== lastSec) { lastSec = n.getSeconds(); $('#secTxt').textContent = p(lastSec); }
+    const sec = state.perfMode === 'static' ? lastSec : lastSec + n.getMilliseconds() / 1000;
+    const off = (276.46 * (1 - sec / 60)).toFixed(2);
+    $('#secArc').setAttribute('stroke-dashoffset', off);
+    $('#secArcGlow').setAttribute('stroke-dashoffset', off);
+    $('#secHand').setAttribute('transform', `rotate(${(sec * 6).toFixed(1)} 70 70)`);
+  }
+
+  /* ---- 2. System Diagnostics ---- */
+  const R_G = 46, C_G = TAU * R_G;
+  const stats = [
+    { k: 'cpu', lb: 'CPU', v: 24, t: 24, hist: Array.from({ length: 18 }, () => rand(18, 32)), sub: () => '8C · 16T' },
+    { k: 'mem', lb: 'RAM', v: 46, t: 46, hist: Array.from({ length: 18 }, () => rand(42, 50)), sub: s => `${(s.v / 100 * 32).toFixed(1)} / 32G` },
+    { k: 'gpu', lb: 'GPU', v: 28, t: 28, hist: Array.from({ length: 18 }, () => rand(18, 36)), sub: () => 'Radeon 780M' },
+  ];
+  (function buildGauges() {
+    $('#gauges').innerHTML = stats.map(s => {
+      let ticks = '';
+      for (let i = 0; i < 36; i++) {
+        const a = (i / 36) * TAU * .75 + Math.PI * .75;
+        ticks += `<line x1="${64 + 56 * Math.cos(a)}" y1="${62 + 56 * Math.sin(a)}" x2="${64 + 52 * Math.cos(a)}" y2="${62 + 52 * Math.sin(a)}" stroke="rgba(95,244,255,${i % 5 ? .24 : .76})"/>`;
+      }
+      return `<div class="gauge" id="g-${s.k}">
+        <svg class="dial" width="128" height="106" viewBox="0 0 128 112">
+          ${ticks}
+          <circle cx="64" cy="62" r="${R_G}" fill="none" stroke="rgba(95,244,255,.11)" stroke-width="6" stroke-dasharray="${C_G * .75} ${C_G}" transform="rotate(135 64 62)"/>
+          <circle class="arcGlow" cx="64" cy="62" r="${R_G}" fill="none" stroke="rgba(95,244,255,.22)" stroke-width="10" stroke-dasharray="0 ${C_G}" transform="rotate(135 64 62)"/>
+          <circle class="arc" cx="64" cy="62" r="${R_G}" fill="none" stroke="#5ff4ff" stroke-width="6" stroke-dasharray="0 ${C_G}" transform="rotate(135 64 62)"/>
+          <g class="nd"><circle cx="64" cy="${62 - R_G}" r="2.8" fill="#fff"/></g>
+        </svg>
+        <div class="val num">0<small>%</small></div>
+        <div class="lb">${s.lb}</div>
+        <svg class="spark" viewBox="0 0 108 18"><polyline class="sp-line" fill="none" stroke="#5ff4ff" stroke-width="1.3" points=""/></svg>
+        <div class="sub num"></div>
+      </div>`;
+    }).join('');
+    stats.forEach(s => {
+      const el = $('#g-' + s.k);
+      s.el = el; s.arc = el.querySelector('.arc'); s.arcGlow = el.querySelector('.arcGlow');
+      s.nd = el.querySelector('.nd'); s.val = el.querySelector('.val');
+      s.subEl = el.querySelector('.sub'); s.sp = el.querySelector('.sp-line');
+    });
+  })();
+  let nextStatTick = 0;
+  function updateStats(dt, t) {
+    let anyHot = false;
+    const sample = t >= nextStatTick;
+    if (sample) nextStatTick = t + 1.8;
+    for (const s of stats) {
+      if (sample) {
+        s.t = clamp(s.t + rand(-6, 6) + (core.state === 'thinking' ? 12 : 0), 8, 92);
+        s.hist.push(s.t); s.hist.shift();
+        s.sp.setAttribute('points', s.hist.map((v, i) => `${(i * (108 / 17)).toFixed(1)},${(17 - (v / 100) * 15).toFixed(1)}`).join(' '));
+      }
+      s.v += (s.t - s.v) * Math.min(1, dt * 3 || 1);
+      const hot = s.v > 80;
+      if (hot) anyHot = true;
+      const f = s.v / 100;
+      const dash = `${(C_G * .75 * f).toFixed(2)} ${C_G.toFixed(2)}`;
+      s.arc.setAttribute('stroke-dasharray', dash);
+      s.arcGlow.setAttribute('stroke-dasharray', dash);
+      s.nd.setAttribute('transform', `rotate(${(-135 + 270 * f).toFixed(1)} 64 62)`);
+      s.val.firstChild.nodeValue = String(Math.round(s.v));
+      s.subEl.textContent = s.sub(s);
+      s.el.classList.toggle('hot', hot);
+      s.arc.setAttribute('stroke', hot ? '#ffb648' : '#5ff4ff');
+      s.sp.setAttribute('stroke', hot ? '#ffb648' : '#5ff4ff');
+    }
+    $('#sysBeacon').className = anyHot ? 'beacon warn' : 'beacon ok';
+  }
+
+  /* ---- 3. Cognitive Horizon ---- */
+  function renderHorizon(animate = false) {
+    const c = HORIZON_CARDS[state.horizonIdx];
+    const apply = () => {
+      $('#horizonCount').textContent = `${String(state.horizonIdx + 1).padStart(2, '0')} / ${String(HORIZON_CARDS.length).padStart(2, '0')}`;
+      $('#horizonField').textContent = c.field;
+      $('#horizonTitle').textContent = c.title;
+      $('#horizonTerm').textContent = c.term;
+      $('#horizonQuestion').textContent = c.question;
+      $('#horizonSummary').textContent = c.summary;
+      $('#horizonGlyph').setAttribute('d', c.glyph);
+      const saved = state.savedCards.has(c.id);
+      $('#hSave').classList.toggle('active', saved);
+      $('#hSave').setAttribute('aria-pressed', String(saved));
+      $('#hSave').title = saved ? '已收藏' : '收藏';
+      $('#horizonSteps').innerHTML = HORIZON_CARDS.map((card, i) =>
+        `<button type="button" class="seg ${i === state.horizonIdx ? 'current' : ''}" data-i="${i}" title="${card.title}"></button>`
+      ).join('');
+      $$('#horizonSteps .seg').forEach(b => b.onclick = () => {
+        const idx = Number(b.dataset.i);
+        if (idx !== state.horizonIdx) { state.horizonIdx = idx; renderHorizon(true); }
+      });
+    };
+    if (!animate) { apply(); return; }
+    $('#horizonStage').classList.add('switching');
+    setTimeout(() => { apply(); $('#horizonStage').classList.remove('switching'); }, 140);
+  }
+  function renderHorizonDialog() {
+    const c = HORIZON_CARDS[state.horizonIdx];
+    $('#hdTitle span:last-child').textContent = c.title;
+    $('#hdCounter').textContent = `${String(state.horizonIdx + 1).padStart(2, '0')} / ${String(HORIZON_CARDS.length).padStart(2, '0')}`;
+    $('#hdField').textContent = `${c.field} · ${c.term}`;
+    $('#hdQuestion').textContent = c.question;
+    $('#hdSummary').textContent = c.summary;
+    $('#hdExample').textContent = c.example;
+    $('#hdRelations').innerHTML = c.relations.map(r => `<button type="button" class="chip">${r}</button>`).join('');
+    const saved = state.savedCards.has(c.id);
+    $('#hdSave').classList.toggle('active', saved);
+    $('#hdSave').title = saved ? '已收藏' : '收藏';
+  }
+  function stepHorizon(d) {
+    state.horizonIdx = (state.horizonIdx + d + HORIZON_CARDS.length) % HORIZON_CARDS.length;
+    renderHorizon(true);
+    if ($('#horizonDialog').open) renderHorizonDialog();
+  }
+  function toggleHorizonSave() {
+    const c = HORIZON_CARDS[state.horizonIdx];
+    if (state.savedCards.has(c.id)) state.savedCards.delete(c.id);
+    else state.savedCards.add(c.id);
+    renderHorizon(false);
+    if ($('#horizonDialog').open) renderHorizonDialog();
+  }
+  $('#hPrev').onclick = () => stepHorizon(-1);
+  $('#hNext').onclick = () => stepHorizon(1);
+  $('#hSave').onclick = toggleHorizonSave;
+  $('#hExpand').onclick = () => { renderHorizonDialog(); $('#horizonDialog').showModal(); };
+  $('#hAsk').onclick = () => sendPrompt(`请结合日常工程实践，用简短例子解释「${HORIZON_CARDS[state.horizonIdx].title}」。`);
+  $('#hdPrev').onclick = () => stepHorizon(-1);
+  $('#hdNext').onclick = () => stepHorizon(1);
+  $('#hdSave').onclick = toggleHorizonSave;
+  $('#hdAsk').onclick = () => { $('#horizonDialog').close(); $('#hAsk').click(); };
+  $('#openHorizonRecords').onclick = () => { renderHorizonDialog(); $('#horizonDialog').showModal(); };
+  renderHorizon(false);
+
+  /* ---- 4 & 5. AI Core & Project Orbit ---- */
+  const coreCv = $('#core'), cx2 = coreCv.getContext('2d'), CS = 800;
+  const ORX = 336, ORY = 300, OCX = 960, OCY = 444;
+  const core = { state: 'idle', hover: false, boost: 0, rot: 0, act: 0, waves: [], think: 0 };
+  const hasConic = typeof cx2.createConicGradient === 'function';
+  let tickRingCache, segRingCache, reactorRingCache, radarCache, coreOuterGlow, coreCenterGlow;
+  function ring(c, r, a0, a1, w, a, col = '95,244,255') {
+    c.strokeStyle = `rgba(${col},${a})`; c.lineWidth = w;
+    c.beginPath(); c.arc(0, 0, r, a0, a1); c.stroke();
+  }
+  function makeLayer(d, draw) {
+    const cv = document.createElement('canvas'); cv.width = cv.height = Math.round(CS * d);
+    const c = cv.getContext('2d'); c.setTransform(d, 0, 0, d, 0, 0); c.translate(CS / 2, CS / 2);
+    draw(c); return cv;
+  }
+  function resizeCore() {
+    const d = Math.min(window.devicePixelRatio || 1, 1.5);
+    coreCv.width = coreCv.height = Math.round(CS * d);
+    cx2.setTransform(d, 0, 0, d, 0, 0);
+    tickRingCache = makeLayer(d, c => {
+      for (let i = 0; i < 180; i++) {
+        const a = i / 180 * TAU, big = i % 15 === 0, L = big ? 13 : i % 5 ? 4 : 8;
+        c.strokeStyle = `rgba(95,244,255,${big ? .86 : .30})`; c.lineWidth = big ? 1.8 : 1;
+        c.beginPath(); c.moveTo(372 * Math.cos(a), 372 * Math.sin(a)); c.lineTo((372 - L) * Math.cos(a), (372 - L) * Math.sin(a)); c.stroke();
+      }
+      c.fillStyle = 'rgba(168,246,255,.65)'; c.font = '10px Consolas,monospace'; c.textAlign = 'center';
+      for (let i = 0; i < 12; i++) { c.save(); c.rotate(i / 12 * TAU); c.fillText(String(i * 30).padStart(3, '0'), 0, -346); c.restore(); }
+      ring(c, 378, 0, TAU, 1, .2);
+    });
+    segRingCache = makeLayer(d, c => {
+      for (let i = 0; i < 48; i++) { const a = i / 48 * TAU; ring(c, 304, a, a + TAU / 48 * .6, 7.5, i % 6 === 0 ? .52 : .14); }
+    });
+    reactorRingCache = makeLayer(d, c => {
+      for (let i = 0; i < 10; i++) {
+        const a = i / 10 * TAU;
+        ring(c, 76, a, a + TAU / 10 * .72, 15, .3);
+        ring(c, 76, a, a + TAU / 10 * .72, 2, .78);
+      }
+      ring(c, 94, 0, TAU, 1.8, .66); ring(c, 56, 0, TAU, 1.5, .86);
+    });
+    radarCache = hasConic ? makeLayer(d, c => {
+      const cg = c.createConicGradient(0, 0, 0);
+      cg.addColorStop(0, 'rgba(95,244,255,.18)'); cg.addColorStop(.08, 'rgba(95,244,255,0)'); cg.addColorStop(1, 'rgba(95,244,255,0)');
+      c.fillStyle = cg; c.beginPath(); c.arc(0, 0, 355, 0, TAU); c.fill();
+    }) : null;
+    coreOuterGlow = cx2.createRadialGradient(0, 0, 40, 0, 0, 380);
+    coreOuterGlow.addColorStop(0, 'rgba(80,220,255,.24)'); coreOuterGlow.addColorStop(.38, 'rgba(26,140,220,.08)'); coreOuterGlow.addColorStop(1, 'rgba(0,0,0,0)');
+    coreCenterGlow = cx2.createRadialGradient(0, 0, 0, 0, 0, 118);
+    coreCenterGlow.addColorStop(0, 'rgba(255,255,255,.94)'); coreCenterGlow.addColorStop(.18, 'rgba(170,250,255,.80)');
+    coreCenterGlow.addColorStop(.45, 'rgba(55,200,255,.28)'); coreCenterGlow.addColorStop(1, 'rgba(0,80,160,0)');
+  }
+  const SPH = Array.from({ length: 280 }, (_, i) => {
+    const y = 1 - (i / 279) * 2, r = Math.sqrt(1 - y * y), th = i * 2.39996;
+    return [Math.cos(th) * r, y, Math.sin(th) * r, Math.random()];
+  });
+  const SPH_COLS = ['rgba(95,244,255,.22)', 'rgba(95,244,255,.42)', 'rgba(95,244,255,.64)', 'rgba(95,244,255,.84)', 'rgba(255,255,255,.8)'];
+
+  function activateCore(labelText) {
+    core.act = 1;
+    for (let i = 0; i < 4; i++) core.waves.push({ r: 90, d: i * .1, life: 1 });
+    $('#flash').animate([{ opacity: 0 }, { opacity: 1, offset: .12 }, { opacity: 0 }], { duration: 900, easing: 'ease-out' });
+    document.body.classList.remove('jolt'); void document.body.offsetWidth; document.body.classList.add('jolt');
+    flashCoreStatus(labelText);
+  }
+
+  let orbitAngle = -Math.PI / 2, orbitVel = .052, anyNodeHover = false;
+  const orbitNodes = PROJECTS.map((proj, i) => {
+    const el = document.createElement('button');
+    el.type = 'button'; el.className = 'proj';
+    el.innerHTML = `<span class="pn">${proj.name}</span><span class="pi">${proj.kind}</span><span class="path">${proj.path}</span>`;
+    const node = { proj, i, x: 0, y: 0, hover: false, el };
+    el.addEventListener('mouseenter', () => { node.hover = true; anyNodeHover = true; });
+    el.addEventListener('mouseleave', () => { node.hover = false; anyNodeHover = orbitNodes.some(n => n.hover); });
+    el.addEventListener('click', () => activateCore(`正在打开 ${proj.name}…`));
+    $('#orbit').appendChild(el);
+    return node;
+  });
+  function updateOrbit(dt) {
+    const targetVel = (state.orbitRotation && !anyNodeHover && state.perfMode !== 'static') ? .052 : 0;
+    orbitVel += (targetVel - orbitVel) * Math.min(1, dt * 8 || 1);
+    orbitAngle += orbitVel * dt;
+    orbitNodes.forEach((n, i) => {
+      const a = orbitAngle + i * (TAU / orbitNodes.length);
+      n.x = OCX + ORX * Math.cos(a); n.y = OCY + ORY * Math.sin(a);
+      n.el.style.transform = `translate3d(${n.x.toFixed(1)}px,${n.y.toFixed(1)}px,0)`;
+    });
+  }
+  function drawCore(t, dt) {
+    if (!tickRingCache) return;
+    const c = cx2;
+    const target = core.state === 'thinking' ? 2.1 : core.hover ? 1 : 0;
+    core.boost += (target - core.boost) * Math.min(1, dt * 3 || 1);
+    core.act = Math.max(0, core.act - dt * .8);
+    const B = core.boost, A = core.act, sp = 1 + B * 1.5 + A * 6;
+    core.rot += dt * sp;
+    const R = core.rot;
+
+    c.save(); c.clearRect(0, 0, CS, CS); c.translate(CS / 2, CS / 2); c.globalCompositeOperation = 'lighter';
+    const breathe = 1 + Math.sin(t * 2) * .014 + A * .055;
+    c.scale(breathe, breathe);
+    c.globalAlpha = clamp(.72 + B * .15 + A * .45, 0, 1);
+    c.fillStyle = coreOuterGlow; c.beginPath(); c.arc(0, 0, 380, 0, TAU); c.fill();
+    c.globalAlpha = 1;
+
+    c.save(); c.setLineDash([2, 8]);
+    c.strokeStyle = anyNodeHover ? 'rgba(95,244,255,.42)' : 'rgba(95,244,255,.18)';
+    c.lineWidth = anyNodeHover ? 1.3 : 1;
+    c.beginPath(); c.ellipse(0, 0, ORX / breathe, ORY / breathe, 0, 0, TAU); c.stroke(); c.restore();
+
+    if (radarCache) { c.save(); c.rotate(R * .48); c.globalAlpha = clamp(.75 + B * .2, 0, 1); c.drawImage(radarCache, -CS / 2, -CS / 2, CS, CS); c.restore(); }
+    c.save(); c.rotate(R * .04); c.drawImage(tickRingCache, -CS / 2, -CS / 2, CS, CS); c.restore();
+    ring(c, 330, 0, TAU, 1, .16);
+    for (let i = 0; i < 4; i++) { const a = R * .28 + i * TAU / 4; ring(c, 330, a, a + .35, 6, .12); ring(c, 330, a, a + .35, 2, .85); }
+    c.save(); c.rotate(-R * .18); c.drawImage(segRingCache, -CS / 2, -CS / 2, CS, CS); c.restore();
+    c.save(); c.rotate(R * .12); c.setLineDash([1, 5]); ring(c, 280, 0, TAU, 2, .42); c.setLineDash([]); c.restore();
+    for (let i = 0; i < 3; i++) {
+      const a = R * (.55 + i * .14) + i * 2.1, len = .88 + Math.sin(t * (1 + i * .4) + i) * .45 + B * .26;
+      ring(c, 254, a, a + len, 11, .08); ring(c, 254, a, a + len, 3.5, .74);
+    }
+    ring(c, 226, 0, TAU, 1, .26);
+    const sr = 160 * (1 + Math.sin(t * 6) * .026 * B + A * .30);
+    const ay = R * .34, ax = .45 + Math.sin(t * .3) * .2;
+    const cyA = Math.cos(ay), syA = Math.sin(ay), cxA = Math.cos(ax), sxA = Math.sin(ax);
+    for (let b = 0; b < 5; b++) {
+      c.fillStyle = SPH_COLS[b];
+      for (const p of SPH) {
+        const x1 = p[0] * cyA - p[2] * syA, z1 = p[0] * syA + p[2] * cyA;
+        const y1 = p[1] * cxA - z1 * sxA, z2 = p[1] * sxA + z1 * cxA;
+        const dep = (1 - z2) * .5;
+        const bk = p[3] > .93 ? 4 : clamp((dep * 4) | 0, 0, 3);
+        if (bk !== b) continue;
+        const k = 600 / (600 + z2 * sr), sz = .8 + dep * 1.7;
+        c.fillRect(x1 * sr * k - sz * .5, y1 * sr * k - sz * .5, sz, sz);
+      }
+    }
+    c.fillStyle = coreCenterGlow; c.beginPath(); c.arc(0, 0, 118, 0, TAU); c.fill();
+    c.save(); c.rotate(R * .85); c.drawImage(reactorRingCache, -CS / 2, -CS / 2, CS, CS); c.restore();
+    c.fillStyle = 'rgba(255,255,255,.92)'; c.beginPath(); c.arc(0, 0, 13 + Math.sin(t * 4) * 1.6 + B * 2.8, 0, TAU); c.fill();
+
+    if (core.state === 'thinking') { core.think += dt; if (core.think > .36) { core.think = 0; core.waves.push({ r: 96, d: 0, life: .72 }); } }
+    for (let i = core.waves.length - 1; i >= 0; i--) {
+      const w = core.waves[i];
+      if (w.d > 0) { w.d -= dt; continue; }
+      w.r += dt * 420; w.life -= dt * .9;
+      if (w.life <= 0 || w.r > 420) { core.waves.splice(i, 1); continue; }
+      ring(c, w.r, 0, TAU, 9 * w.life, w.life * .22, '170,250,255');
+      ring(c, w.r, 0, TAU, 2, w.life * .86, '220,255,255');
+    }
+    c.restore();
+
+    c.save(); c.globalCompositeOperation = 'lighter';
+    for (const p of orbitNodes) {
+      const x = p.x - 560, y = p.y - 44, dx = x - CS / 2, dy = y - CS / 2, L = Math.hypot(dx, dy);
+      const ux = dx / L, uy = dy / L, s0 = 100;
+      c.strokeStyle = p.hover ? 'rgba(130,252,255,.8)' : 'rgba(95,244,255,.14)';
+      c.lineWidth = p.hover ? 1.7 : 1;
+      c.beginPath(); c.moveTo(CS / 2 + ux * s0, CS / 2 + uy * s0); c.lineTo(x - ux * 32, y - uy * 32); c.stroke();
+    }
+    c.restore();
+  }
+  function inCore(e) {
+    const r = coreCv.getBoundingClientRect();
+    const x = (e.clientX - r.left) / r.width * CS - CS / 2, y = (e.clientY - r.top) / r.height * CS - CS / 2;
+    return Math.hypot(x, y) < 250;
+  }
+  coreCv.addEventListener('mousemove', e => { core.hover = inCore(e); coreCv.style.cursor = core.hover ? 'pointer' : 'default'; });
+  coreCv.addEventListener('mouseleave', () => core.hover = false);
+  coreCv.addEventListener('dblclick', e => { if (inCore(e)) activateCore('正在启动 VS Code…'); });
+
+  /* ---- 6. WSL Terminal ---- */
+  function renderTerm() {
+    $('#distroLabel').textContent = state.activeDistro;
+    const html = state.termLines.slice(-7).map(l => `<span class="${l.cls}">${l.text}</span>`).join('\n');
+    $('#termOut').innerHTML = html + `\n<span class="p">scm@${state.activeDistro}:~$ </span><span class="cur"></span>`;
+    $('#distroMenu').innerHTML = DISTROS.map(d =>
+      `<button type="button" class="${d.name === state.activeDistro ? 'active' : ''}" data-d="${d.name}">
+        <span>${d.name}</span><i class="dot ${d.running ? 'run' : ''}"></i>
+      </button>`
+    ).join('');
+    $$('#distroMenu button').forEach(btn => btn.onclick = e => {
+      e.stopPropagation();
+      state.activeDistro = btn.dataset.d;
+      state.termLines.push({ cls: 'ok', text: `→ 已切换并准备启动 ${state.activeDistro}` });
+      $('#distroMenu').hidden = true;
+      $('#distroPill').setAttribute('aria-expanded', 'false');
+      flashHeader('wslFlash', `✓ ${state.activeDistro}`);
+      renderTerm();
+    });
+  }
+  $('#distroPill').onclick = e => {
+    e.stopPropagation();
+    const open = $('#distroMenu').hidden;
+    $('#distroMenu').hidden = !open;
+    $('#distroPill').setAttribute('aria-expanded', String(open));
+  };
+  $('#term').ondblclick = () => {
+    state.termLines.push({ cls: 'ok', text: `→ 启动终端 (${state.activeDistro})` });
+    flashHeader('wslFlash', '✓ 已启动终端');
+    renderTerm();
+  };
+  renderTerm();
+
+  /* ---- 7. News ---- */
+  function renderNews() {
+    const items = [...NEWS_ITEMS, ...NEWS_ITEMS];
+    $('#newsList').innerHTML = items.map(it =>
+      `<li><span class="tt">${it.title}</span><div class="mt"><em>${it.src}</em><span>${it.time}</span></div></li>`
+    ).join('');
+    $('#newsDialogCount').textContent = String(NEWS_ITEMS.length);
+    $('#expandedNewsList').innerHTML = NEWS_ITEMS.map(it =>
+      `<div class="list-row">
+        <div class="l-main">
+          <div class="l-title">${it.title}</div>
+          <div class="l-sub">${it.src} · ${it.time}</div>
+        </div>
+        <div class="l-acts">
+          <button type="button" class="icon-btn bordered open-news-ext" title="浏览器打开" aria-label="浏览器打开">
+            <svg viewBox="0 0 24 24"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+          </button>
+        </div>
+      </div>`
+    ).join('');
+    $$('.open-news-ext').forEach(b => b.onclick = () => flashElement(b, '', 900));
+  }
+  $('#refreshNews').onclick = () => {
+    $('#refreshNews').classList.add('spinning');
+    setTimeout(() => { $('#refreshNews').classList.remove('spinning'); flashHeader('newsFlash', '✓ 已更新'); }, 650);
+  };
+  $('#refreshExpandedNews').onclick = () => {
+    $('#refreshExpandedNews').classList.add('spinning');
+    setTimeout(() => { $('#refreshExpandedNews').classList.remove('spinning'); flashElement($('#refreshExpandedNews'), '', 900); }, 650);
+  };
+  $('#newsOptions').onclick = () => openSettings('feeds');
+  $('#expandNews').onclick = () => $('#newsDialog').showModal();
+  renderNews();
+
+  /* ---- 8. GitHub Trending ---- */
+  function renderRepos() {
+    const list = REPOS[state.period];
+    $('#repos').innerHTML = list.map(r =>
+      `<button type="button" class="repo">
+        <span class="n"><s>${r.owner} / </s>${r.name}</span>
+        <span class="st">★ ${r.stars}</span>
+        <span class="ds">${r.desc}</span>
+        <span class="lg" style="--lc:${r.lc}">${r.lang}</span>
+        <div class="bar"><div style="width:${r.pct}%"></div></div>
+      </button>`
+    ).join('');
+    renderExpandedRepos();
+  }
+  function renderExpandedRepos() {
+    const lang = $('#trendLangFilter').value;
+    const list = REPOS[state.period].filter(r => lang === 'all' || r.lang === lang);
+    $('#expandedTrendList').innerHTML = list.map(r =>
+      `<div class="list-row">
+        <div class="l-main">
+          <div class="l-title num">${r.owner} / <strong>${r.name}</strong> · ★ ${r.stars}</div>
+          <div class="l-sub">${state.translatedRepos ? r.desc : r.descEn} · ${r.lang}</div>
+        </div>
+        <div class="l-acts">
+          <button type="button" class="icon-btn bordered" title="打开仓库" aria-label="打开仓库">
+            <svg viewBox="0 0 24 24"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+          </button>
+        </div>
+      </div>`
+    ).join('');
+  }
+  function setPeriod(p) {
+    state.period = p;
+    $$('#ghPeriodPills button').forEach(b => b.classList.toggle('active', b.dataset.period === p));
+    $$('#trendPeriodBlade button, #trendDialogBlade button').forEach(b => b.classList.toggle('active', b.dataset.val === p));
+    renderRepos();
+  }
+  $$('#ghPeriodPills button').forEach(b => b.onclick = () => setPeriod(b.dataset.period));
+  $$('#trendDialogBlade button').forEach(b => b.onclick = () => setPeriod(b.dataset.val));
+  $('#trendLangFilter').onchange = renderExpandedRepos;
+  $('#trendRefresh').onclick = () => {
+    $('#trendRefresh').classList.add('spinning');
+    setTimeout(() => $('#trendRefresh').classList.remove('spinning'), 650);
+  };
+  $('#reloadTrendDialog').onclick = () => {
+    $('#reloadTrendDialog').classList.add('spinning');
+    setTimeout(() => { $('#reloadTrendDialog').classList.remove('spinning'); flashElement($('#reloadTrendDialog'), '', 900); }, 650);
+  };
+  $('#translateReposBtn').onclick = () => {
+    state.translatedRepos = !state.translatedRepos;
+    renderExpandedRepos();
+    flashElement($('#translateReposBtn'), state.translatedRepos ? '✓ 已译为中文' : '已切换原文', 1200);
+  };
+  $('#trendExpand').onclick = () => $('#trendDialog').showModal();
+  renderRepos();
+
+  /* ---- Projects Dialog ---- */
+  function renderProjectsDialog() {
+    $('#projectCount').textContent = String(PROJECTS.length);
+    $('#projectList').innerHTML = PROJECTS.map((p, idx) =>
+      `<div class="list-row">
+        <div class="l-main">
+          <div class="l-title">${p.name}</div>
+          <div class="l-sub">${p.path}</div>
+        </div>
+        <div class="l-acts">
+          <button type="button" class="icon-btn bordered open-proj-btn" data-name="${p.name}" title="在 VS Code 中打开" aria-label="打开项目">
+            <svg viewBox="0 0 24 24"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+          </button>
+          <button type="button" class="icon-btn bordered danger rm-proj-btn" data-idx="${idx}" title="移除" aria-label="移除项目">
+            <svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
+          </button>
+        </div>
+      </div>`
+    ).join('');
+    $$('.open-proj-btn').forEach(b => b.onclick = () => {
+      $('#projectDialog').close();
+      activateCore(`正在打开 ${b.dataset.name}…`);
+    });
+    $$('.rm-proj-btn').forEach(b => b.onclick = () => {
+      b.closest('.list-row').remove();
+    });
+  }
+  $('#allProjects').onclick = () => { renderProjectsDialog(); $('#projectDialog').showModal(); };
+  $('#addProject').onclick = () => activateCore('等待选择项目目录…');
+  $('#dialogAddProject').onclick = () => flashElement($('#dialogAddProject'), '✓ 目录选择器已触发', 1200);
+
+  /* ---- 9. Command Dock & Chat Drawer ---- */
+  function syncModelSelectors() {
+    const active = MODELS.find(m => m.id === state.activeModelId) || MODELS[0];
+    $('#dockModelLabel').textContent = active.name;
+    $('#cmdIn').placeholder = `向 ${active.name} 提问…`;
+    $('#dockModelPop').innerHTML = MODELS.map(m =>
+      `<button type="button" class="${m.id === active.id ? 'active' : ''}" data-id="${m.id}">
+        <span>${m.name}</span><small>${m.model}</small>
+      </button>`
+    ).join('');
+    $$('#dockModelPop button').forEach(b => b.onclick = () => {
+      state.activeModelId = b.dataset.id;
+      $('#dockModelPop').hidden = true;
+      $('#dockModelPill').setAttribute('aria-expanded', 'false');
+      syncModelSelectors();
+      $('#dockModelPill').classList.add('pulse');
+      setTimeout(() => $('#dockModelPill').classList.remove('pulse'), 550);
+    });
+    const opts = MODELS.map(m => `<option value="${m.id}" ${m.id === active.id ? 'selected' : ''}>${m.name} (${m.model})</option>`).join('');
+    ['chatModel', 'newsModelSelect', 'trendModelSelect', 'horizonModelSelect'].forEach(id => {
+      const sel = $('#' + id);
+      if (sel) sel.innerHTML = opts;
+    });
+  }
+  $('#dockModelPill').onclick = e => {
+    e.stopPropagation();
+    const open = $('#dockModelPop').hidden;
+    $('#dockModelPop').hidden = !open;
+    $('#dockModelPill').setAttribute('aria-expanded', String(open));
+  };
+  $('#cmdIn').addEventListener('focus', () => $('#cmd').classList.add('focus'));
+  $('#cmdIn').addEventListener('blur', () => $('#cmd').classList.remove('focus'));
+
+  let replyTimer = 0;
+  function sendPrompt(text) {
+    const q = (text ?? $('#cmdIn').value).trim();
+    if (!q) return;
+    $('#cmdIn').value = '';
+    const active = MODELS.find(m => m.id === state.activeModelId) || MODELS[0];
+    core.state = 'thinking';
+    $('#cmd').classList.add('busy');
+    $('#coreState').textContent = '思考中…';
+    $('#replyModel').textContent = `${active.name} · ${active.model}`;
+    $('#replyBeacon').className = 'beacon busy';
+    $('#replyTxt').textContent = '';
+    $('#reply').classList.add('show');
+
+    const ans = `已收到：「${q}」。\n\n在 JARVIS v3 精简版界面中，所有确认反馈均直接在操作原点完成——例如核心状态条、按钮对勾脉冲或面板标题行瞬态提示，不再弹出遮挡桌面的右下角浮窗。`;
+    let i = 0;
+    clearInterval(replyTimer);
+    replyTimer = setInterval(() => {
+      i += 3;
+      $('#replyTxt').textContent = ans.slice(0, i);
+      if (i >= ans.length) {
+        clearInterval(replyTimer);
+        core.state = 'idle';
+        $('#cmd').classList.remove('busy');
+        $('#coreState').textContent = '待命';
+        $('#replyBeacon').className = 'beacon ok';
+        appendChatLog(q, ans, active);
+      }
+    }, 24);
+  }
+  function appendChatLog(q, a, model) {
+    const log = $('#chatLog');
+    const u = document.createElement('div');
+    u.className = 'msg user';
+    u.innerHTML = `<div class="who">YOU</div><div></div>`;
+    u.lastElementChild.textContent = q;
+    const ai = document.createElement('div');
+    ai.className = 'msg ai';
+    ai.innerHTML = `<div class="who">${model.name} · ${model.model}</div><div></div>`;
+    ai.lastElementChild.textContent = a;
+    log.append(u, ai);
+    log.scrollTop = log.scrollHeight;
+    $('#chatCount').textContent = `${$$('#chatLog .msg').length} 条消息`;
+  }
+  $('#sendChat').onclick = () => sendPrompt();
+  $('#cmdIn').addEventListener('keydown', e => { if (e.key === 'Enter') sendPrompt(); });
+  $('#replyX').onclick = () => $('#reply').classList.remove('show');
+  $('#replyOpenDrawer').onclick = () => { $('#reply').classList.remove('show'); setChatOpen(true); };
+
+  function setChatOpen(open) {
+    $('#chatPanel').classList.toggle('open', open);
+    $('#toggleChat').setAttribute('aria-expanded', String(open));
+  }
+  $('#toggleChat').onclick = () => setChatOpen(!$('#chatPanel').classList.contains('open'));
+  $('#hideChat').onclick = () => setChatOpen(false);
+  $('#newChat').onclick = () => {
+    $('#chatLog').innerHTML = '';
+    $('#chatCount').textContent = '0 条消息';
+    flashElement($('#newChat'), '', 800);
+  };
+  $$('.copy-msg').forEach(b => b.onclick = () => flashElement(b, '', 900));
+  $('#openCloudVault').onclick = () => {
+    flashElement($('#openCloudVault'), '', 700);
+    activateCore('云匣已对齐同套极净视觉');
+  };
+
+  /* ---- SETTINGS CENTER ---- */
+  function openSettings(sec = 'models') {
+    if (!$('#settingsDialog').open) $('#settingsDialog').showModal();
+    switchSettingsSection(sec);
+  }
+  function switchSettingsSection(sec) {
+    $$('#settingsNav button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.section === sec)));
+    $$('.deck-main .pane').forEach(p => { p.hidden = p.id !== 'sec-' + sec; });
+  }
+  $$('#settingsNav button').forEach(b => b.onclick = () => switchSettingsSection(b.dataset.section));
+  $('#openSettings').onclick = () => openSettings('models');
+  $('#closeSettings').onclick = () => $('#settingsDialog').close();
+
+  /* 01 AI Model Section */
+  function renderModelsSettings() {
+    const strip = $('#engineStrip');
+    strip.innerHTML = MODELS.map(m =>
+      `<button type="button" class="engine-card ${m.id === state.editingModelId ? 'active' : ''}" data-id="${m.id}">
+        <span class="e-name">${m.name}</span>
+        <span class="e-model">${m.model}</span>
+      </button>`
+    ).join('') + `<button type="button" class="engine-card add" id="addModelCard">
+      <svg viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>新增配置
+    </button>`;
+    $$('#engineStrip .engine-card[data-id]').forEach(c => c.onclick = () => {
+      state.editingModelId = c.dataset.id;
+      renderModelsSettings();
+    });
+    $('#addModelCard').onclick = () => {
+      const id = 'm' + (MODELS.length + 1);
+      MODELS.push({ id, name: `新配置 ${MODELS.length + 1}`, preset: 'custom', protocol: 'chatCompletions', model: '', url: 'https://api.example.com/v1', key: '' });
+      state.editingModelId = id;
+      renderModelsSettings();
+      syncModelSelectors();
+      $('#aiName').focus();
+    };
+    const m = MODELS.find(x => x.id === state.editingModelId) || MODELS[0];
+    $('#aiName').value = m.name;
+    $('#aiPreset').value = m.preset;
+    $('#aiModel').value = m.model;
+    $('#aiUrl').value = m.url;
+    $('#aiKey').value = m.key;
+    $$('#aiProtocolBlade button').forEach(b => b.classList.toggle('active', b.dataset.val === m.protocol));
+  }
+  $$('#aiProtocolBlade button').forEach(b => b.onclick = () => {
+    $$('#aiProtocolBlade button').forEach(x => x.classList.toggle('active', x === b));
+  });
+  $('#toggleAiKey').onclick = () => {
+    const inp = $('#aiKey');
+    inp.type = inp.type === 'password' ? 'text' : 'password';
+    $('#toggleAiKey').classList.toggle('active', inp.type === 'text');
+  };
+  $('#testAi').onclick = () => {
+    flashInline('aiStatus', '正在探测接口…', '', 0);
+    setTimeout(() => {
+      flashInline('aiStatus', '✓ 连接正常 (186ms)', 'ok', 2500);
+      flashElement($('#testAi'), '✓ 连接正常', 1300);
+    }, 520);
+  };
+  $('#saveAi').onclick = () => {
+    const m = MODELS.find(x => x.id === state.editingModelId);
+    if (m) {
+      m.name = $('#aiName').value.trim() || m.model || '未命名配置';
+      m.preset = $('#aiPreset').value;
+      m.model = $('#aiModel').value.trim() || 'deepseek-flash';
+      m.url = $('#aiUrl').value.trim();
+      m.key = $('#aiKey').value;
+      m.protocol = $('#aiProtocolBlade .active')?.dataset.val || 'chatCompletions';
+      state.activeModelId = m.id;
+    }
+    renderModelsSettings();
+    syncModelSelectors();
+    flashElement($('#saveAi'), '✓ 已保存', 1300);
+    flashSettingsSync('✓ 已保存并启用');
+  };
+  $('#clearAi').onclick = () => {
+    if (MODELS.length <= 1) return flashInline('aiStatus', '至少保留一个模型配置', 'warn', 2000);
+    const idx = MODELS.findIndex(x => x.id === state.editingModelId);
+    if (idx >= 0) MODELS.splice(idx, 1);
+    state.editingModelId = MODELS[0].id;
+    state.activeModelId = MODELS[0].id;
+    renderModelsSettings();
+    syncModelSelectors();
+    flashInline('aiStatus', '已删除配置', 'ok', 1800);
+  };
+
+  /* 02 Feeds Section */
+  function renderFeedsSettings() {
+    $('#feedSources').innerHTML = FEEDS.map((f, i) =>
+      `<li>
+        <input type="checkbox" class="hud-toggle" data-fi="${i}" ${f.enabled ? 'checked' : ''}>
+        <span class="f-name">${f.name}</span>
+        <span class="f-host">${f.host}</span>
+        <button type="button" class="icon-btn danger f-del" data-del="${i}" title="移除订阅源" aria-label="移除订阅源">
+          <svg viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
+        </button>
+      </li>`
+    ).join('');
+    $$('#feedSources input').forEach(inp => inp.onchange = () => { FEEDS[Number(inp.dataset.fi)].enabled = inp.checked; });
+    $$('#feedSources .f-del').forEach(btn => btn.onclick = () => { FEEDS.splice(Number(btn.dataset.del), 1); renderFeedsSettings(); });
+  }
+  $('#addFeedForm').onsubmit = e => {
+    e.preventDefault();
+    const name = $('#feedName').value.trim(), url = $('#feedUrl').value.trim();
+    if (!name || !url) return;
+    let host = url;
+    try { host = new URL(url).hostname; } catch {}
+    FEEDS.push({ id: 'f' + Date.now(), name, host, enabled: true });
+    $('#feedName').value = ''; $('#feedUrl').value = '';
+    renderFeedsSettings();
+    flashInline('feedStatus', '已添加订阅源', 'ok', 1800);
+  };
+  $('#newsAiToggle').onchange = () => { $('#newsModelSelect').disabled = !$('#newsAiToggle').checked; };
+  $('#saveFeeds').onclick = () => { flashElement($('#saveFeeds'), '✓ 已保存', 1300); flashSettingsSync(); };
+  renderFeedsSettings();
+
+  /* 03 Trending Section */
+  $$('#trendPeriodBlade button').forEach(b => b.onclick = () => {
+    setPeriod(b.dataset.val);
+    flashSettingsSync();
+  });
+  $('#trendModelSelect').onchange = () => flashSettingsSync();
+
+  /* 04 Horizon Section */
+  $('#horizonAiToggle').onchange = () => {
+    const on = $('#horizonAiToggle').checked;
+    $('#horizonAiOpts').hidden = !on;
+    $('#horizonModelSelect').disabled = !on;
+  };
+  $('#horizonJob').oninput = () => { $('#horizonWorkFields').hidden = !$('#horizonJob').value.trim(); };
+  $('#clearJobBtn').onclick = () => { $('#horizonJob').value = ''; $('#horizonWorkFields').hidden = true; };
+  $$('#horizonBudgetBlade button').forEach(b => b.onclick = () => $$('#horizonBudgetBlade button').forEach(x => x.classList.toggle('active', x === b)));
+  $$('#horizonModeBlade button').forEach(b => b.onclick = () => $$('#horizonModeBlade button').forEach(x => x.classList.toggle('active', x === b)));
+  $$('#horizonQtyBlade button').forEach(b => b.onclick = () => {
+    $$('#horizonQtyBlade button').forEach(x => x.classList.toggle('active', x === b));
+    $('#horizonQtyText').textContent = `每日 ${b.dataset.val} 张`;
+  });
+  $('#horizonDefaults').onclick = () => {
+    $('#horizonJob').value = ''; $('#horizonWorkFields').hidden = true;
+    flashInline('horizonStatus', '已恢复默认配比', 'ok', 1800);
+  };
+  $('#horizonSave').onclick = () => { flashElement($('#horizonSave'), '✓ 已保存', 1300); flashSettingsSync(); };
+
+  /* 05 Desktop & Performance Section */
+  function applyPerfMode(mode) {
+    state.perfMode = mode;
+    document.body.classList.toggle('hud-eco', mode === 'eco');
+    document.body.classList.toggle('hud-static', mode === 'static');
+    $$('#perfModeCards .perf-card').forEach(c => c.classList.toggle('active', c.dataset.mode === mode));
+    const fpsText = { standard: '30 FPS · CPU 1.4% · 184 MB', eco: '15 FPS · CPU 0.8% · 172 MB', static: '0 FPS · CPU 0.3% · 160 MB' }[mode];
+    $('#diagSummary').textContent = fpsText;
+    if (mode === 'static') { drawBg(animTime, 0); drawCore(animTime, 0); }
+    flashSettingsSync();
+  }
+  $$('#perfModeCards .perf-card').forEach(c => c.onclick = () => applyPerfMode(c.dataset.mode));
+  $$('#uiScaleBlade button').forEach(b => b.onclick = () => {
+    state.uiScale = b.dataset.val;
+    $$('#uiScaleBlade button').forEach(x => x.classList.toggle('active', x === b));
+    fitStage();
+    flashSettingsSync();
+  });
+  $('#prefOrbitRotation').onchange = e => { state.orbitRotation = e.target.checked; flashSettingsSync(); };
+  $('#prefBgEffects').onchange = e => { state.bgEffects = e.target.checked; drawBg(animTime, 0); flashSettingsSync(); };
+  ['prefAutostart', 'prefAutoOcclusion', 'prefHideIcons'].forEach(id => {
+    $('#' + id).onchange = () => flashSettingsSync();
+  });
+  $('#desktopDefaults').onclick = () => {
+    applyPerfMode('standard');
+    state.uiScale = 'auto'; state.orbitRotation = true; state.bgEffects = true;
+    $('#prefOrbitRotation').checked = true; $('#prefBgEffects').checked = true;
+    $$('#uiScaleBlade button').forEach(x => x.classList.toggle('active', x.dataset.val === 'auto'));
+    fitStage();
+    flashSettingsSync('✓ 已恢复默认');
+  };
+  $('#copyPerfReport').onclick = () => flashElement($('#copyPerfReport'), '', 1100);
+
+  /* Dialog close helpers & outside clicks */
+  $$('[data-close]').forEach(b => b.onclick = () => $('#' + b.dataset.close).close());
+  document.addEventListener('click', e => {
+    if (!e.target.closest('#distroPill') && !e.target.closest('#distroMenu')) {
+      $('#distroMenu').hidden = true; $('#distroPill').setAttribute('aria-expanded', 'false');
+    }
+    if (!e.target.closest('#dockModelPill') && !e.target.closest('#dockModelPop')) {
+      $('#dockModelPop').hidden = true; $('#dockModelPill').setAttribute('aria-expanded', 'false');
+    }
+  });
+
+  /* ---- Prototype Review Bar Controller ---- */
+  function closeAllDialogs() {
+    $$('dialog[open]').forEach(d => d.close());
+    setChatOpen(false);
+  }
+  $$('.proto-btn[data-jump]').forEach(b => b.onclick = () => {
+    $$('.proto-btn[data-jump]').forEach(x => x.classList.toggle('on', x === b));
+    const target = b.dataset.jump;
+    closeAllDialogs();
+    if (target === 'desktop') return;
+    if (target.startsWith('settings:')) return openSettings(target.split(':')[1]);
+    if (target === 'chat') return setChatOpen(true);
+    if (target === 'horizon') { renderHorizonDialog(); return $('#horizonDialog').showModal(); }
+    if (target === 'news') return $('#newsDialog').showModal();
+    if (target === 'trending') return $('#trendDialog').showModal();
+    if (target === 'projects') { renderProjectsDialog(); return $('#projectDialog').showModal(); }
+  });
+  $('#toggleProtoBar').onclick = () => {
+    const bar = $('#protoBar');
+    const col = bar.classList.toggle('collapsed');
+    $('#toggleProtoBar').textContent = col ? '展开评审条' : '收起';
+  };
+
+  /* ---- Init & Frame-Paced Render Loop (30 FPS / 15 FPS / Static) ---- */
+  renderModelsSettings();
+  syncModelSelectors();
+  resizeCore();
+  fitStage();
+  window.addEventListener('resize', fitStage);
+
+  let animTime = 0, lastFrame = performance.now();
+  function frame(now) {
+    requestAnimationFrame(frame);
+    const budget = state.perfMode === 'eco' ? 1000 / 15 : 1000 / 30;
+    const elapsed = now - lastFrame;
+    if (state.perfMode === 'static') {
+      if (elapsed >= 1000) {
+        lastFrame = now;
+        tickClock();
+        updateStats(0.3, animTime += 1);
+      }
+      return;
+    }
+    if (elapsed < budget) return;
+    const dt = Math.min(elapsed / 1000, 0.1);
+    lastFrame = now;
+    animTime += dt;
+    tickClock();
+    updateStats(dt, animTime);
+    updateOrbit(dt);
+    drawBg(animTime, dt);
+    drawCore(animTime, dt);
+  }
+  tickClock();
+  updateStats(0.1, 0);
+  updateOrbit(0);
+  drawBg(0, 0);
+  drawCore(0, 0);
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
