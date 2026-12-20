@@ -276,10 +276,50 @@ async fn translate_batch(
 // One active conversation in the single HUD. Never close a synchronous
 // WinHTTP handle from another thread while a read is in progress.
 static ACTIVE: AtomicU32 = AtomicU32::new(0);
+static NOTES_AI_ACTIVE: AtomicU32 = AtomicU32::new(0);
 
 #[tauri::command]
 pub(crate) fn stop_chat(id: u32) {
     let _ = ACTIVE.compare_exchange(id, 0, Ordering::SeqCst, Ordering::SeqCst);
+}
+
+#[tauri::command]
+pub(crate) fn cloud_notes_ai_stop(id: u32) {
+    let _ = NOTES_AI_ACTIVE.compare_exchange(id, 0, Ordering::SeqCst, Ordering::SeqCst);
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_notes_ai_stream(
+    app: AppHandle,
+    id: u32,
+    settings: Settings,
+    prompt: String,
+    on_text: Channel<String>,
+) -> Result<String, String> {
+    if prompt.trim().is_empty() || prompt.len() > 96_000 {
+        return Err("笔记 AI 请求内容大小无效".into());
+    }
+    let profile = selected_profile(&app, settings)?;
+    NOTES_AI_ACTIVE.store(id, Ordering::SeqCst);
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let start = std::time::Instant::now();
+        request(
+            profile,
+            vec![Message {
+                role: Role::User,
+                content: prompt,
+            }],
+            || NOTES_AI_ACTIVE.load(Ordering::SeqCst) != id || start.elapsed().as_secs() > 120,
+            |text| {
+                on_text
+                    .send(text.to_owned())
+                    .map_err(|_| "笔记窗口已关闭".into())
+            },
+        )
+    })
+    .await;
+    cloud_notes_ai_stop(id);
+    result.map_err(|_| "笔记 AI 请求失败")?
 }
 
 #[tauri::command]

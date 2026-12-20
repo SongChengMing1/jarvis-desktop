@@ -1592,6 +1592,10 @@ async function openCloudVaultWorkbench() {
       .then(({ initCloudVault }) => {
         cloudVaultController = initCloudVault({
           nativeWindows,
+          getModels,
+          onOpenAiSettings: () => {
+            (document.getElementById('openSettings') as HTMLButtonElement | null)?.click();
+          },
           onStatusChange: applyCloudDockBadge,
           onToast: silentNotify,
         });

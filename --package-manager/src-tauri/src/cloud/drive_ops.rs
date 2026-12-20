@@ -384,6 +384,30 @@ fn rename_drive_file(
     Ok(to_drive_item(raw))
 }
 
+fn move_drive_file(
+    access_token: &str,
+    file_id: &str,
+    old_parent_id: &str,
+    new_parent_id: &str,
+) -> Result<DriveFileItem, String> {
+    let safe_id = sanitize_drive_id(file_id)?;
+    let safe_old = sanitize_drive_id(old_parent_id)?;
+    let safe_new = sanitize_drive_id(new_parent_id)?;
+    let url = format!(
+        "https://www.googleapis.com/drive/v3/files/{safe_id}?addParents={safe_new}&removeParents={safe_old}&fields=id,name,mimeType,size,modifiedTime,parents,webViewLink"
+    );
+    let resp = google_http_request(
+        "PATCH",
+        &url,
+        Some(access_token),
+        Some("application/json; charset=utf-8"),
+        Some(b"{}"),
+        15_000,
+    )?;
+    let raw: RawDriveFile = serde_json::from_slice(&resp).map_err(|_| "解析移动响应失败")?;
+    Ok(to_drive_item(raw))
+}
+
 /* =========================================================================
  * 12.2 云端文件（Files）
  * ========================================================================= */
@@ -857,6 +881,38 @@ pub(crate) async fn cloud_notes_save_local(
     cache.upsert_local_draft(&id, &name, parent_id, &content, now_unix_secs())
 }
 
+fn ensure_remote_folder_chain(
+    token: &str,
+    ws: &CloudWorkspaceFolders,
+    cache: &NotesCache,
+    folder_id: Option<&str>,
+) -> Result<String, String> {
+    let Some(fid) = folder_id.filter(|s| !s.trim().is_empty()) else {
+        return Ok(ws.notes_id.clone());
+    };
+    let mut nodes = cache.load_nodes()?;
+    let Some(idx) = nodes.iter().position(|n| n.id == fid && n.is_folder) else {
+        return Ok(fid.to_owned());
+    };
+    if let Some(rid) = nodes[idx].remote_id.clone() {
+        return Ok(rid);
+    }
+    let parent_local = nodes[idx].parent_id.clone();
+    let folder_name = nodes[idx].name.clone();
+    let remote_parent = ensure_remote_folder_chain(token, ws, cache, parent_local.as_deref())?;
+    let new_remote_id = create_drive_folder_raw(token, &folder_name, Some(&remote_parent))?;
+    let meta = fetch_file_meta(token, &new_remote_id)?;
+    nodes = cache.load_nodes()?;
+    if let Some(item) = nodes.iter_mut().find(|n| n.id == fid) {
+        item.remote_id = Some(meta.id.clone());
+        item.sync_state = NoteSyncState::Synced;
+        item.remote_modified_time = meta.modified_time;
+        item.local_updated_at = now_unix_secs();
+    }
+    cache.save_nodes(&nodes)?;
+    Ok(meta.id)
+}
+
 #[tauri::command]
 pub(crate) async fn cloud_notes_sync(
     app: AppHandle,
@@ -943,6 +999,7 @@ pub(crate) async fn cloud_notes_sync(
     let parent_opt = node.parent_id.clone();
     let body_bytes = local_content.as_bytes().to_vec();
     let force_overwrite = mode == "overwrite_remote";
+    let cache_root = cache.root().to_path_buf();
 
     let outcome = with_valid_token_and_workspace(&app, state.inner(), move |token, ws| {
         if let Some(ref rid) = existing_rid
@@ -957,15 +1014,17 @@ pub(crate) async fn cloud_notes_sync(
                 return Ok((None, Some(remote_text)));
             }
         }
-        let target_parent = parent_opt
-            .as_deref()
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or(&ws.notes_id);
+        let target_parent = ensure_remote_folder_chain(
+            token,
+            ws,
+            &NotesCache::new(cache_root),
+            parent_opt.as_deref(),
+        )?;
         let item = upload_bytes_multipart(
             token,
             existing_rid.as_deref(),
             &file_name,
-            Some(target_parent),
+            Some(&target_parent),
             "text/markdown; charset=utf-8",
             &body_bytes,
         )?;
@@ -1014,30 +1073,95 @@ pub(crate) async fn cloud_notes_create_folder(
     let safe_name = sanitize_entry_name(&name, false)?;
     let logical_parent = parent_id.clone().filter(|s| !s.trim().is_empty());
     let cache = notes_cache(&app)?;
-    let created = with_valid_token_and_workspace(&app, state.inner(), move |token, ws| {
-        let parent = parent_id
-            .as_deref()
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or(&ws.notes_id);
-        let id = create_drive_folder_raw(token, &safe_name, Some(parent))?;
+    let cache_root = cache.root().to_path_buf();
+    let safe_name_remote = safe_name.clone();
+    let logical_parent_remote = logical_parent.clone();
+
+    match with_valid_token_and_workspace(&app, state.inner(), move |token, ws| {
+        let parent = ensure_remote_folder_chain(
+            token,
+            ws,
+            &NotesCache::new(cache_root),
+            logical_parent_remote.as_deref(),
+        )?;
+        let id = create_drive_folder_raw(token, &safe_name_remote, Some(&parent))?;
         fetch_file_meta(token, &id)
-    })?;
-    let node = CloudNoteNode {
-        id: created.id.clone(),
-        remote_id: Some(created.id),
-        name: created.name,
-        parent_id: logical_parent,
-        is_folder: true,
-        sync_state: NoteSyncState::Synced,
-        remote_modified_time: created.modified_time,
-        local_updated_at: now_unix_secs(),
-        size: 0,
-    };
-    let mut nodes = cache.load_nodes()?;
-    nodes.push(node.clone());
-    sort_nodes(&mut nodes);
-    cache.save_nodes(&nodes)?;
-    Ok(node)
+    }) {
+        Ok(created) => {
+            let node = CloudNoteNode {
+                id: created.id.clone(),
+                remote_id: Some(created.id),
+                name: created.name,
+                parent_id: logical_parent,
+                is_folder: true,
+                sync_state: NoteSyncState::Synced,
+                remote_modified_time: created.modified_time,
+                local_updated_at: now_unix_secs(),
+                size: 0,
+            };
+            let mut nodes = cache.load_nodes()?;
+            nodes.push(node.clone());
+            sort_nodes(&mut nodes);
+            cache.save_nodes(&nodes)?;
+            Ok(node)
+        }
+        Err(_) => {
+            let draft_id = format!("dir-draft-{}", now_unix_millis());
+            cache.upsert_local_folder(&draft_id, &safe_name, logical_parent, now_unix_secs())
+        }
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_notes_move(
+    app: AppHandle,
+    state: State<'_, CloudState>,
+    item_id: String,
+    target_parent_id: Option<String>,
+) -> Result<CloudNoteNode, String> {
+    let safe_id = sanitize_note_id(&item_id)?;
+    let cache = notes_cache(&app)?;
+    let before = cache.load_nodes()?;
+    let existing = before
+        .iter()
+        .find(|n| n.id == safe_id)
+        .ok_or("找不到指定笔记或目录")?
+        .clone();
+    let old_parent_local = existing.parent_id.clone();
+    let mut updated = cache.move_node(&safe_id, target_parent_id.clone(), now_unix_secs())?;
+
+    if let Some(rid) = existing.remote_id.clone() {
+        let cache_root = cache.root().to_path_buf();
+        let target_opt = updated.parent_id.clone();
+        let old_opt = old_parent_local;
+        if let Ok(meta) = with_valid_token_and_workspace(&app, state.inner(), move |token, ws| {
+            let local_cache = NotesCache::new(cache_root);
+            let old_remote = match old_opt.as_deref() {
+                Some(pid) => local_cache
+                    .load_nodes()?
+                    .into_iter()
+                    .find(|n| n.id == pid)
+                    .and_then(|n| n.remote_id)
+                    .unwrap_or_else(|| ws.notes_id.clone()),
+                None => ws.notes_id.clone(),
+            };
+            let new_remote =
+                ensure_remote_folder_chain(token, ws, &local_cache, target_opt.as_deref())?;
+            if old_remote == new_remote {
+                return fetch_file_meta(token, &rid);
+            }
+            move_drive_file(token, &rid, &old_remote, &new_remote)
+        }) {
+            let mut nodes = cache.load_nodes()?;
+            if let Some(item) = nodes.iter_mut().find(|n| n.id == safe_id) {
+                item.remote_modified_time = meta.modified_time;
+                item.sync_state = NoteSyncState::Synced;
+                updated = item.clone();
+            }
+            cache.save_nodes(&nodes)?;
+        }
+    }
+    Ok(updated)
 }
 
 #[tauri::command]
@@ -1058,11 +1182,20 @@ pub(crate) async fn cloud_notes_rename(
     let safe_name = sanitize_entry_name(&new_name, !is_folder)?;
     if let Some(rid) = nodes[idx].remote_id.clone() {
         let rename_name = safe_name.clone();
-        let meta = with_valid_token_and_workspace(&app, state.inner(), move |token, _ws| {
+        match with_valid_token_and_workspace(&app, state.inner(), move |token, _ws| {
             rename_drive_file(token, &rid, &rename_name)
-        })?;
-        nodes[idx].name = meta.name;
-        nodes[idx].remote_modified_time = meta.modified_time;
+        }) {
+            Ok(meta) => {
+                nodes[idx].name = meta.name;
+                nodes[idx].remote_modified_time = meta.modified_time;
+            }
+            Err(_) => {
+                nodes[idx].name = safe_name;
+                if nodes[idx].sync_state == NoteSyncState::Synced {
+                    nodes[idx].sync_state = NoteSyncState::Dirty;
+                }
+            }
+        }
     } else {
         nodes[idx].name = safe_name;
     }
@@ -1160,18 +1293,14 @@ pub(crate) async fn cloud_notes_trash(
 ) -> Result<(), String> {
     let safe_id = sanitize_note_id(&item_id)?;
     let cache = notes_cache(&app)?;
-    let mut nodes = cache.load_nodes()?;
-    if let Some(pos) = nodes.iter().position(|n| n.id == safe_id) {
-        let node = nodes.remove(pos);
+    let nodes = cache.load_nodes()?;
+    if let Some(node) = nodes.into_iter().find(|n| n.id == safe_id) {
         if let Some(rid) = node.remote_id {
             let _ = with_valid_token_and_workspace(&app, state.inner(), move |token, _ws| {
                 trash_drive_file(token, &rid)
             })?;
         }
-        if !node.is_folder {
-            cache.remove_content(&safe_id);
-        }
-        cache.save_nodes(&nodes)?;
+        let _ = cache.remove_subtree(&safe_id)?;
     }
     Ok(())
 }

@@ -1,19 +1,37 @@
 import { invoke } from '@tauri-apps/api/core';
+import { openUrl } from '@tauri-apps/plugin-opener';
+import type { Settings } from './chat.ts';
+import {
+  AI_MODEL_PREF_KEY,
+  buildLineDiff,
+  extractAiSuggestions,
+  PREVIEW_AI_MODELS,
+  startNotesAiStream,
+  stripOuterMarkdownFence,
+  type ActiveAiStreamHandle,
+  type NotesAiAction,
+  type NotesAiProposal,
+  type NotesAiSelection,
+} from './cloudNotesAi.ts';
+import {
+  buildVaultAiContext,
+  buildVaultIndex,
+  noteTitleFromName,
+  parseFrontmatter,
+  rewriteWikilinksOnRename,
+  searchVault,
+  setFrontmatterTags,
+  toggleTaskLine,
+  type CloudNoteNode,
+  type NoteSyncState,
+  type VaultKnowledgeIndex,
+} from './cloudNotesIndex.ts';
 
-type NoteSyncState = 'synced' | 'dirty' | 'offline_draft' | 'conflict';
-type NoteViewMode = 'split' | 'edit' | 'preview';
+export type { CloudNoteNode, NoteSyncState };
 
-export interface CloudNoteNode {
-  id: string;
-  remoteId: string | null;
-  name: string;
-  parentId: string | null;
-  isFolder: boolean;
-  syncState: NoteSyncState;
-  remoteModifiedTime: string | null;
-  localUpdatedAt: number;
-  size: number;
-}
+type NoteViewMode = 'preview' | 'edit' | 'split';
+type RailMode = 'tree' | 'search' | 'tags';
+type DrawerTab = 'outline' | 'links' | 'ai';
 
 interface CloudNotesTree {
   nodes: CloudNoteNode[];
@@ -31,6 +49,9 @@ export interface CloudNotesOptions {
   container: HTMLElement;
   nativeWindows: boolean;
   isConnected: () => boolean;
+  getModels?: () => Settings[];
+  onOpenAiSettings?: () => void;
+  onToggleFocusWide?: () => boolean;
   onCountChange?: (count: number) => void;
   onToast?: (message: string, title?: string) => void;
 }
@@ -40,35 +61,73 @@ export interface CloudNotesController {
   dispose(): void;
 }
 
-type MarkdownMod = typeof import('./markdown');
-let markdownMod: MarkdownMod | null = null;
-let markdownPromise: Promise<MarkdownMod> | null = null;
+type NoteMarkdownMod = typeof import('./noteMarkdown');
+let noteMdMod: NoteMarkdownMod | null = null;
+let noteMdPromise: Promise<NoteMarkdownMod> | null = null;
 let katexCssLoaded = false;
 
-function loadMarkdown(): Promise<MarkdownMod> {
-  if (markdownMod) return Promise.resolve(markdownMod);
+function loadNoteMarkdown(): Promise<NoteMarkdownMod> {
+  if (noteMdMod) return Promise.resolve(noteMdMod);
   if (!katexCssLoaded && (import.meta as { env?: unknown }).env) {
     katexCssLoaded = true;
     void import('katex/dist/katex.min.css');
   }
-  markdownPromise ??= import('./markdown.ts').then(mod => {
-    markdownMod = mod;
+  noteMdPromise ??= import('./noteMarkdown.ts').then(mod => {
+    noteMdMod = mod;
     return mod;
   });
-  return markdownPromise;
+  return noteMdPromise;
 }
 
 const PREVIEW_NOTES_KEY = 'jarvis.cloudVault.notes.preview.v1';
+const UI_STATE_KEY = 'jarvis.cloudVault.notes.ui.v1';
 
 interface PreviewNotesStore {
   nodes: CloudNoteNode[];
   contents: Record<string, string>;
 }
 
+interface PersistedUiState {
+  openTabs?: string[];
+  activeId?: string | null;
+  collapsedDirs?: string[];
+  viewMode?: NoteViewMode;
+  railCollapsed?: boolean;
+}
+
 function defaultPreviewNotes(): PreviewNotesStore {
   const now = Math.floor(Date.now() / 1000);
-  const sample1 = `# 云匣架构速记\n\n支持标准 Markdown、KaTeX 公式与代码高亮，亦可点击上方上传图标直接导入本地 \`.md\` 文档。\n\n$$H(X) = -\\sum_{i=1}^{n} p(x_i) \\log_2 p(x_i)$$\n\n\`\`\`rust\nlet key = derive_key(master_password, &kdf)?;\n\`\`\`\n`;
-  const sample2 = `# 待办清单\n\n- 浏览云端文件\n- 整理 Markdown 笔记\n`;
+  const arch = `---
+tags: [架构, 云匣]
+aliases: [CloudVault架构]
+---
+## 核心边界
+
+云匣将云盘工作区隔离在专属目录，采用本地缓存优先、显式同步策略，支持标准 Markdown、KaTeX 公式与代码高亮。详见 [[离线灵感草稿]]。
+
+$$H(X) = -\\sum_{i=1}^{n} p(x_i) \\log_2 p(x_i)$$
+
+> [!TIP] 格式互通
+> 所有笔记均为标准 \`.md\` 文件，支持 \`[[双链]]\`、\`#标签\` 与 Frontmatter 属性头。
+
+## 同步待办
+
+- [x] 本地离线缓存与知识网络索引
+- [ ] 在右侧 **AI 助手** 中体验「整理并关联」
+
+\`\`\`rust
+let key = derive_key(master_password, &kdf)?;
+\`\`\`
+`;
+  const draft = `---
+tags: [灵感, 待办]
+---
+## 离线随记
+
+- [x] 浏览云端文件
+- [ ] 整理 Markdown 笔记并关联 [[云匣架构速记]]
+- [ ] 在编辑态输入 \`[[\` 或 \`#\` 体验行内知识补全
+`;
   return {
     nodes: [
       {
@@ -91,7 +150,7 @@ function defaultPreviewNotes(): PreviewNotesStore {
         syncState: 'synced',
         remoteModifiedTime: new Date().toISOString(),
         localUpdatedAt: now,
-        size: sample1.length,
+        size: arch.length,
       },
       {
         id: 'pn-todo',
@@ -102,12 +161,12 @@ function defaultPreviewNotes(): PreviewNotesStore {
         syncState: 'offline_draft',
         remoteModifiedTime: null,
         localUpdatedAt: now,
-        size: sample2.length,
+        size: draft.length,
       },
     ],
     contents: {
-      'pn-arch': sample1,
-      'pn-todo': sample2,
+      'pn-arch': arch,
+      'pn-todo': draft,
     },
   };
 }
@@ -132,47 +191,383 @@ function savePreviewNotes(store: PreviewNotesStore) {
   }
 }
 
-function syncLabel(state: NoteSyncState): { text: string; cls: string } {
-  switch (state) {
-    case 'synced':
-      return { text: '已同步', cls: 'ok' };
-    case 'dirty':
-      return { text: '待同步', cls: 'warn' };
-    case 'offline_draft':
-      return { text: '离线草稿', cls: 'draft' };
-    case 'conflict':
-      return { text: '版本冲突', cls: 'err' };
+function loadUiState(): PersistedUiState {
+  try {
+    const raw = localStorage.getItem(UI_STATE_KEY);
+    if (!raw) return {};
+    return JSON.parse(raw) as PersistedUiState;
+  } catch {
+    return {};
   }
 }
 
-export function initCloudNotes(options: CloudNotesOptions): CloudNotesController {
-  const { container, nativeWindows, isConnected, onCountChange, onToast } = options;
+function saveUiState(state: PersistedUiState) {
+  try {
+    localStorage.setItem(UI_STATE_KEY, JSON.stringify(state));
+  } catch {
+    // Ignore storage error.
+  }
+}
 
+function syncDotClass(state: NoteSyncState): string {
+  switch (state) {
+    case 'synced':
+      return 'ok';
+    case 'dirty':
+      return 'warn';
+    case 'offline_draft':
+      return 'draft';
+    case 'conflict':
+      return 'err';
+  }
+}
+
+function modelDisplayName(m: Settings): string {
+  return m.name.trim() || m.model;
+}
+
+interface AutocompleteState {
+  type: 'link' | 'tag';
+  start: number;
+  items: { label: string; insert: string; meta: string }[];
+  index: number;
+}
+
+export function initCloudNotes(options: CloudNotesOptions): CloudNotesController {
+  const {
+    container,
+    nativeWindows,
+    isConnected,
+    getModels = () => [],
+    onOpenAiSettings,
+    onToggleFocusWide,
+    onCountChange,
+    onToast,
+  } = options;
+
+  const savedUi = loadUiState();
   let nodes: CloudNoteNode[] = [];
+  const contentsMap: Record<string, string> = {};
+  let vaultIndex: VaultKnowledgeIndex = buildVaultIndex([], {});
+
+  let openTabs: string[] = Array.isArray(savedUi.openTabs) ? savedUi.openTabs : [];
   let activeNote: CloudNoteNode | null = null;
-  let activeContent = '';
+  let activeConflictRemote: string | null = null;
+  let conflictDiffOpen = false;
+  let history: string[] = [];
+  let histIdx = -1;
+
   let selectedFolderId: string | null = null;
-  let viewMode: NoteViewMode = 'split';
+  let collapsedDirs = new Set<string>(Array.isArray(savedUi.collapsedDirs) ? savedUi.collapsedDirs : []);
+  let railCollapsed = Boolean(savedUi.railCollapsed);
+  let railMode: RailMode = 'tree';
+  let activeTagFilter: string | null = null;
   let searchQuery = '';
+
+  let viewMode: NoteViewMode =
+    savedUi.viewMode === 'edit' || savedUi.viewMode === 'split' || savedUi.viewMode === 'preview'
+      ? savedUi.viewMode
+      : 'preview';
+  let drawerOpen = false;
+  let drawerTab: DrawerTab = 'outline';
+
   let autosaveTimer: number | null = null;
   let renderSeq = 0;
+  let hydrateSeq = 0;
+  let disposed = false;
+
+  // AI Copilot state
+  let selectedModelId = (() => {
+    try {
+      return localStorage.getItem(AI_MODEL_PREF_KEY) ?? '';
+    } catch {
+      return '';
+    }
+  })();
+  let includeNeighborNotes = false;
+  let aiStreaming = false;
+  let activeAiStream: ActiveAiStreamHandle | null = null;
+  let aiProposal: NotesAiProposal | null = null;
+  let aiPromptDraft = '';
+  let aiUndoSnap: { noteId: string; content: string; label: string } | null = null;
+  let editorSel: NotesAiSelection = { start: 0, end: 0, text: '' };
+  let acState: AutocompleteState | null = null;
+  let suppressNextTreeClick = false;
+  let cancelPointerDrag: (() => void) | null = null;
+
+  const canDropIntoFolder = (sourceId: string, targetFolderId: string | null): boolean => {
+    const source = nodes.find(n => n.id === sourceId);
+    if (!source) return false;
+    if (source.id === targetFolderId) return false;
+    if (source.parentId === targetFolderId) return false;
+    if (source.isFolder && targetFolderId !== null) {
+      let cur: string | null = targetFolderId;
+      let guard = 0;
+      while (cur && guard < 32) {
+        if (cur === source.id) return false;
+        cur = nodes.find(n => n.id === cur)?.parentId ?? null;
+        guard++;
+      }
+    }
+    return true;
+  };
+
+  const clearDragVisuals = () => {
+    shell.classList.remove('cnDragging');
+    railBody.classList.remove('drag-over', 'internal-drag');
+    for (const el of railBody.querySelectorAll('.dragging, .drop-target')) {
+      el.classList.remove('dragging', 'drop-target');
+    }
+    const rootZone = railBody.querySelector<HTMLElement>('.cnRootDropZone');
+    if (rootZone) {
+      rootZone.hidden = true;
+      rootZone.classList.remove('drop-target');
+    }
+    shell.querySelector('.cnDragGhost')?.remove();
+  };
+
+  // Pointer-based internal tree drag-and-drop (works reliably in Windows WebView2
+  // even when Tauri's native OS dragDropEnabled intercepts HTML5 drop events).
+  const beginTreePointerDrag = (e: PointerEvent, node: CloudNoteNode, sourceRow: HTMLElement) => {
+    if (e.button !== 0) return;
+    if ((e.target as HTMLElement | null)?.closest('.cnRowActs')) return;
+    cancelPointerDrag?.();
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const label = node.isFolder ? node.name : noteTitleFromName(node.name);
+    let active = false;
+    let ghost: HTMLDivElement | null = null;
+    let dropTarget: { valid: boolean; parentId: string | null } = { valid: false, parentId: null };
+
+    const positionGhost = (clientX: number, clientY: number) => {
+      if (!ghost) return;
+      const rect = shell.getBoundingClientRect();
+      const scaleX = shell.offsetWidth > 0 ? rect.width / shell.offsetWidth : 1;
+      const scaleY = shell.offsetHeight > 0 ? rect.height / shell.offsetHeight : 1;
+      const x = (clientX - rect.left) / scaleX + 12;
+      const y = (clientY - rect.top) / scaleY + 10;
+      ghost.style.transform = `translate3d(${Math.round(x)}px, ${Math.round(y)}px, 0)`;
+    };
+
+    const clearHoverTargets = () => {
+      railBody.classList.remove('drag-over');
+      for (const el of railBody.querySelectorAll('.drop-target')) {
+        el.classList.remove('drop-target');
+      }
+    };
+
+    const updateHoverTarget = (clientX: number, clientY: number) => {
+      clearHoverTargets();
+      dropTarget = { valid: false, parentId: null };
+      const hit = document.elementFromPoint(clientX, clientY) as HTMLElement | null;
+      if (!hit) return;
+
+      const rootZone = hit.closest<HTMLElement>('.cnRootDropZone');
+      if (rootZone && canDropIntoFolder(node.id, null)) {
+        rootZone.classList.add('drop-target');
+        dropTarget = { valid: true, parentId: null };
+        return;
+      }
+
+      const targetRow = hit.closest<HTMLElement>('.cnTreeRow[data-node-id]');
+      if (targetRow) {
+        const targetId = targetRow.dataset.nodeId ?? '';
+        const targetNode = nodes.find(n => n.id === targetId);
+        if (targetNode) {
+          const candidateParent = targetNode.isFolder ? targetNode.id : targetNode.parentId;
+          if (canDropIntoFolder(node.id, candidateParent)) {
+            const highlightEl =
+              !targetNode.isFolder && candidateParent
+                ? Array.from(railBody.querySelectorAll<HTMLElement>('.cnTreeRow[data-node-id]')).find(
+                    el => el.dataset.nodeId === candidateParent,
+                  ) ?? targetRow
+                : targetRow;
+            highlightEl.classList.add('drop-target');
+            dropTarget = { valid: true, parentId: candidateParent };
+            return;
+          }
+        }
+      }
+
+      if (hit.closest('.cnTree') && canDropIntoFolder(node.id, null)) {
+        const rz = railBody.querySelector<HTMLElement>('.cnRootDropZone');
+        if (rz && !rz.hidden) rz.classList.add('drop-target');
+        else railBody.classList.add('drag-over');
+        dropTarget = { valid: true, parentId: null };
+      }
+    };
+
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onMove, true);
+      window.removeEventListener('pointerup', onUp, true);
+      window.removeEventListener('pointercancel', onCancel, true);
+      window.removeEventListener('keydown', onEsc, true);
+      cancelPointerDrag = null;
+      clearDragVisuals();
+      ghost = null;
+    };
+
+    const onMove = (ev: PointerEvent) => {
+      if (!active) {
+        if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 6) return;
+        active = true;
+        suppressNextTreeClick = true;
+        shell.classList.add('cnDragging');
+        sourceRow.classList.add('dragging');
+        railBody.classList.add('internal-drag');
+        if (node.parentId !== null) {
+          const rz = railBody.querySelector<HTMLElement>('.cnRootDropZone');
+          if (rz) rz.hidden = false;
+        }
+        ghost = document.createElement('div');
+        ghost.className = 'cnDragGhost';
+        ghost.textContent = label;
+        shell.append(ghost);
+      }
+      ev.preventDefault();
+      positionGhost(ev.clientX, ev.clientY);
+      updateHoverTarget(ev.clientX, ev.clientY);
+    };
+
+    const onUp = (ev: PointerEvent) => {
+      const wasActive = active;
+      if (wasActive) {
+        updateHoverTarget(ev.clientX, ev.clientY);
+      }
+      const chosen = dropTarget;
+      cleanup();
+      if (wasActive) {
+        window.setTimeout(() => {
+          suppressNextTreeClick = false;
+        }, 0);
+        if (chosen.valid) {
+          if (chosen.parentId) {
+            collapsedDirs.delete(chosen.parentId);
+            persistUi();
+          }
+          void handleMoveNode(node, chosen.parentId);
+        }
+      }
+    };
+
+    const onCancel = () => {
+      const wasActive = active;
+      cleanup();
+      if (wasActive) {
+        window.setTimeout(() => {
+          suppressNextTreeClick = false;
+        }, 0);
+      }
+    };
+
+    const onEsc = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        onCancel();
+      }
+    };
+
+    cancelPointerDrag = cleanup;
+    window.addEventListener('pointermove', onMove, true);
+    window.addEventListener('pointerup', onUp, true);
+    window.addEventListener('pointercancel', onCancel, true);
+    window.addEventListener('keydown', onEsc, true);
+  };
+
+  const persistUi = () => {
+    saveUiState({
+      openTabs: openTabs.slice(0, 12),
+      activeId: activeNote?.id ?? null,
+      collapsedDirs: [...collapsedDirs],
+      viewMode,
+      railCollapsed,
+    });
+  };
+
+  const rebuildIndex = () => {
+    vaultIndex = buildVaultIndex(nodes, contentsMap);
+  };
+
+  const availableModels = (): Settings[] => (nativeWindows ? getModels() : PREVIEW_AI_MODELS);
+
+  const resolveSelectedModel = (): Settings | null => {
+    const list = availableModels();
+    if (!list.length) return null;
+    const found = list.find(m => m.id === selectedModelId);
+    if (found) return found;
+    selectedModelId = list[0].id;
+    return list[0];
+  };
 
   container.innerHTML = '';
 
   const shell = document.createElement('div');
   shell.className = 'cnShell';
 
-  // Left rail with 3 unified linear SVG icon buttons
+  /* ---------------- Left Vault Rail (Collapsible · Tree / Search / Tags) ---------------- */
   const rail = document.createElement('aside');
   rail.className = 'cnRail';
 
+  const railHead = document.createElement('div');
+  railHead.className = 'cnRailHead';
+
+  const railTabs = document.createElement('div');
+  railTabs.className = 'cnRailTabs';
+
+  const makeRailTabBtn = (mode: RailMode, title: string, svg: string) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'cnHeadIconBtn';
+    btn.dataset.rail = mode;
+    btn.title = title;
+    btn.setAttribute('aria-label', title);
+    btn.innerHTML = svg;
+    btn.addEventListener('click', () => {
+      railMode = mode;
+      if (mode !== 'tags') activeTagFilter = null;
+      renderRail();
+      if (mode === 'search') searchInput.focus();
+    });
+    return btn;
+  };
+
+  const treeTabBtn = makeRailTabBtn(
+    'tree',
+    '目录树',
+    `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>`,
+  );
+  const searchTabBtn = makeRailTabBtn(
+    'search',
+    '全文搜索',
+    `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>`,
+  );
+  const tagsTabBtn = makeRailTabBtn(
+    'tags',
+    '标签视图',
+    `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9h16"/><path d="M4 15h16"/><path d="M10 3 8 21"/><path d="M16 3l-2 18"/></svg>`,
+  );
+  railTabs.append(treeTabBtn, searchTabBtn, tagsTabBtn);
+
+  const collapseAllBtn = document.createElement('button');
+  collapseAllBtn.type = 'button';
+  collapseAllBtn.className = 'cnHeadIconBtn';
+  collapseAllBtn.title = '全部折叠/展开目录';
+  collapseAllBtn.setAttribute('aria-label', '全部折叠或展开目录');
+  collapseAllBtn.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/></svg>`;
+  collapseAllBtn.addEventListener('click', () => {
+    const dirIds = nodes.filter(n => n.isFolder).map(n => n.id);
+    if (collapsedDirs.size < dirIds.length) collapsedDirs = new Set(dirIds);
+    else collapsedDirs.clear();
+    persistUi();
+    renderRail();
+  });
+
+  railHead.append(railTabs, collapseAllBtn);
+
+  // Tree icon row (3 unified linear SVG icon buttons using .cnIconBtn)
   const railTop = document.createElement('div');
   railTop.className = 'cnRailTop';
-
-  const searchInput = document.createElement('input');
-  searchInput.className = 'hud-input';
-  searchInput.type = 'search';
-  searchInput.placeholder = '搜索笔记…';
 
   const iconRow = document.createElement('div');
   iconRow.className = 'cnIconRow';
@@ -205,137 +600,327 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
   previewMdInput.hidden = true;
 
   iconRow.append(newNoteBtn, uploadMdBtn, newDirBtn);
-  railTop.append(searchInput, iconRow);
+  railTop.append(iconRow);
+
+  const searchBox = document.createElement('div');
+  searchBox.className = 'cnSearchBox';
+  searchBox.hidden = true;
+  const searchInput = document.createElement('input');
+  searchInput.className = 'hud-input';
+  searchInput.type = 'search';
+  searchInput.placeholder = '搜索标题、正文、#标签…';
+  searchBox.append(searchInput);
 
   const sidePrompt = document.createElement('div');
   sidePrompt.className = 'cnSidePrompt';
   sidePrompt.hidden = true;
 
-  const treeList = document.createElement('div');
-  treeList.className = 'cnTree';
-  rail.append(railTop, sidePrompt, treeList, previewMdInput);
+  const railBody = document.createElement('div');
+  railBody.className = 'cnTree';
+  rail.append(railHead, railTop, searchBox, sidePrompt, railBody, previewMdInput);
 
-  // Right stage
+  /* ---------------- Center Stage ---------------- */
   const stage = document.createElement('div');
   stage.className = 'cnStage';
 
+  // Multi-tab strip
+  const tabsBar = document.createElement('div');
+  tabsBar.className = 'cnTabs';
+
+  // Compact toolbar
   const bar = document.createElement('div');
   bar.className = 'cnBar';
 
-  const titleInput = document.createElement('input');
-  titleInput.className = 'cnTitleInput';
-  titleInput.placeholder = '选择或新建一篇笔记';
-  titleInput.disabled = true;
+  const toggleRailBtn = document.createElement('button');
+  toggleRailBtn.type = 'button';
+  toggleRailBtn.className = 'cnHeadIconBtn';
+  toggleRailBtn.title = '折叠/展开目录栏 (Ctrl+\\)';
+  toggleRailBtn.setAttribute('aria-label', '折叠或展开目录栏');
+  toggleRailBtn.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>`;
 
-  const syncPill = document.createElement('span');
-  syncPill.className = 'cnSyncPill';
-  syncPill.hidden = true;
+  const focusWideBtn = document.createElement('button');
+  focusWideBtn.type = 'button';
+  focusWideBtn.className = 'cnHeadIconBtn';
+  focusWideBtn.title = '切换专注宽屏';
+  focusWideBtn.setAttribute('aria-label', '切换专注宽屏');
+  focusWideBtn.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="M21 3l-7 7"/><path d="M3 21l7-7"/></svg>`;
+  if (!onToggleFocusWide) focusWideBtn.hidden = true;
+
+  const histBackBtn = document.createElement('button');
+  histBackBtn.type = 'button';
+  histBackBtn.className = 'cnHeadIconBtn';
+  histBackBtn.title = '后退 (Alt+←)';
+  histBackBtn.setAttribute('aria-label', '后退');
+  histBackBtn.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>`;
+
+  const histFwdBtn = document.createElement('button');
+  histFwdBtn.type = 'button';
+  histFwdBtn.className = 'cnHeadIconBtn';
+  histFwdBtn.title = '前进 (Alt+→)';
+  histFwdBtn.setAttribute('aria-label', '前进');
+  histFwdBtn.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>`;
+
+  const crumbs = document.createElement('div');
+  crumbs.className = 'cnCrumbs';
 
   const modeSeg = document.createElement('div');
   modeSeg.className = 'seg-blade cnModeBlade';
   for (const [val, label] of [
+    ['preview', '阅读'],
     ['edit', '编辑'],
     ['split', '分栏'],
-    ['preview', '阅读'],
   ] as [NoteViewMode, string][]) {
     const b = document.createElement('button');
     b.type = 'button';
     b.dataset.mode = val;
     b.textContent = label;
     if (val === viewMode) b.classList.add('active');
-    b.addEventListener('click', () => {
-      viewMode = val;
-      for (const el of modeSeg.querySelectorAll('button')) {
-        el.classList.toggle('active', el.dataset.mode === viewMode);
-      }
-      applyViewMode();
-    });
+    b.addEventListener('click', () => setViewMode(val));
     modeSeg.append(b);
   }
 
+  const sep1 = document.createElement('span');
+  sep1.className = 'cnBarSep';
+
   const syncBtn = document.createElement('button');
   syncBtn.type = 'button';
-  syncBtn.className = 'h-btn primary';
-  syncBtn.textContent = '同步';
-  syncBtn.disabled = true;
+  syncBtn.className = 'cnHeadIconBtn cnSyncIconBtn';
+  syncBtn.title = '同步笔记 (Ctrl+S)';
+  syncBtn.setAttribute('aria-label', '同步笔记');
+  syncBtn.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg><span class="cnBadgeNum" hidden>0</span>`;
+  const dirtyBadge = syncBtn.querySelector('.cnBadgeNum') as HTMLSpanElement;
 
-  bar.append(titleInput, syncPill, modeSeg, syncBtn);
+  const sep2 = document.createElement('span');
+  sep2.className = 'cnBarSep';
 
+  const makeDrawerToggleBtn = (tab: DrawerTab, title: string, svg: string, primary = false) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = primary ? 'cnHeadIconBtn primary' : 'cnHeadIconBtn';
+    btn.dataset.drawer = tab;
+    btn.title = title;
+    btn.setAttribute('aria-label', title);
+    btn.innerHTML = svg;
+    btn.addEventListener('click', () => {
+      if (drawerOpen && drawerTab === tab) drawerOpen = false;
+      else {
+        drawerOpen = true;
+        drawerTab = tab;
+      }
+      renderBarState();
+      renderDrawer();
+    });
+    return btn;
+  };
+
+  const outlineBtn = makeDrawerToggleBtn(
+    'outline',
+    '文档大纲',
+    `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M3 6h.01"/><path d="M3 12h.01"/><path d="M3 18h.01"/></svg>`,
+  );
+  const linksBtn = makeDrawerToggleBtn(
+    'links',
+    '反向链接与关联',
+    `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>`,
+  );
+  const aiBtn = makeDrawerToggleBtn(
+    'ai',
+    'AI 笔记助手',
+    `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/></svg>`,
+    true,
+  );
+
+  bar.append(
+    toggleRailBtn,
+    focusWideBtn,
+    histBackBtn,
+    histFwdBtn,
+    crumbs,
+    modeSeg,
+    sep1,
+    syncBtn,
+    sep2,
+    outlineBtn,
+    linksBtn,
+    aiBtn,
+  );
+
+  // Conflict banner & side-by-side diff
   const conflictBar = document.createElement('div');
   conflictBar.className = 'cnConflictBar';
   conflictBar.hidden = true;
 
+  const conflictDiff = document.createElement('div');
+  conflictDiff.className = 'cnConflictDiff';
+  conflictDiff.hidden = true;
+
+  // AI Undo bar
+  const aiUndoBar = document.createElement('div');
+  aiUndoBar.className = 'cnUndoBar';
+  aiUndoBar.hidden = true;
+
+  // Inline title + Frontmatter properties
+  const docHead = document.createElement('div');
+  docHead.className = 'cnDocHead';
+
+  const titleInput = document.createElement('input');
+  titleInput.className = 'cnInlineTitle';
+  titleInput.placeholder = '无标题笔记';
+  titleInput.disabled = true;
+
+  const docProps = document.createElement('div');
+  docProps.className = 'cnProps';
+  docHead.append(titleInput, docProps);
+
+  // Work area
   const workArea = document.createElement('div');
-  workArea.className = 'cnWorkArea mode-split';
+  workArea.className = `cnWorkArea mode-${viewMode}`;
+
+  const editorWrap = document.createElement('div');
+  editorWrap.className = 'cnEditorWrap';
 
   const textarea = document.createElement('textarea');
   textarea.className = 'cnTextarea';
-  textarea.placeholder = '在此输入 Markdown…';
+  textarea.placeholder = '输入 Markdown… 支持 [[双链]]、#标签、- [ ] 待办';
   textarea.spellcheck = false;
   textarea.disabled = true;
+
+  const acPop = document.createElement('div');
+  acPop.className = 'cnAcPop';
+  acPop.hidden = true;
+
+  editorWrap.append(textarea, acPop);
 
   const preview = document.createElement('div');
   preview.className = 'cnPreview';
 
-  workArea.append(textarea, preview);
-  stage.append(bar, conflictBar, workArea);
-  shell.append(rail, stage);
+  workArea.append(editorWrap, preview);
+  stage.append(tabsBar, bar, conflictBar, conflictDiff, aiUndoBar, docHead, workArea);
+
+  /* ---------------- Right 3-in-1 Drawer (Outline / Backlinks / AI) ---------------- */
+  const drawer = document.createElement('aside');
+  drawer.className = 'cnDrawer';
+  drawer.hidden = true;
+
+  const drawerHead = document.createElement('div');
+  drawerHead.className = 'cnDrawerHead';
+
+  const drawerTabsWrap = document.createElement('div');
+  drawerTabsWrap.className = 'cnDrawerTabs';
+
+  const drawerTabBtns: Record<DrawerTab, HTMLButtonElement> = {
+    outline: document.createElement('button'),
+    links: document.createElement('button'),
+    ai: document.createElement('button'),
+  };
+  for (const [tab, label] of [
+    ['outline', '大纲'],
+    ['links', '反链'],
+    ['ai', 'AI 助手'],
+  ] as [DrawerTab, string][]) {
+    const b = drawerTabBtns[tab];
+    b.type = 'button';
+    b.className = 'cnDrawerTab';
+    b.textContent = label;
+    b.addEventListener('click', () => {
+      drawerTab = tab;
+      renderBarState();
+      renderDrawer();
+    });
+    drawerTabsWrap.append(b);
+  }
+
+  const closeDrawerBtn = document.createElement('button');
+  closeDrawerBtn.type = 'button';
+  closeDrawerBtn.className = 'cnHeadIconBtn';
+  closeDrawerBtn.title = '收起右侧栏';
+  closeDrawerBtn.setAttribute('aria-label', '收起右侧栏');
+  closeDrawerBtn.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>`;
+  closeDrawerBtn.addEventListener('click', () => {
+    drawerOpen = false;
+    renderBarState();
+    renderDrawer();
+  });
+
+  drawerHead.append(drawerTabsWrap, closeDrawerBtn);
+
+  const drawerBody = document.createElement('div');
+  drawerBody.className = 'cnDrawerBody';
+  drawer.append(drawerHead, drawerBody);
+
+  shell.append(rail, stage, drawer);
   container.append(shell);
 
-  const applyViewMode = () => {
-    workArea.className = `cnWorkArea mode-${viewMode}`;
-    textarea.hidden = viewMode === 'preview';
-    preview.hidden = viewMode === 'edit';
-    if (viewMode !== 'edit') void renderPreview();
+  /* ---------------- View / Render Helpers ---------------- */
+  const setViewMode = (mode: NoteViewMode) => {
+    viewMode = mode;
+    workArea.className = `cnWorkArea mode-${mode}`;
+    editorWrap.hidden = mode === 'preview';
+    preview.hidden = mode === 'edit';
+    for (const el of modeSeg.querySelectorAll('button')) {
+      el.classList.toggle('active', el.dataset.mode === viewMode);
+    }
+    persistUi();
+    if (mode !== 'edit') void renderPreview();
+    if (mode !== 'preview' && activeNote) textarea.focus();
   };
 
   const renderPreview = async () => {
     const seq = ++renderSeq;
     const text = textarea.value;
-    if (!activeNote || !text.trim()) {
+    if (!activeNote) {
+      preview.innerHTML = '<div class="cnEmpty">选择左侧笔记或新建一篇</div>';
+      return;
+    }
+    if (!text.trim()) {
       preview.innerHTML = '';
       return;
     }
     try {
-      const mod = await loadMarkdown();
-      if (seq !== renderSeq) return;
-      preview.replaceChildren(mod.renderMarkdown(text, true));
+      const mod = await loadNoteMarkdown();
+      if (seq !== renderSeq || disposed) return;
+      preview.replaceChildren(mod.renderNoteDocument(text, vaultIndex));
     } catch {
-      if (seq !== renderSeq) return;
+      if (seq !== renderSeq || disposed) return;
       preview.textContent = text;
     }
   };
 
-  const updateHeaderState = () => {
-    if (!activeNote) {
-      titleInput.value = '';
-      titleInput.disabled = true;
-      textarea.value = '';
-      textarea.disabled = true;
-      syncBtn.disabled = true;
-      syncPill.hidden = true;
-      conflictBar.hidden = true;
-      return;
+  const getFolderPath = (parentId: string | null): string[] => {
+    const parts: string[] = [];
+    let cur = parentId;
+    let guard = 0;
+    while (cur && guard < 12) {
+      const folder = nodes.find(n => n.id === cur);
+      if (!folder) break;
+      parts.unshift(folder.name);
+      cur = folder.parentId;
+      guard++;
     }
-    titleInput.disabled = false;
-    textarea.disabled = false;
-    syncBtn.disabled = !isConnected();
-    const label = syncLabel(activeNote.syncState);
-    syncPill.hidden = false;
-    syncPill.textContent = label.text;
-    syncPill.dataset.cls = label.cls;
-    renderConflictBar();
+    return parts;
   };
 
-  const renderConflictBar = () => {
+  const renderConflictArea = () => {
     conflictBar.innerHTML = '';
+    conflictDiff.innerHTML = '';
     if (!activeNote || activeNote.syncState !== 'conflict') {
       conflictBar.hidden = true;
+      conflictDiff.hidden = true;
       return;
     }
     conflictBar.hidden = false;
     const tip = document.createElement('span');
-    tip.textContent = '云端已有新版本：';
+    tip.textContent = '云端存在较新版本';
+    const toggleDiffBtn = document.createElement('button');
+    toggleDiffBtn.type = 'button';
+    toggleDiffBtn.className = 'micro-btn';
+    toggleDiffBtn.textContent = conflictDiffOpen ? '收起差异' : '查看差异';
+    toggleDiffBtn.addEventListener('click', () => {
+      conflictDiffOpen = !conflictDiffOpen;
+      renderConflictArea();
+    });
+    const spacer = document.createElement('span');
+    spacer.className = 'cnSpacer';
     const overwriteBtn = document.createElement('button');
     overwriteBtn.type = 'button';
     overwriteBtn.className = 'micro-btn danger';
@@ -351,10 +936,256 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
     copyBtn.className = 'micro-btn';
     copyBtn.textContent = '另存副本';
     copyBtn.addEventListener('click', () => void handleSync('save_copy'));
-    conflictBar.append(tip, overwriteBtn, useRemoteBtn, copyBtn);
+    conflictBar.append(tip, toggleDiffBtn, spacer, overwriteBtn, useRemoteBtn, copyBtn);
+
+    conflictDiff.hidden = !conflictDiffOpen;
+    if (conflictDiffOpen) {
+      const colLocal = document.createElement('div');
+      colLocal.className = 'cnConflictCol';
+      const hL = document.createElement('h4');
+      hL.textContent = '本地版本';
+      const preL = document.createElement('pre');
+      preL.textContent = textarea.value;
+      colLocal.append(hL, preL);
+
+      const colRemote = document.createElement('div');
+      colRemote.className = 'cnConflictCol';
+      const hR = document.createElement('h4');
+      hR.textContent = '云端版本';
+      const preR = document.createElement('pre');
+      preR.textContent = activeConflictRemote ?? '（暂无云端文本快照，可点击同步重新拉取）';
+      colRemote.append(hR, preR);
+
+      conflictDiff.append(colLocal, colRemote);
+    }
   };
 
-  const promptInline = (placeholder: string, initial: string, okText: string, onOk: (val: string) => void) => {
+  const renderUndoBar = () => {
+    aiUndoBar.innerHTML = '';
+    if (!aiUndoSnap || !activeNote || aiUndoSnap.noteId !== activeNote.id) {
+      aiUndoBar.hidden = true;
+      return;
+    }
+    aiUndoBar.hidden = false;
+    const msg = document.createElement('span');
+    msg.textContent = aiUndoSnap.label;
+    const spacer = document.createElement('span');
+    spacer.className = 'cnSpacer';
+    const undoBtn = document.createElement('button');
+    undoBtn.type = 'button';
+    undoBtn.className = 'micro-btn accent';
+    undoBtn.textContent = '撤回修改';
+    undoBtn.addEventListener('click', () => {
+      if (!aiUndoSnap) return;
+      const snap = aiUndoSnap;
+      aiUndoSnap = null;
+      applyContentMutation(snap.content, true);
+      onToast?.('已撤回 AI 修改', '笔记本');
+    });
+    const dismissBtn = document.createElement('button');
+    dismissBtn.type = 'button';
+    dismissBtn.className = 'micro-btn';
+    dismissBtn.textContent = '隐藏';
+    dismissBtn.addEventListener('click', () => {
+      aiUndoSnap = null;
+      renderUndoBar();
+    });
+    aiUndoBar.append(msg, spacer, undoBtn, dismissBtn);
+  };
+
+  const renderBarState = () => {
+    histBackBtn.disabled = histIdx <= 0;
+    histFwdBtn.disabled = histIdx >= history.length - 1;
+
+    crumbs.innerHTML = '';
+    if (activeNote) {
+      for (const seg of getFolderPath(activeNote.parentId)) {
+        const sp = document.createElement('span');
+        sp.textContent = seg;
+        const slash = document.createElement('span');
+        slash.textContent = '/';
+        crumbs.append(sp, slash);
+      }
+      const cur = document.createElement('span');
+      cur.className = 'cur';
+      cur.textContent = noteTitleFromName(activeNote.name);
+      crumbs.append(cur);
+    }
+
+    const pendingCount = nodes.filter(n => !n.isFolder && n.syncState !== 'synced').length;
+    dirtyBadge.hidden = pendingCount === 0;
+    dirtyBadge.textContent = String(pendingCount);
+    const st: NoteSyncState = activeNote?.syncState ?? 'synced';
+    syncBtn.dataset.state = st;
+    syncBtn.disabled = !activeNote && pendingCount === 0;
+    syncBtn.title = !isConnected()
+      ? '尚未连接云端（改动已本地保存）'
+      : st === 'conflict'
+        ? '存在版本冲突'
+        : pendingCount > 0
+          ? `同步笔记（共 ${pendingCount} 篇待上传，Ctrl+S）`
+          : '已同步（点击检查更新）';
+
+    outlineBtn.classList.toggle('active', drawerOpen && drawerTab === 'outline');
+    linksBtn.classList.toggle('active', drawerOpen && drawerTab === 'links');
+    aiBtn.classList.toggle('active', drawerOpen && drawerTab === 'ai');
+    for (const tab of ['outline', 'links', 'ai'] as DrawerTab[]) {
+      drawerTabBtns[tab].classList.toggle('active', drawerTab === tab);
+    }
+
+    renderConflictArea();
+    renderUndoBar();
+  };
+
+  const renderDocHead = () => {
+    if (!activeNote) {
+      docHead.hidden = true;
+      titleInput.value = '';
+      titleInput.disabled = true;
+      textarea.value = '';
+      textarea.disabled = true;
+      docProps.innerHTML = '';
+      return;
+    }
+    docHead.hidden = false;
+    titleInput.disabled = false;
+    textarea.disabled = false;
+    if (document.activeElement !== titleInput) {
+      titleInput.value = noteTitleFromName(activeNote.name);
+    }
+
+    const raw = textarea.value;
+    const fm = parseFrontmatter(raw);
+    docProps.innerHTML = '';
+    for (const tag of fm.tags) {
+      const chip = document.createElement('span');
+      chip.className = 'cnTagChip';
+      const label = document.createElement('span');
+      label.textContent = `#${tag}`;
+      chip.append(label);
+      chip.addEventListener('click', () => {
+        railCollapsed = false;
+        railMode = 'tags';
+        activeTagFilter = tag;
+        persistUi();
+        renderRail();
+      });
+      const rm = document.createElement('button');
+      rm.type = 'button';
+      rm.className = 'cnTagRm';
+      rm.textContent = '×';
+      rm.title = '移除标签';
+      rm.addEventListener('click', e => {
+        e.stopPropagation();
+        applyContentMutation(setFrontmatterTags(textarea.value, fm.tags.filter(t => t !== tag)), true);
+      });
+      chip.append(rm);
+      docProps.append(chip);
+    }
+
+    const addTagBtn = document.createElement('button');
+    addTagBtn.type = 'button';
+    addTagBtn.className = 'cnTagAddBtn';
+    addTagBtn.textContent = '+ 标签';
+    addTagBtn.addEventListener('click', () => {
+      const inp = document.createElement('input');
+      inp.className = 'cnTagInlineInput';
+      inp.placeholder = '输入标签';
+      let done = false;
+      const commit = () => {
+        if (done) return;
+        done = true;
+        const val = inp.value.trim().replace(/^#+/, '');
+        if (val) applyContentMutation(setFrontmatterTags(textarea.value, [...fm.tags, val]), true);
+        else renderDocHead();
+      };
+      inp.addEventListener('keydown', e => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          commit();
+        } else if (e.key === 'Escape') {
+          done = true;
+          renderDocHead();
+        }
+      });
+      inp.addEventListener('blur', commit);
+      addTagBtn.replaceWith(inp);
+      inp.focus();
+    });
+    docProps.append(addTagBtn);
+  };
+
+  const renderTabs = () => {
+    tabsBar.innerHTML = '';
+    const existingIds = new Set(nodes.filter(n => !n.isFolder).map(n => n.id));
+    openTabs = openTabs.filter(id => existingIds.has(id));
+
+    for (const id of openTabs) {
+      const node = nodes.find(n => n.id === id);
+      if (!node) continue;
+      const tab = document.createElement('div');
+      tab.className = activeNote?.id === id ? 'cnTab active' : 'cnTab';
+      tab.addEventListener('click', () => void openNote(node));
+
+      const name = document.createElement('span');
+      name.className = 'cnTabTitle';
+      name.textContent = noteTitleFromName(node.name);
+      tab.append(name);
+
+      if (node.syncState !== 'synced') {
+        const dot = document.createElement('i');
+        dot.className = `cnDot ${syncDotClass(node.syncState)}`;
+        tab.append(dot);
+      }
+
+      const close = document.createElement('button');
+      close.type = 'button';
+      close.className = 'cnTabClose';
+      close.textContent = '×';
+      close.title = '关闭标签';
+      close.addEventListener('click', e => {
+        e.stopPropagation();
+        openTabs = openTabs.filter(t => t !== id);
+        if (activeNote?.id === id) {
+          const fallbackId = openTabs[openTabs.length - 1];
+          const fallbackNode = fallbackId ? nodes.find(n => n.id === fallbackId) : null;
+          if (fallbackNode) {
+            void openNote(fallbackNode, false);
+          } else {
+            activeNote = null;
+            activeConflictRemote = null;
+            renderAll();
+          }
+        } else {
+          persistUi();
+          renderTabs();
+        }
+      });
+      tab.append(close);
+      tabsBar.append(tab);
+    }
+
+    const addBtn = document.createElement('button');
+    addBtn.type = 'button';
+    addBtn.className = 'cnHeadIconBtn cnTabAdd';
+    addBtn.title = '新建笔记';
+    addBtn.setAttribute('aria-label', '新建笔记');
+    addBtn.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14"/><path d="M5 12h14"/></svg>`;
+    addBtn.addEventListener('click', () => {
+      promptInline('输入笔记标题', '', '新建', name => void handleCreateNote(name));
+    });
+    tabsBar.append(addBtn);
+  };
+
+  const promptInline = (
+    placeholder: string,
+    initial: string,
+    okText: string,
+    onOk: (val: string) => void,
+    customControl?: HTMLElement,
+  ) => {
+    railCollapsed = false;
+    rail.classList.remove('collapsed');
     sidePrompt.innerHTML = '';
     sidePrompt.hidden = false;
     const input = document.createElement('input');
@@ -375,7 +1206,7 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
     };
     const commit = () => {
       const val = input.value.trim();
-      if (!val) return;
+      if (!val && !customControl) return;
       close();
       onOk(val);
     };
@@ -385,80 +1216,810 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
       if (e.key === 'Enter') commit();
       if (e.key === 'Escape') close();
     });
-    sidePrompt.append(input, ok, cancel);
-    input.focus();
-    input.select();
+    if (customControl) {
+      sidePrompt.append(customControl, ok, cancel);
+    } else {
+      sidePrompt.append(input, ok, cancel);
+      input.focus();
+      input.select();
+    }
   };
 
-  const renderTree = () => {
+  const renderRail = () => {
     onCountChange?.(nodes.filter(n => !n.isFolder).length);
-    treeList.innerHTML = '';
-    const q = searchQuery.trim().toLowerCase();
-    const filtered = q ? nodes.filter(n => n.name.toLowerCase().includes(q)) : nodes;
+    rail.classList.toggle('collapsed', railCollapsed);
+    railTop.hidden = railMode !== 'tree';
+    searchBox.hidden = railMode !== 'search';
+    collapseAllBtn.hidden = railMode !== 'tree';
 
-    if (!filtered.length) {
-      const empty = document.createElement('div');
-      empty.className = 'cnEmpty';
-      empty.textContent = '暂无笔记';
-      treeList.append(empty);
+    treeTabBtn.classList.toggle('active', railMode === 'tree');
+    searchTabBtn.classList.toggle('active', railMode === 'search');
+    tagsTabBtn.classList.toggle('active', railMode === 'tags');
+
+    railBody.innerHTML = '';
+
+    if (railMode === 'tree') {
+      if (!nodes.length) {
+        const empty = document.createElement('div');
+        empty.className = 'cnEmpty';
+        empty.textContent = '暂无笔记';
+        railBody.append(empty);
+        return;
+      }
+
+      const appendBranch = (parentId: string | null, depth: number) => {
+        const children = nodes
+          .filter(n => n.parentId === parentId)
+          .sort((a, b) => Number(b.isFolder) - Number(a.isFolder) || a.name.localeCompare(b.name, 'zh-CN'));
+        for (const node of children) {
+          const row = document.createElement('div');
+          row.className = 'cnTreeRow';
+          row.dataset.nodeId = node.id;
+          row.style.paddingLeft = `${6 + Math.min(depth, 4) * 14}px`;
+          if (node.isFolder && selectedFolderId === node.id) row.classList.add('selected-dir');
+          if (!node.isFolder && activeNote?.id === node.id) row.classList.add('active');
+
+          const main = document.createElement('div');
+          main.className = 'cnTreeMain';
+          main.setAttribute('role', 'button');
+          main.tabIndex = 0;
+
+          if (node.isFolder) {
+            const isCollapsed = collapsedDirs.has(node.id);
+            const glyph = document.createElement('span');
+            glyph.className = 'cnFolderGlyph';
+            glyph.textContent = isCollapsed ? '▸' : '▾';
+            main.append(glyph);
+          }
+
+          const name = document.createElement('span');
+          name.className = 'cnTreeName';
+          name.textContent = node.isFolder ? node.name : noteTitleFromName(node.name);
+          main.append(name);
+
+          if (!node.isFolder && node.syncState !== 'synced') {
+            const dot = document.createElement('i');
+            dot.className = `cnDot ${syncDotClass(node.syncState)}`;
+            main.append(dot);
+          }
+
+          const activateNode = () => {
+            if (suppressNextTreeClick) return;
+            if (node.isFolder) {
+              if (collapsedDirs.has(node.id)) collapsedDirs.delete(node.id);
+              else collapsedDirs.add(node.id);
+              selectedFolderId = selectedFolderId === node.id ? null : node.id;
+              persistUi();
+              renderRail();
+            } else {
+              void openNote(node);
+            }
+          };
+          main.addEventListener('click', activateNode);
+          main.addEventListener('keydown', e => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              activateNode();
+            }
+          });
+          row.addEventListener('pointerdown', e => beginTreePointerDrag(e, node, row));
+
+          const acts = document.createElement('div');
+          acts.className = 'cnRowActs';
+
+          const renameBtn = document.createElement('button');
+          renameBtn.type = 'button';
+          renameBtn.className = 'cnRowActBtn';
+          renameBtn.title = '重命名';
+          renameBtn.setAttribute('aria-label', '重命名');
+          renameBtn.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>`;
+          renameBtn.addEventListener('click', e => {
+            e.stopPropagation();
+            promptInline(
+              '输入新名称',
+              node.isFolder ? node.name : noteTitleFromName(node.name),
+              '重命名',
+              val => void handleRenameNode(node, val),
+            );
+          });
+          acts.append(renameBtn);
+
+          if (!node.isFolder) {
+            const moveBtn = document.createElement('button');
+            moveBtn.type = 'button';
+            moveBtn.className = 'cnRowActBtn';
+            moveBtn.title = '移动到目录';
+            moveBtn.setAttribute('aria-label', '移动到目录');
+            moveBtn.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>`;
+            moveBtn.addEventListener('click', e => {
+              e.stopPropagation();
+              const sel = document.createElement('select');
+              sel.className = 'cnSelect';
+              const rootOpt = document.createElement('option');
+              rootOpt.value = '';
+              rootOpt.textContent = '根目录';
+              sel.append(rootOpt);
+              for (const dir of nodes.filter(d => d.isFolder)) {
+                const opt = document.createElement('option');
+                opt.value = dir.id;
+                opt.textContent = dir.name;
+                if (node.parentId === dir.id) opt.selected = true;
+                sel.append(opt);
+              }
+              promptInline('', '', '移动', () => void handleMoveNode(node, sel.value || null), sel);
+            });
+            acts.append(moveBtn);
+          }
+
+          const delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.className = 'cnRowActBtn danger';
+          delBtn.title = '移入回收站';
+          delBtn.setAttribute('aria-label', '移入回收站');
+          delBtn.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>`;
+          delBtn.addEventListener('click', e => {
+            e.stopPropagation();
+            void handleTrash(node);
+          });
+          acts.append(delBtn);
+
+          row.append(main, acts);
+          railBody.append(row);
+          if (node.isFolder && !collapsedDirs.has(node.id)) {
+            appendBranch(node.id, depth + 1);
+          }
+        }
+      };
+
+      appendBranch(null, 0);
+
+      // Shown only while pointer-dragging an item from a subfolder to move back to root
+      const rootZone = document.createElement('div');
+      rootZone.className = 'cnRootDropZone';
+      rootZone.textContent = '拖放至此移出到根目录';
+      rootZone.hidden = true;
+      railBody.append(rootZone);
       return;
     }
 
-    const appendBranch = (parentId: string | null, depth: number) => {
-      const children = filtered.filter(n => (q ? true : n.parentId === parentId));
-      if (q && parentId !== null) return;
-      for (const node of children) {
-        const row = document.createElement('div');
-        row.className = 'cnTreeRow';
-        row.style.paddingLeft = `${8 + Math.min(depth, 4) * 14}px`;
-        if (node.isFolder && selectedFolderId === node.id) row.classList.add('selected-dir');
-        if (!node.isFolder && activeNote?.id === node.id) row.classList.add('active');
+    if (railMode === 'search') {
+      const hits = searchVault(vaultIndex, searchQuery);
+      if (!hits.length) {
+        const empty = document.createElement('div');
+        empty.className = 'cnEmpty';
+        empty.textContent = '无匹配结果';
+        railBody.append(empty);
+        return;
+      }
+      for (const hit of hits) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'cnHit';
+        const titleEl = document.createElement('span');
+        titleEl.className = 'cnHitTitle';
+        titleEl.textContent = hit.title;
+        const snipEl = document.createElement('span');
+        snipEl.className = 'cnHitSnip';
+        snipEl.textContent = hit.snippet;
+        btn.append(titleEl, snipEl);
+        btn.addEventListener('click', () => {
+          const target = nodes.find(n => n.id === hit.noteId);
+          if (target) void openNote(target);
+        });
+        railBody.append(btn);
+      }
+      return;
+    }
 
-        const main = document.createElement('button');
-        main.type = 'button';
-        main.className = 'cnTreeMain';
-        if (node.isFolder) {
-          const glyph = document.createElement('span');
-          glyph.className = 'cnFolderGlyph';
-          glyph.textContent = '▾';
-          main.append(glyph);
-        }
-        const name = document.createElement('span');
-        name.className = 'cnTreeName';
-        name.textContent = node.isFolder ? node.name : node.name.replace(/\.md$/i, '');
-        main.append(name);
-        if (!node.isFolder && node.syncState !== 'synced') {
-          const dot = document.createElement('i');
-          dot.className = `cnDot ${syncLabel(node.syncState).cls}`;
-          dot.title = syncLabel(node.syncState).text;
-          main.append(dot);
-        }
-        main.addEventListener('click', () => {
-          if (node.isFolder) {
-            selectedFolderId = selectedFolderId === node.id ? null : node.id;
-            renderTree();
+    // Tags view
+    if (activeTagFilter) {
+      const filterBar = document.createElement('div');
+      filterBar.className = 'cnTagFilterBar';
+      const lbl = document.createElement('span');
+      lbl.textContent = `#${activeTagFilter}`;
+      const backBtn = document.createElement('button');
+      backBtn.type = 'button';
+      backBtn.className = 'micro-btn';
+      backBtn.textContent = '全部';
+      backBtn.addEventListener('click', () => {
+        activeTagFilter = null;
+        renderRail();
+      });
+      filterBar.append(lbl, backBtn);
+      railBody.append(filterBar);
+
+      const ids = [...(vaultIndex.tagMap.get(activeTagFilter) ?? [])];
+      for (const id of ids) {
+        const entry = vaultIndex.byId.get(id);
+        if (!entry) continue;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'cnHit';
+        const titleEl = document.createElement('span');
+        titleEl.className = 'cnHitTitle';
+        titleEl.textContent = entry.title;
+        const snipEl = document.createElement('span');
+        snipEl.className = 'cnHitSnip';
+        snipEl.textContent = entry.tags.map(t => `#${t}`).join(' ');
+        btn.append(titleEl, snipEl);
+        btn.addEventListener('click', () => {
+          const target = nodes.find(n => n.id === id);
+          if (target) void openNote(target);
+        });
+        railBody.append(btn);
+      }
+      return;
+    }
+
+    const sortedTags = [...vaultIndex.tagMap.entries()].sort(
+      (a, b) => b[1].size - a[1].size || a[0].localeCompare(b[0], 'zh-CN'),
+    );
+    if (!sortedTags.length) {
+      const empty = document.createElement('div');
+      empty.className = 'cnEmpty';
+      empty.textContent = '暂无标签';
+      railBody.append(empty);
+      return;
+    }
+    for (const [tag, set] of sortedTags) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'cnTagRow';
+      const nameSpan = document.createElement('span');
+      nameSpan.textContent = `#${tag}`;
+      const cntSpan = document.createElement('span');
+      cntSpan.className = 'cnTagCnt';
+      cntSpan.textContent = String(set.size);
+      btn.append(nameSpan, cntSpan);
+      btn.addEventListener('click', () => {
+        activeTagFilter = tag;
+        renderRail();
+      });
+      railBody.append(btn);
+    }
+  };
+
+  /* ---------------- Right Drawer (Outline / Backlinks / AI) ---------------- */
+  const renderDrawer = () => {
+    drawer.hidden = !drawerOpen;
+    if (!drawerOpen) return;
+    drawerBody.innerHTML = '';
+
+    const entry = activeNote ? vaultIndex.byId.get(activeNote.id) ?? null : null;
+
+    if (drawerTab === 'outline') {
+      if (!entry || !entry.headings.length) {
+        const empty = document.createElement('div');
+        empty.className = 'cnEmpty';
+        empty.textContent = '当前笔记暂无标题层级';
+        drawerBody.append(empty);
+        return;
+      }
+      for (const heading of entry.headings) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'cnOutlineItem';
+        btn.style.paddingLeft = `${8 + (heading.level - 1) * 14}px`;
+        btn.textContent = heading.text;
+        btn.addEventListener('click', () => {
+          if (viewMode === 'edit') {
+            const fm = parseFrontmatter(textarea.value);
+            const lines = textarea.value.split('\n');
+            const pos = lines.slice(0, fm.bodyLineOffset + heading.line).join('\n').length;
+            textarea.focus();
+            textarea.setSelectionRange(pos, pos);
           } else {
-            void openNote(node);
+            const target = preview.querySelector(`#${heading.id}`);
+            target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
           }
         });
-
-        const delBtn = document.createElement('button');
-        delBtn.type = 'button';
-        delBtn.className = 'cnTinyDel';
-        delBtn.title = '移入回收站';
-        delBtn.textContent = '×';
-        delBtn.addEventListener('click', e => {
-          e.stopPropagation();
-          void handleTrash(node);
-        });
-
-        row.append(main, delBtn);
-        treeList.append(row);
-        if (node.isFolder && !q) appendBranch(node.id, depth + 1);
+        drawerBody.append(btn);
       }
+      return;
+    }
+
+    if (drawerTab === 'links') {
+      if (!entry) {
+        const empty = document.createElement('div');
+        empty.className = 'cnEmpty';
+        empty.textContent = '请先打开一篇笔记';
+        drawerBody.append(empty);
+        return;
+      }
+      const backs = vaultIndex.backlinksMap.get(entry.id) ?? [];
+      const h1 = document.createElement('div');
+      h1.className = 'cnSecTitle';
+      const s1 = document.createElement('span');
+      s1.textContent = '反向链接';
+      const c1 = document.createElement('span');
+      c1.textContent = String(backs.length);
+      h1.append(s1, c1);
+      drawerBody.append(h1);
+
+      if (!backs.length) {
+        const empty = document.createElement('div');
+        empty.className = 'cnEmpty';
+        empty.textContent = '暂无其他笔记链接到此篇';
+        drawerBody.append(empty);
+      } else {
+        for (const hit of backs) {
+          const card = document.createElement('button');
+          card.type = 'button';
+          card.className = 'cnLinkCard';
+          const st = document.createElement('strong');
+          st.textContent = hit.fromTitle;
+          const p = document.createElement('p');
+          p.textContent = hit.snippet;
+          card.append(st, p);
+          card.addEventListener('click', () => {
+            const target = nodes.find(n => n.id === hit.fromId);
+            if (target) void openNote(target);
+          });
+          drawerBody.append(card);
+        }
+      }
+
+      const h2 = document.createElement('div');
+      h2.className = 'cnSecTitle';
+      h2.style.marginTop = '8px';
+      const s2 = document.createElement('span');
+      s2.textContent = '本篇出链';
+      const c2 = document.createElement('span');
+      c2.textContent = String(entry.links.length);
+      h2.append(s2, c2);
+      drawerBody.append(h2);
+
+      if (!entry.links.length) {
+        const empty = document.createElement('div');
+        empty.className = 'cnEmpty';
+        empty.textContent = '暂无 [[双链]]';
+        drawerBody.append(empty);
+      } else {
+        for (const lk of entry.links) {
+          const targetId = vaultIndex.titleMap.get(lk.target.toLowerCase());
+          const card = document.createElement('button');
+          card.type = 'button';
+          card.className = 'cnLinkCard';
+          const st = document.createElement('strong');
+          st.textContent = lk.target;
+          const p = document.createElement('p');
+          p.textContent = targetId ? '已关联笔记' : '未创建 · 点击新建';
+          card.append(st, p);
+          card.addEventListener('click', () => {
+            if (targetId) {
+              const targetNode = nodes.find(n => n.id === targetId);
+              if (targetNode) void openNote(targetNode, true, lk.heading);
+            } else {
+              void handleCreateNote(lk.target);
+            }
+          });
+          drawerBody.append(card);
+        }
+      }
+      return;
+    }
+
+    renderAiPanel(entry);
+  };
+
+  const stopAi = () => {
+    activeAiStream?.stop();
+    activeAiStream = null;
+    aiStreaming = false;
+    if (aiProposal) aiProposal.title = `${aiProposal.title}（已停止）`;
+    renderDrawer();
+  };
+
+  const runAiAction = (action: NotesAiAction, customPrompt = '') => {
+    const model = resolveSelectedModel();
+    if (!model) {
+      onToast?.('请先在设置中心配置 AI 模型', '笔记本');
+      return;
+    }
+    if (aiStreaming) stopAi();
+    const currentId = activeNote?.id ?? null;
+    const currentTitle = activeNote ? noteTitleFromName(activeNote.name) : '新笔记';
+    const currentContent = activeNote ? textarea.value : '';
+    const selection = action === 'rewrite' && editorSel.text ? { ...editorSel } : null;
+    const vaultContext = buildVaultAiContext(vaultIndex, currentId, contentsMap, includeNeighborNotes);
+
+    const titleMap: Record<NotesAiAction, string> = {
+      organize: '知识网络整理建议',
+      rewrite: selection ? '选区润色建议' : '全文润色建议',
+      draft: '续写起草建议',
+      summary: '核心要点总结',
+      custom: 'AI 生成提案',
     };
 
-    appendBranch(null, 0);
+    aiProposal = {
+      action,
+      title: titleMap[action],
+      text: '',
+      streamText: '',
+      suggestedTags: [],
+      suggestedLinks: [],
+      diffMode: action === 'organize' || action === 'rewrite',
+      selection,
+      newNoteTitle: action === 'custom' ? customPrompt.slice(0, 18) || 'AI 笔记' : `${currentTitle}-AI`,
+    };
+    if (action === 'custom') aiPromptDraft = '';
+    aiStreaming = true;
+    renderDrawer();
+
+    const currentTags = currentId ? vaultIndex.byId.get(currentId)?.tags ?? [] : [];
+
+    activeAiStream = startNotesAiStream({
+      nativeWindows,
+      model,
+      request: {
+        action,
+        noteTitle: currentTitle,
+        noteContent: currentContent,
+        selection,
+        customPrompt,
+        vaultContext,
+      },
+      onChunk(fullText) {
+        if (!aiProposal || disposed) return;
+        aiProposal.streamText = fullText;
+        const box = drawerBody.querySelector('.cnAiDiffBox');
+        if (box) {
+          box.textContent = fullText;
+          box.scrollTop = box.scrollHeight;
+        }
+      },
+      onDone(fullText) {
+        if (disposed) return;
+        activeAiStream = null;
+        aiStreaming = false;
+        if (!aiProposal) return;
+        const cleaned = stripOuterMarkdownFence(fullText);
+        aiProposal.text = cleaned;
+        aiProposal.streamText = cleaned;
+        const { suggestedTags, suggestedLinks } = extractAiSuggestions(cleaned, vaultIndex, currentTags);
+        aiProposal.suggestedTags = action === 'organize' || action === 'custom' ? suggestedTags : [];
+        aiProposal.suggestedLinks = suggestedLinks;
+        renderDrawer();
+      },
+      onError(message) {
+        if (disposed) return;
+        activeAiStream = null;
+        aiStreaming = false;
+        aiProposal = null;
+        renderDrawer();
+        onToast?.(message, 'AI 笔记助手');
+      },
+    });
+  };
+
+  const renderAiPanel = (entry: ReturnType<VaultKnowledgeIndex['byId']['get']> | null) => {
+    const models = availableModels();
+    if (!models.length) {
+      const empty = document.createElement('div');
+      empty.className = 'cnEmpty';
+      const p = document.createElement('div');
+      p.textContent = '尚未配置 AI 模型';
+      empty.append(p);
+      if (onOpenAiSettings) {
+        const goBtn = document.createElement('button');
+        goBtn.type = 'button';
+        goBtn.className = 'micro-btn accent';
+        goBtn.style.marginTop = '10px';
+        goBtn.textContent = '前往配置模型';
+        goBtn.addEventListener('click', () => onOpenAiSettings());
+        empty.append(goBtn);
+      }
+      drawerBody.append(empty);
+      return;
+    }
+
+    const activeModel = resolveSelectedModel();
+    const topRow = document.createElement('div');
+    topRow.className = 'cnAiTopRow';
+
+    const modelSel = document.createElement('select');
+    modelSel.className = 'cnSelect';
+    modelSel.title = '选择已配置的 AI 模型';
+    for (const m of models) {
+      const opt = document.createElement('option');
+      opt.value = m.id;
+      opt.textContent = modelDisplayName(m);
+      if (activeModel?.id === m.id) opt.selected = true;
+      modelSel.append(opt);
+    }
+    modelSel.addEventListener('change', () => {
+      selectedModelId = modelSel.value;
+      try {
+        localStorage.setItem(AI_MODEL_PREF_KEY, selectedModelId);
+      } catch {
+        // Ignore storage error.
+      }
+    });
+
+    const nbToggle = document.createElement('button');
+    nbToggle.type = 'button';
+    nbToggle.className = includeNeighborNotes ? 'cnAiToggle on' : 'cnAiToggle';
+    nbToggle.textContent = '关联参考';
+    nbToggle.title = '将双链关联的邻近笔记正文一并纳入参考';
+    nbToggle.addEventListener('click', () => {
+      includeNeighborNotes = !includeNeighborNotes;
+      renderDrawer();
+    });
+    topRow.append(modelSel, nbToggle);
+    drawerBody.append(topRow);
+
+    const chips = document.createElement('div');
+    chips.className = 'cnAiChips';
+    const quickActions: [NotesAiAction, string, boolean][] = [
+      ['organize', '整理并关联', true],
+      ['rewrite', editorSel.text ? '润色选区' : '润色精简', false],
+      ['draft', '续写起草', false],
+      ['summary', '总结要点', false],
+    ];
+    for (const [act, label, isPrimary] of quickActions) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = isPrimary ? 'cnAiChip primary' : 'cnAiChip';
+      b.textContent = label;
+      b.disabled = aiStreaming || !entry;
+      b.addEventListener('click', () => runAiAction(act));
+      chips.append(b);
+    }
+    if (editorSel.text) {
+      const badge = document.createElement('span');
+      badge.className = 'cnAiSelBadge';
+      badge.textContent = `已选 ${editorSel.text.length} 字`;
+      chips.append(badge);
+    }
+    drawerBody.append(chips);
+
+    const compose = document.createElement('div');
+    compose.className = 'cnAiCompose';
+    const input = document.createElement('textarea');
+    input.placeholder = entry ? '输入写作或修改指令，AI 将自动参考现有标签与双链…' : '输入主题起草一篇新笔记…';
+    input.value = aiPromptDraft;
+    input.addEventListener('input', () => {
+      aiPromptDraft = input.value;
+    });
+    input.addEventListener('keydown', e => {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && input.value.trim() && !aiStreaming) {
+        e.preventDefault();
+        runAiAction('custom', input.value.trim());
+      }
+    });
+
+    const foot = document.createElement('div');
+    foot.className = 'cnAiComposeFoot';
+    const stat = document.createElement('span');
+    stat.className = 'cnAiStat';
+    stat.textContent = `${vaultIndex.byId.size} 篇目录 · ${vaultIndex.tagMap.size} 标签`;
+
+    const sendBtn = document.createElement('button');
+    sendBtn.type = 'button';
+    sendBtn.className = aiStreaming ? 'micro-btn danger' : 'micro-btn accent';
+    sendBtn.textContent = aiStreaming ? '停止' : '发送';
+    sendBtn.addEventListener('click', () => {
+      if (aiStreaming) {
+        stopAi();
+        return;
+      }
+      const q = input.value.trim();
+      if (!q) return;
+      runAiAction('custom', q);
+    });
+    foot.append(stat, sendBtn);
+    compose.append(input, foot);
+    drawerBody.append(compose);
+
+    if (!aiProposal) return;
+
+    const prop = aiProposal;
+    const card = document.createElement('div');
+    card.className = 'cnAiProposal';
+
+    const head = document.createElement('div');
+    head.className = 'cnAiPropHead';
+    const strong = document.createElement('strong');
+    strong.textContent = prop.title;
+    head.append(strong);
+
+    if (!aiStreaming && entry && prop.action !== 'summary' && prop.action !== 'draft') {
+      const diffBtn = document.createElement('button');
+      diffBtn.type = 'button';
+      diffBtn.className = 'micro-btn';
+      diffBtn.textContent = prop.diffMode ? '查看成稿' : '差异对比';
+      diffBtn.addEventListener('click', () => {
+        prop.diffMode = !prop.diffMode;
+        renderDrawer();
+      });
+      head.append(diffBtn);
+    }
+    card.append(head);
+
+    if (prop.suggestedTags.length) {
+      const tagsWrap = document.createElement('div');
+      tagsWrap.className = 'cnAiPropTags';
+      for (const st of prop.suggestedTags) {
+        const pill = document.createElement('button');
+        pill.type = 'button';
+        pill.className = `cnAiSugTag${st.checked ? ' checked' : ''}${st.isNew ? ' new-tag' : ''}`;
+        pill.title = st.isNew ? '新建标签' : '复用已有标签';
+        pill.textContent = `${st.checked ? '✓ ' : ''}#${st.name}${st.isNew ? ' +' : ''}`;
+        pill.addEventListener('click', () => {
+          st.checked = !st.checked;
+          if (prop.action === 'organize') {
+            const nextTags = prop.suggestedTags.filter(t => t.checked).map(t => t.name);
+            prop.text = setFrontmatterTags(prop.text, nextTags);
+            prop.streamText = prop.text;
+          }
+          renderDrawer();
+        });
+        tagsWrap.append(pill);
+      }
+      card.append(tagsWrap);
+    }
+
+    if (prop.suggestedLinks.length) {
+      const linksWrap = document.createElement('div');
+      linksWrap.className = 'cnAiPropLinks';
+      for (const lk of prop.suggestedLinks) {
+        const sp = document.createElement('span');
+        sp.className = 'cnAiSugLink';
+        sp.textContent = `[[${lk}]]`;
+        linksWrap.append(sp);
+      }
+      card.append(linksWrap);
+    }
+
+    const diffBox = document.createElement('div');
+    diffBox.className = 'cnAiDiffBox';
+    if (prop.diffMode && !aiStreaming && entry) {
+      const base = prop.selection ? prop.selection.text : textarea.value;
+      for (const line of buildLineDiff(base, prop.text)) {
+        const span = document.createElement('span');
+        span.className = `cnDiffLine ${line.type}`;
+        span.textContent = line.text;
+        diffBox.append(span);
+      }
+    } else {
+      diffBox.textContent = prop.streamText;
+    }
+    card.append(diffBox);
+
+    if (!aiStreaming) {
+      const acts = document.createElement('div');
+      acts.className = 'cnAiPropActs';
+
+      const applyWithUndo = (nextText: string, label: string) => {
+        if (!activeNote) return;
+        aiUndoSnap = { noteId: activeNote.id, content: textarea.value, label };
+        aiProposal = null;
+        applyContentMutation(nextText, true);
+        renderAll();
+      };
+
+      if (prop.action === 'organize' && entry) {
+        const b1 = document.createElement('button');
+        b1.type = 'button';
+        b1.className = 'micro-btn accent';
+        b1.textContent = '应用全部整理';
+        b1.addEventListener('click', () => applyWithUndo(prop.text, '已应用 AI 结构整理、标签与双链'));
+        const b2 = document.createElement('button');
+        b2.type = 'button';
+        b2.className = 'micro-btn';
+        b2.textContent = '仅写入标签';
+        b2.addEventListener('click', () => {
+          const picked = prop.suggestedTags.filter(t => t.checked).map(t => t.name);
+          applyWithUndo(setFrontmatterTags(textarea.value, [...entry.frontmatterTags, ...picked]), '已写入 AI 推荐标签');
+        });
+        acts.append(b1, b2);
+      } else if (prop.selection && entry) {
+        const b1 = document.createElement('button');
+        b1.type = 'button';
+        b1.className = 'micro-btn accent';
+        b1.textContent = '替换选区';
+        b1.addEventListener('click', () => {
+          const cur = textarea.value;
+          const next = cur.slice(0, prop.selection!.start) + prop.text + cur.slice(prop.selection!.end);
+          applyWithUndo(next, '已替换选中段落');
+        });
+        const b2 = document.createElement('button');
+        b2.type = 'button';
+        b2.className = 'micro-btn';
+        b2.textContent = '插在下方';
+        b2.addEventListener('click', () => {
+          const cur = textarea.value;
+          const next = `${cur.slice(0, prop.selection!.end)}\n\n${prop.text}${cur.slice(prop.selection!.end)}`;
+          applyWithUndo(next, '已在选区下方插入建议内容');
+        });
+        acts.append(b1, b2);
+      } else if ((prop.action === 'draft' || prop.action === 'summary') && entry) {
+        const b1 = document.createElement('button');
+        b1.type = 'button';
+        b1.className = 'micro-btn accent';
+        b1.textContent = '追加到文末';
+        b1.addEventListener('click', () => applyWithUndo(`${textarea.value.trimEnd()}\n\n${prop.text}\n`, '已追加 AI 生成内容'));
+        const b2 = document.createElement('button');
+        b2.type = 'button';
+        b2.className = 'micro-btn';
+        b2.textContent = '新建笔记';
+        b2.addEventListener('click', () => {
+          aiProposal = null;
+          void handleCreateNote(prop.newNoteTitle, prop.text);
+        });
+        acts.append(b1, b2);
+      } else if (entry) {
+        const b1 = document.createElement('button');
+        b1.type = 'button';
+        b1.className = 'micro-btn accent';
+        b1.textContent = '替换全文';
+        b1.addEventListener('click', () => applyWithUndo(prop.text, '已应用 AI 修改'));
+        const b2 = document.createElement('button');
+        b2.type = 'button';
+        b2.className = 'micro-btn';
+        b2.textContent = '另存新笔记';
+        b2.addEventListener('click', () => {
+          aiProposal = null;
+          void handleCreateNote(prop.newNoteTitle, prop.text);
+        });
+        acts.append(b1, b2);
+      } else {
+        const b1 = document.createElement('button');
+        b1.type = 'button';
+        b1.className = 'micro-btn accent';
+        b1.textContent = '新建笔记';
+        b1.addEventListener('click', () => {
+          aiProposal = null;
+          void handleCreateNote(prop.newNoteTitle, prop.text);
+        });
+        acts.append(b1);
+      }
+
+      const discard = document.createElement('button');
+      discard.type = 'button';
+      discard.className = 'micro-btn';
+      discard.textContent = '放弃';
+      discard.addEventListener('click', () => {
+        aiProposal = null;
+        renderDrawer();
+      });
+      acts.append(discard);
+      card.append(acts);
+    }
+
+    drawerBody.append(card);
+  };
+
+  const renderAll = () => {
+    rebuildIndex();
+    renderRail();
+    renderTabs();
+    renderBarState();
+    renderDocHead();
+    if (viewMode !== 'edit') void renderPreview();
+    if (drawerOpen) renderDrawer();
+  };
+
+  /* ---------------- Data / Persistence Operations ---------------- */
+  const hydrateNativeCacheIndex = async () => {
+    if (!nativeWindows) return;
+    const seq = ++hydrateSeq;
+    const noteIds = nodes.filter(n => !n.isFolder && contentsMap[n.id] === undefined).map(n => n.id);
+    for (const id of noteIds) {
+      if (seq !== hydrateSeq || disposed) return;
+      try {
+        const doc = await invoke<CloudNoteDocument>('cloud_notes_read', { noteId: id });
+        if (seq !== hydrateSeq || disposed) return;
+        contentsMap[id] = doc.content;
+      } catch {
+        // Skip unread remote-only file until opened explicitly.
+      }
+    }
+    if (seq === hydrateSeq && !disposed) {
+      rebuildIndex();
+      if (railMode !== 'tree') renderRail();
+      if (drawerOpen) renderDrawer();
+    }
   };
 
   const loadList = async (refreshRemote: boolean) => {
@@ -469,124 +2030,395 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
         });
         nodes = res.nodes;
       } else {
-        nodes = loadPreviewNotes().nodes;
+        const store = loadPreviewNotes();
+        nodes = store.nodes;
+        Object.assign(contentsMap, store.contents);
       }
+      rebuildIndex();
+
       if (activeNote) {
         const fresh = nodes.find(n => n.id === activeNote?.id);
         if (fresh) {
           activeNote = fresh;
-          updateHeaderState();
+          renderAll();
+          void hydrateNativeCacheIndex();
+          return;
         }
-      } else {
-        const firstNote = nodes.find(n => !n.isFolder);
-        if (firstNote) void openNote(firstNote);
       }
-      renderTree();
+
+      const preferred =
+        (savedUi.activeId && nodes.find(n => !n.isFolder && n.id === savedUi.activeId)) ||
+        nodes.find(n => !n.isFolder);
+      if (preferred) {
+        await openNote(preferred, true);
+      } else {
+        activeNote = null;
+        renderAll();
+      }
+      void hydrateNativeCacheIndex();
     } catch (err) {
       onToast?.(String(err), '笔记本');
     }
   };
 
-  const openNote = async (node: CloudNoteNode) => {
+  const openNote = async (node: CloudNoteNode, pushHist = true, scrollHeading = '') => {
     try {
+      let content = '';
       if (nativeWindows) {
         const doc = await invoke<CloudNoteDocument>('cloud_notes_read', { noteId: node.id });
         activeNote = doc.node;
-        activeContent = doc.content;
+        content = doc.content;
+        activeConflictRemote = doc.remoteConflictContent;
       } else {
         const store = loadPreviewNotes();
         activeNote = store.nodes.find(n => n.id === node.id) ?? node;
-        activeContent = store.contents[node.id] ?? '';
+        content = store.contents[node.id] ?? '';
+        activeConflictRemote = null;
       }
-      titleInput.value = activeNote.name;
-      textarea.value = activeContent;
-      updateHeaderState();
-      renderTree();
-      if (viewMode !== 'edit') void renderPreview();
+      contentsMap[activeNote.id] = content;
+      if (!openTabs.includes(activeNote.id)) openTabs.push(activeNote.id);
+      if (pushHist && history[histIdx] !== activeNote.id) {
+        history = history.slice(0, histIdx + 1);
+        history.push(activeNote.id);
+        histIdx = history.length - 1;
+      }
+      textarea.value = content;
+      titleInput.value = noteTitleFromName(activeNote.name);
+      conflictDiffOpen = false;
+      editorSel = { start: 0, end: 0, text: '' };
+      if (!aiStreaming) aiProposal = null;
+      persistUi();
+      renderAll();
+
+      if (scrollHeading && viewMode !== 'edit') {
+        await renderPreview();
+        const hs = preview.querySelectorAll('h1,h2,h3,h4,h5,h6');
+        for (const h of hs) {
+          if (h.textContent?.trim().toLowerCase() === scrollHeading.toLowerCase()) {
+            h.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            break;
+          }
+        }
+      }
     } catch (err) {
       onToast?.(String(err), '笔记本');
     }
   };
 
-  const saveLocalDraft = async () => {
-    if (!activeNote) return;
-    const name = titleInput.value.trim() || activeNote.name;
-    const content = textarea.value;
+  const saveLocalDraft = async (targetNode = activeNote, contentOverride?: string) => {
+    if (!targetNode) return;
+    const content = contentOverride ?? textarea.value;
+    const name = targetNode.name;
+    contentsMap[targetNode.id] = content;
     try {
       if (nativeWindows) {
         const updated = await invoke<CloudNoteNode>('cloud_notes_save_local', {
-          noteId: activeNote.id,
+          noteId: targetNode.id,
           name,
-          parentId: activeNote.parentId,
+          parentId: targetNode.parentId,
           content,
         });
-        activeNote = updated;
+        if (activeNote?.id === updated.id) activeNote = updated;
         const idx = nodes.findIndex(n => n.id === updated.id);
         if (idx >= 0) nodes[idx] = updated;
         else nodes.push(updated);
       } else {
         const store = loadPreviewNotes();
-        const safeName = name.toLowerCase().endsWith('.md') ? name : `${name}.md`;
-        const target = store.nodes.find(n => n.id === activeNote?.id);
+        const target = store.nodes.find(n => n.id === targetNode.id);
         if (target) {
-          target.name = safeName;
+          target.name = name;
           target.size = content.length;
           target.localUpdatedAt = Math.floor(Date.now() / 1000);
           target.syncState = target.remoteId ? (target.syncState === 'conflict' ? 'conflict' : 'dirty') : 'offline_draft';
         }
-        store.contents[activeNote.id] = content;
+        store.contents[targetNode.id] = content;
         savePreviewNotes(store);
         nodes = store.nodes;
-        activeNote = target ?? activeNote;
+        if (activeNote?.id === targetNode.id && target) activeNote = target;
       }
-      activeContent = content;
-      updateHeaderState();
-      renderTree();
+      rebuildIndex();
+      renderTabs();
+      renderBarState();
+      if (railMode !== 'tree') renderRail();
+      else renderRail();
+      if (drawerOpen && drawerTab !== 'ai') renderDrawer();
     } catch (err) {
       onToast?.(String(err), '笔记本');
     }
   };
 
-  const handleSync = async (strategy?: 'overwrite_remote' | 'use_remote' | 'save_copy') => {
+  const applyContentMutation = (nextContent: string, saveNow = false) => {
     if (!activeNote) return;
+    textarea.value = nextContent;
+    contentsMap[activeNote.id] = nextContent;
+    if (activeNote.syncState === 'synced') activeNote.syncState = 'dirty';
+    rebuildIndex();
+    renderDocHead();
+    renderTabs();
+    renderBarState();
+    if (viewMode !== 'edit') void renderPreview();
+    if (drawerOpen && drawerTab !== 'ai') renderDrawer();
+    if (saveNow) {
+      if (autosaveTimer !== null) {
+        window.clearTimeout(autosaveTimer);
+        autosaveTimer = null;
+      }
+      void saveLocalDraft(activeNote, nextContent);
+    } else {
+      scheduleAutosave();
+    }
+  };
+
+  const handleSync = async (strategy?: 'overwrite_remote' | 'use_remote' | 'save_copy') => {
     if (!isConnected()) {
       onToast?.('尚未连接 Google Drive，草稿已本地保存', '笔记本');
       return;
     }
-    if (!strategy) await saveLocalDraft();
+    if (strategy && activeNote) {
+      try {
+        if (nativeWindows) {
+          const doc = await invoke<CloudNoteDocument>('cloud_notes_sync', {
+            noteId: activeNote.id,
+            strategy,
+          });
+          activeNote = doc.node;
+          activeConflictRemote = doc.remoteConflictContent;
+          contentsMap[doc.node.id] = doc.content;
+          textarea.value = doc.content;
+          titleInput.value = noteTitleFromName(doc.node.name);
+          const idx = nodes.findIndex(n => n.id === doc.node.id);
+          if (idx >= 0) nodes[idx] = doc.node;
+          else nodes.push(doc.node);
+          conflictDiffOpen = false;
+          onToast?.(`已处理冲突并同步「${noteTitleFromName(doc.node.name)}」`, '笔记本');
+        } else {
+          const store = loadPreviewNotes();
+          const target = store.nodes.find(n => n.id === activeNote?.id);
+          if (target) {
+            target.remoteId = target.remoteId ?? target.id;
+            target.syncState = 'synced';
+            target.remoteModifiedTime = new Date().toISOString();
+            savePreviewNotes(store);
+            nodes = store.nodes;
+            activeNote = target;
+          }
+          conflictDiffOpen = false;
+          onToast?.(`已同步「${noteTitleFromName(activeNote.name)}」`, '笔记本');
+        }
+        renderAll();
+      } catch (err) {
+        onToast?.(String(err), '笔记本');
+      }
+      return;
+    }
+
+    if (activeNote) await saveLocalDraft();
+    const toSync = nodes.filter(n => !n.isFolder && (n.syncState === 'dirty' || n.syncState === 'offline_draft'));
+    const targets = toSync.length ? toSync : activeNote ? [activeNote] : [];
+    if (!targets.length) {
+      onToast?.('全部笔记已是最新状态', '笔记本');
+      return;
+    }
+
+    let syncedCount = 0;
+    let conflictFound = false;
+    try {
+      for (const item of targets) {
+        if (nativeWindows) {
+          const doc = await invoke<CloudNoteDocument>('cloud_notes_sync', {
+            noteId: item.id,
+            strategy: null,
+          });
+          contentsMap[doc.node.id] = doc.content;
+          const idx = nodes.findIndex(n => n.id === doc.node.id);
+          if (idx >= 0) nodes[idx] = doc.node;
+          else nodes.push(doc.node);
+          if (activeNote?.id === doc.node.id) {
+            activeNote = doc.node;
+            activeConflictRemote = doc.remoteConflictContent;
+            textarea.value = doc.content;
+            titleInput.value = noteTitleFromName(doc.node.name);
+          }
+          if (doc.node.syncState === 'conflict') conflictFound = true;
+          else syncedCount++;
+        } else {
+          const store = loadPreviewNotes();
+          const target = store.nodes.find(n => n.id === item.id);
+          if (target) {
+            target.remoteId = target.remoteId ?? target.id;
+            target.syncState = 'synced';
+            target.remoteModifiedTime = new Date().toISOString();
+            savePreviewNotes(store);
+            nodes = store.nodes;
+            if (activeNote?.id === target.id) activeNote = target;
+            syncedCount++;
+          }
+        }
+      }
+      renderAll();
+      onToast?.(
+        conflictFound
+          ? '存在版本冲突，请展开差异对比后选择处理方式'
+          : `已同步 ${syncedCount} 篇笔记`,
+        '笔记本',
+      );
+    } catch (err) {
+      onToast?.(String(err), '笔记本');
+    }
+  };
+
+  const handleRenameNode = async (node: CloudNoteNode, rawNewName: string) => {
+    const trimmed = rawNewName.trim();
+    if (!trimmed) return;
+    const oldTitle = noteTitleFromName(node.name);
+    const nextFileName = node.isFolder
+      ? trimmed
+      : trimmed.toLowerCase().endsWith('.md')
+        ? trimmed
+        : `${trimmed}.md`;
+    if (nextFileName === node.name) return;
+
     try {
       if (nativeWindows) {
-        const doc = await invoke<CloudNoteDocument>('cloud_notes_sync', {
-          noteId: activeNote.id,
-          strategy: strategy ?? null,
+        const updated = await invoke<CloudNoteNode>('cloud_notes_rename', {
+          itemId: node.id,
+          newName: nextFileName,
         });
-        activeNote = doc.node;
-        activeContent = doc.content;
-        textarea.value = doc.content;
-        titleInput.value = doc.node.name;
-        const idx = nodes.findIndex(n => n.id === doc.node.id);
-        if (idx >= 0) nodes[idx] = doc.node;
-        else nodes.push(doc.node);
-        onToast?.(
-          doc.node.syncState === 'conflict' ? '云端存在较新版本，请选择处理方式' : `已同步「${doc.node.name}」`,
-          '笔记本',
-        );
+        const idx = nodes.findIndex(n => n.id === updated.id);
+        if (idx >= 0) nodes[idx] = updated;
+        if (activeNote?.id === updated.id) activeNote = updated;
       } else {
         const store = loadPreviewNotes();
-        const target = store.nodes.find(n => n.id === activeNote?.id);
+        const target = store.nodes.find(n => n.id === node.id);
         if (target) {
-          target.remoteId = target.remoteId ?? target.id;
-          target.syncState = 'synced';
-          target.remoteModifiedTime = new Date().toISOString();
-          savePreviewNotes(store);
-          nodes = store.nodes;
-          activeNote = target;
+          target.name = nextFileName;
+          target.localUpdatedAt = Math.floor(Date.now() / 1000);
         }
-        onToast?.(`已同步「${activeNote.name}」`, '笔记本');
+        savePreviewNotes(store);
+        nodes = store.nodes;
+        if (activeNote?.id === node.id && target) activeNote = target;
       }
-      updateHeaderState();
-      renderTree();
-      if (viewMode !== 'edit') void renderPreview();
+
+      // Automatically update [[wikilinks]] across cached notes when renaming a note.
+      if (!node.isFolder) {
+        const newTitle = noteTitleFromName(nextFileName);
+        for (const other of nodes) {
+          if (other.isFolder || other.id === node.id) continue;
+          const prevText = contentsMap[other.id];
+          if (!prevText) continue;
+          const rewritten = rewriteWikilinksOnRename(prevText, oldTitle, newTitle);
+          if (rewritten !== prevText) {
+            await saveLocalDraft(other, rewritten);
+          }
+        }
+      }
+      renderAll();
+      onToast?.(`已重命名为「${noteTitleFromName(nextFileName)}」`, '笔记本');
+    } catch (err) {
+      onToast?.(String(err), '笔记本');
+    }
+  };
+
+  const handleMoveNode = async (node: CloudNoteNode, targetParentId: string | null) => {
+    if (node.parentId === targetParentId) return;
+    try {
+      if (nativeWindows) {
+        const updated = await invoke<CloudNoteNode>('cloud_notes_move', {
+          itemId: node.id,
+          targetParentId,
+        });
+        const idx = nodes.findIndex(n => n.id === updated.id);
+        if (idx >= 0) nodes[idx] = updated;
+        if (activeNote?.id === updated.id) activeNote = updated;
+      } else {
+        const store = loadPreviewNotes();
+        const target = store.nodes.find(n => n.id === node.id);
+        if (target) {
+          target.parentId = targetParentId;
+          target.localUpdatedAt = Math.floor(Date.now() / 1000);
+          if (target.syncState === 'synced') target.syncState = 'dirty';
+        }
+        savePreviewNotes(store);
+        nodes = store.nodes;
+        if (activeNote?.id === node.id && target) activeNote = target;
+      }
+      renderAll();
+      onToast?.('已移动笔记位置', '笔记本');
+    } catch (err) {
+      onToast?.(String(err), '笔记本');
+    }
+  };
+
+  const handleCreateNote = async (name: string, initialContent?: string) => {
+    const clean = name.trim().replace(/\.md$/i, '');
+    if (!clean) return;
+    const initial = initialContent ?? `---\ntags: []\n---\n\n`;
+    try {
+      if (nativeWindows) {
+        const created = await invoke<CloudNoteNode>('cloud_notes_save_local', {
+          noteId: null,
+          name: clean,
+          parentId: selectedFolderId,
+          content: initial,
+        });
+        nodes.push(created);
+        contentsMap[created.id] = initial;
+        await openNote(created);
+      } else {
+        const store = loadPreviewNotes();
+        const id = `pn-${Date.now()}-${Math.random().toString(16).slice(2, 5)}`;
+        const created: CloudNoteNode = {
+          id,
+          remoteId: null,
+          name: `${clean}.md`,
+          parentId: selectedFolderId,
+          isFolder: false,
+          syncState: 'offline_draft',
+          remoteModifiedTime: null,
+          localUpdatedAt: Math.floor(Date.now() / 1000),
+          size: initial.length,
+        };
+        store.nodes.push(created);
+        store.contents[id] = initial;
+        savePreviewNotes(store);
+        nodes = store.nodes;
+        contentsMap[id] = initial;
+        await openNote(created);
+      }
+      if (!initialContent && viewMode === 'preview') setViewMode('edit');
+    } catch (err) {
+      onToast?.(String(err), '笔记本');
+    }
+  };
+
+  const handleCreateFolder = async (name: string) => {
+    const clean = name.trim();
+    if (!clean) return;
+    try {
+      if (nativeWindows) {
+        const dir = await invoke<CloudNoteNode>('cloud_notes_create_folder', {
+          parentId: selectedFolderId,
+          name: clean,
+        });
+        nodes.push(dir);
+      } else {
+        const store = loadPreviewNotes();
+        const id = `pn-dir-${Date.now()}`;
+        store.nodes.push({
+          id,
+          remoteId: isConnected() ? id : null,
+          name: clean,
+          parentId: selectedFolderId,
+          isFolder: true,
+          syncState: isConnected() ? 'synced' : 'offline_draft',
+          remoteModifiedTime: isConnected() ? new Date().toISOString() : null,
+          localUpdatedAt: Math.floor(Date.now() / 1000),
+          size: 0,
+        });
+        savePreviewNotes(store);
+        nodes = store.nodes;
+      }
+      renderRail();
     } catch (err) {
       onToast?.(String(err), '笔记本');
     }
@@ -607,7 +2439,6 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
         if (idx >= 0) nodes[idx] = node;
         else nodes.push(node);
       }
-      renderTree();
       await openNote(uploaded[0]);
       onToast?.(`已导入 ${uploaded.length} 篇 Markdown 笔记`, '笔记本');
     } catch (err) {
@@ -615,127 +2446,185 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
     }
   };
 
-  const handlePreviewMdFiles = async (files: FileList) => {
-    const list = Array.from(files);
+  const handleImportFiles = async (files: FileList) => {
+    const list = Array.from(files).filter(f => /\.(md|markdown)$/i.test(f.name) || f.type === 'text/markdown');
     if (!list.length) return;
-    const store = loadPreviewNotes();
     let first: CloudNoteNode | null = null;
     for (const file of list) {
       const content = await file.text();
-      const safeName = file.name.toLowerCase().endsWith('.md') ? file.name : `${file.name}.md`;
-      const id = `pn-up-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`;
-      const node: CloudNoteNode = {
-        id,
-        remoteId: isConnected() ? id : null,
-        name: safeName,
-        parentId: selectedFolderId,
-        isFolder: false,
-        syncState: isConnected() ? 'synced' : 'offline_draft',
-        remoteModifiedTime: isConnected() ? new Date().toISOString() : null,
-        localUpdatedAt: Math.floor(Date.now() / 1000),
-        size: content.length,
-      };
-      store.nodes.push(node);
-      store.contents[id] = content;
-      first ??= node;
+      if (nativeWindows) {
+        const created = await invoke<CloudNoteNode>('cloud_notes_save_local', {
+          noteId: null,
+          name: file.name,
+          parentId: selectedFolderId,
+          content,
+        });
+        nodes.push(created);
+        contentsMap[created.id] = content;
+        first ??= created;
+      } else {
+        const store = loadPreviewNotes();
+        const safeName = file.name.toLowerCase().endsWith('.md') ? file.name : `${file.name}.md`;
+        const id = `pn-up-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`;
+        const node: CloudNoteNode = {
+          id,
+          remoteId: isConnected() ? id : null,
+          name: safeName,
+          parentId: selectedFolderId,
+          isFolder: false,
+          syncState: isConnected() ? 'synced' : 'offline_draft',
+          remoteModifiedTime: isConnected() ? new Date().toISOString() : null,
+          localUpdatedAt: Math.floor(Date.now() / 1000),
+          size: content.length,
+        };
+        store.nodes.push(node);
+        store.contents[id] = content;
+        savePreviewNotes(store);
+        nodes = store.nodes;
+        contentsMap[id] = content;
+        first ??= node;
+      }
     }
-    savePreviewNotes(store);
-    nodes = store.nodes;
-    renderTree();
     if (first) await openNote(first);
     onToast?.(`已导入 ${list.length} 篇 Markdown 笔记`, '笔记本');
   };
 
-  const handleCreateNote = async (name: string) => {
-    const initial = `# ${name.replace(/\.md$/i, '')}\n\n`;
-    try {
-      if (nativeWindows) {
-        const created = await invoke<CloudNoteNode>('cloud_notes_save_local', {
-          noteId: null,
-          name,
-          parentId: selectedFolderId,
-          content: initial,
-        });
-        nodes.push(created);
-        await openNote(created);
-      } else {
-        const store = loadPreviewNotes();
-        const safeName = name.toLowerCase().endsWith('.md') ? name : `${name}.md`;
-        const id = `pn-${Date.now()}`;
-        const created: CloudNoteNode = {
-          id,
-          remoteId: null,
-          name: safeName,
-          parentId: selectedFolderId,
-          isFolder: false,
-          syncState: 'offline_draft',
-          remoteModifiedTime: null,
-          localUpdatedAt: Math.floor(Date.now() / 1000),
-          size: initial.length,
-        };
-        store.nodes.push(created);
-        store.contents[id] = initial;
-        savePreviewNotes(store);
-        nodes = store.nodes;
-        await openNote(created);
-      }
-    } catch (err) {
-      onToast?.(String(err), '笔记本');
-    }
-  };
-
-  const handleCreateFolder = async (name: string) => {
-    if (!isConnected()) {
-      onToast?.('新建目录需要先连接 Google Drive', '笔记本');
-      return;
-    }
-    try {
-      if (nativeWindows) {
-        const dir = await invoke<CloudNoteNode>('cloud_notes_create_folder', {
-          parentId: selectedFolderId,
-          name,
-        });
-        nodes.push(dir);
-      } else {
-        const store = loadPreviewNotes();
-        store.nodes.push({
-          id: `pn-dir-${Date.now()}`,
-          remoteId: `pn-dir-${Date.now()}`,
-          name,
-          parentId: selectedFolderId,
-          isFolder: true,
-          syncState: 'synced',
-          remoteModifiedTime: new Date().toISOString(),
-          localUpdatedAt: Math.floor(Date.now() / 1000),
-          size: 0,
-        });
-        savePreviewNotes(store);
-        nodes = store.nodes;
-      }
-      renderTree();
-    } catch (err) {
-      onToast?.(String(err), '笔记本');
-    }
-  };
-
   const handleTrash = async (node: CloudNoteNode) => {
     try {
+      const idsToRemove = new Set<string>([node.id]);
+      let grew = true;
+      while (grew) {
+        grew = false;
+        for (const n of nodes) {
+          if (n.parentId && idsToRemove.has(n.parentId) && !idsToRemove.has(n.id)) {
+            idsToRemove.add(n.id);
+            grew = true;
+          }
+        }
+      }
+
       if (nativeWindows) {
         await invoke('cloud_notes_trash', { itemId: node.id });
-        nodes = nodes.filter(n => n.id !== node.id);
+        nodes = nodes.filter(n => !idsToRemove.has(n.id));
       } else {
         const store = loadPreviewNotes();
-        store.nodes = store.nodes.filter(n => n.id !== node.id);
-        delete store.contents[node.id];
+        store.nodes = store.nodes.filter(n => !idsToRemove.has(n.id));
+        for (const id of idsToRemove) delete store.contents[id];
         savePreviewNotes(store);
         nodes = store.nodes;
       }
-      if (activeNote?.id === node.id) activeNote = null;
-      updateHeaderState();
-      renderTree();
+      for (const id of idsToRemove) delete contentsMap[id];
+      openTabs = openTabs.filter(id => !idsToRemove.has(id));
+      if (activeNote && idsToRemove.has(activeNote.id)) {
+        const nextId = openTabs[openTabs.length - 1] ?? nodes.find(n => !n.isFolder)?.id ?? null;
+        const nextNode = nextId ? nodes.find(n => n.id === nextId) : null;
+        if (nextNode) {
+          await openNote(nextNode, false);
+        } else {
+          activeNote = null;
+          activeConflictRemote = null;
+          renderAll();
+        }
+      } else {
+        renderAll();
+      }
+      onToast?.(`已移入回收站「${noteTitleFromName(node.name)}」`, '笔记本');
     } catch (err) {
       onToast?.(String(err), '笔记本');
     }
+  };
+
+  /* ---------------- Route A Editor Enhancements & Autocomplete ---------------- */
+  const hideAutocomplete = () => {
+    acState = null;
+    acPop.hidden = true;
+    acPop.innerHTML = '';
+  };
+
+  const applyAutocomplete = (idx: number) => {
+    if (!acState) return;
+    const item = acState.items[idx];
+    if (!item) return;
+    const val = textarea.value;
+    const end = textarea.selectionStart;
+    const skipClose = acState.type === 'link' && val.slice(end, end + 2) === ']]' ? 2 : 0;
+    const next = val.slice(0, acState.start) + item.insert + val.slice(end + skipClose);
+    const caret = acState.start + item.insert.length;
+    hideAutocomplete();
+    applyContentMutation(next, false);
+    textarea.focus();
+    textarea.setSelectionRange(caret, caret);
+  };
+
+  const renderAutocomplete = () => {
+    if (!acState) return;
+    acPop.hidden = false;
+    acPop.innerHTML = '';
+    acState.items.forEach((item, i) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = i === acState!.index ? 'cnAcItem active' : 'cnAcItem';
+      const lbl = document.createElement('span');
+      lbl.textContent = item.label;
+      const meta = document.createElement('small');
+      meta.textContent = item.meta;
+      btn.append(lbl, meta);
+      btn.addEventListener('mousedown', e => {
+        e.preventDefault();
+        applyAutocomplete(i);
+      });
+      acPop.append(btn);
+    });
+  };
+
+  const updateAutocomplete = () => {
+    const pos = textarea.selectionStart;
+    const before = textarea.value.slice(0, pos);
+    const wikiM = before.match(/\[\[([^\]\n]*)$/);
+    const tagM = !wikiM ? before.match(/(?:^|[\s(（【\[])#([\p{L}\p{N}_/-]*)$/u) : null;
+
+    if (wikiM) {
+      const q = wikiM[1].toLowerCase();
+      const items = [...vaultIndex.byId.values()]
+        .filter(e => e.id !== activeNote?.id && (!q || e.title.toLowerCase().includes(q)))
+        .slice(0, 8)
+        .map(e => ({ label: e.title, insert: `${e.title}]]`, meta: e.tags[0] ? `#${e.tags[0]}` : '' }));
+      if (!items.length) {
+        hideAutocomplete();
+        return;
+      }
+      acState = { type: 'link', start: pos - wikiM[1].length, items, index: 0 };
+      renderAutocomplete();
+      return;
+    }
+
+    if (tagM) {
+      const q = tagM[1].toLowerCase();
+      const items = [...vaultIndex.tagMap.entries()]
+        .filter(([t]) => !q || t.toLowerCase().includes(q))
+        .slice(0, 8)
+        .map(([t, set]) => ({ label: `#${t}`, insert: `${t} `, meta: String(set.size) }));
+      if (!items.length) {
+        hideAutocomplete();
+        return;
+      }
+      acState = { type: 'tag', start: pos - tagM[1].length, items, index: 0 };
+      renderAutocomplete();
+      return;
+    }
+
+    hideAutocomplete();
+  };
+
+  const wrapSelection = (left: string, right = left) => {
+    const s = textarea.selectionStart;
+    const e = textarea.selectionEnd;
+    const val = textarea.value;
+    const sel = val.slice(s, e) || '文本';
+    const next = val.slice(0, s) + left + sel + right + val.slice(e);
+    applyContentMutation(next, false);
+    textarea.focus();
+    textarea.setSelectionRange(s + left.length, s + left.length + sel.length);
   };
 
   const scheduleAutosave = () => {
@@ -747,43 +2636,316 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
     if (viewMode !== 'edit') void renderPreview();
   };
 
-  textarea.addEventListener('input', scheduleAutosave);
-  titleInput.addEventListener('input', scheduleAutosave);
+  const trackSelection = () => {
+    const s = textarea.selectionStart;
+    const e = textarea.selectionEnd;
+    const text = e > s ? textarea.value.slice(s, e).trim() : '';
+    if (text !== editorSel.text) {
+      editorSel = { start: s, end: e, text };
+      if (drawerOpen && drawerTab === 'ai') renderDrawer();
+    }
+  };
+
+  textarea.addEventListener('input', () => {
+    if (!activeNote) return;
+    contentsMap[activeNote.id] = textarea.value;
+    if (activeNote.syncState === 'synced') activeNote.syncState = 'dirty';
+    rebuildIndex();
+    renderDocHead();
+    renderTabs();
+    renderBarState();
+    scheduleAutosave();
+    updateAutocomplete();
+  });
+  textarea.addEventListener('mouseup', trackSelection);
+  textarea.addEventListener('keyup', trackSelection);
+  textarea.addEventListener('blur', hideAutocomplete);
+
   textarea.addEventListener('keydown', e => {
+    if (acState) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        acState.index = (acState.index + 1) % acState.items.length;
+        renderAutocomplete();
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        acState.index = (acState.index - 1 + acState.items.length) % acState.items.length;
+        renderAutocomplete();
+        return;
+      }
+      if (e.key === 'Enter' || e.key === 'Tab') {
+        e.preventDefault();
+        applyAutocomplete(acState.index);
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        hideAutocomplete();
+        return;
+      }
+    }
+
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
       e.preventDefault();
       void handleSync();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') {
+      e.preventDefault();
+      wrapSelection('**');
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'i') {
+      e.preventDefault();
+      wrapSelection('*');
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      wrapSelection('[', '](https://)');
+      return;
+    }
+
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      const s = textarea.selectionStart;
+      const end = textarea.selectionEnd;
+      const val = textarea.value;
+      const lineStart = val.lastIndexOf('\n', s - 1) + 1;
+      if (s === end) {
+        if (e.shiftKey) {
+          if (val.slice(lineStart, lineStart + 2) === '  ') {
+            applyContentMutation(val.slice(0, lineStart) + val.slice(lineStart + 2), false);
+            textarea.setSelectionRange(Math.max(lineStart, s - 2), Math.max(lineStart, s - 2));
+          }
+        } else {
+          applyContentMutation(`${val.slice(0, lineStart)}  ${val.slice(lineStart)}`, false);
+          textarea.setSelectionRange(s + 2, s + 2);
+        }
+      } else {
+        const block = val.slice(lineStart, end);
+        const transformed = e.shiftKey
+          ? block.replace(/^  /gm, '')
+          : block.replace(/^/gm, '  ');
+        applyContentMutation(val.slice(0, lineStart) + transformed + val.slice(end), false);
+        textarea.setSelectionRange(lineStart, lineStart + transformed.length);
+      }
+      return;
+    }
+
+    if (e.key === 'Enter') {
+      const s = textarea.selectionStart;
+      const val = textarea.value;
+      const lineStart = val.lastIndexOf('\n', s - 1) + 1;
+      const line = val.slice(lineStart, s);
+      const taskM = line.match(/^(\s*[-*]\s+\[[ xX]\]\s+)(.*)$/);
+      const ulM = !taskM ? line.match(/^(\s*[-*]\s+)(.*)$/) : null;
+      const olM = line.match(/^(\s*)(\d+)\.\s+(.*)$/);
+      const bqM = line.match(/^(\s*>\s+)(.*)$/);
+      const m = taskM || ulM || bqM;
+      if (m) {
+        e.preventDefault();
+        if (!m[2].trim()) {
+          applyContentMutation(val.slice(0, lineStart) + val.slice(s), false);
+          textarea.setSelectionRange(lineStart, lineStart);
+        } else {
+          const prefix = taskM ? m[1].replace(/\[[xX]\]/, '[ ]') : m[1];
+          const ins = `\n${prefix}`;
+          applyContentMutation(val.slice(0, s) + ins + val.slice(s), false);
+          textarea.setSelectionRange(s + ins.length, s + ins.length);
+        }
+      } else if (olM) {
+        e.preventDefault();
+        if (!olM[3].trim()) {
+          applyContentMutation(val.slice(0, lineStart) + val.slice(s), false);
+          textarea.setSelectionRange(lineStart, lineStart);
+        } else {
+          const ins = `\n${olM[1]}${Number(olM[2]) + 1}. `;
+          applyContentMutation(val.slice(0, s) + ins + val.slice(s), false);
+          textarea.setSelectionRange(s + ins.length, s + ins.length);
+        }
+      }
     }
   });
+
+  // Synchronized scroll in split mode
+  let syncingScroll = false;
+  textarea.addEventListener('scroll', () => {
+    if (viewMode !== 'split' || syncingScroll) return;
+    syncingScroll = true;
+    const ratio = textarea.scrollTop / Math.max(1, textarea.scrollHeight - textarea.clientHeight);
+    preview.scrollTop = ratio * (preview.scrollHeight - preview.clientHeight);
+    requestAnimationFrame(() => {
+      syncingScroll = false;
+    });
+  });
+
+  /* ---------------- Preview Canvas Interactive Handlers ---------------- */
+  preview.addEventListener('change', e => {
+    const target = e.target as HTMLElement | null;
+    const cb = target?.closest('input[data-task-line]') as HTMLInputElement | null;
+    if (!cb || !activeNote) return;
+    const absLine = Number(cb.dataset.taskLine);
+    const updated = toggleTaskLine(textarea.value, absLine, cb.checked);
+    if (updated !== textarea.value) {
+      applyContentMutation(updated, true);
+    }
+  });
+
+  preview.addEventListener('click', e => {
+    const target = e.target as HTMLElement | null;
+    const wiki = target?.closest('[data-wiki]') as HTMLElement | null;
+    if (wiki) {
+      e.preventDefault();
+      const targetName = wiki.dataset.wiki ?? '';
+      const heading = wiki.dataset.heading ?? '';
+      const tid = vaultIndex.titleMap.get(targetName.toLowerCase());
+      if (tid) {
+        const node = nodes.find(n => n.id === tid);
+        if (node) void openNote(node, true, heading);
+      } else if (targetName) {
+        void handleCreateNote(targetName);
+        onToast?.(`已创建并打开「${targetName}」`, '笔记本');
+      }
+      return;
+    }
+
+    const tagEl = target?.closest('[data-tag]') as HTMLElement | null;
+    if (tagEl?.dataset.tag) {
+      railCollapsed = false;
+      railMode = 'tags';
+      activeTagFilter = tagEl.dataset.tag;
+      persistUi();
+      renderRail();
+      return;
+    }
+
+    const ext = target?.closest('[data-ext-url]') as HTMLElement | null;
+    if (ext?.dataset.extUrl) {
+      e.preventDefault();
+      const url = ext.dataset.extUrl;
+      if (nativeWindows) {
+        void openUrl(url).catch(() => onToast?.('无法在浏览器中打开链接', '笔记本'));
+      } else {
+        window.open(url, '_blank', 'noopener,noreferrer');
+      }
+    }
+  });
+
+  /* ---------------- Inline Title / Controls / Drag-Drop / Shortcuts ---------------- */
+  const commitTitleRename = () => {
+    if (!activeNote) return;
+    const val = titleInput.value.trim();
+    if (!val) {
+      titleInput.value = noteTitleFromName(activeNote.name);
+      return;
+    }
+    void handleRenameNode(activeNote, val);
+  };
+  titleInput.addEventListener('blur', commitTitleRename);
+  titleInput.addEventListener('keydown', e => {
+    if (e.key === 'Enter') titleInput.blur();
+  });
+
   searchInput.addEventListener('input', () => {
     searchQuery = searchInput.value;
-    renderTree();
+    renderRail();
   });
   newNoteBtn.addEventListener('click', () => {
     promptInline('输入笔记标题', '', '新建', name => void handleCreateNote(name));
   });
   uploadMdBtn.addEventListener('click', () => void handleUploadMd());
   previewMdInput.addEventListener('change', () => {
-    if (previewMdInput.files) void handlePreviewMdFiles(previewMdInput.files);
+    if (previewMdInput.files) void handleImportFiles(previewMdInput.files);
     previewMdInput.value = '';
   });
   newDirBtn.addEventListener('click', () => {
     promptInline('输入目录名称', '', '新建', name => void handleCreateFolder(name));
   });
+
+  railBody.addEventListener('dragover', e => {
+    e.preventDefault();
+    railBody.classList.add('drag-over');
+  });
+  railBody.addEventListener('dragleave', e => {
+    if (e.target === railBody) railBody.classList.remove('drag-over');
+  });
+  railBody.addEventListener('drop', e => {
+    e.preventDefault();
+    clearDragVisuals();
+    if (e.dataTransfer?.files?.length) void handleImportFiles(e.dataTransfer.files);
+  });
+
+  toggleRailBtn.addEventListener('click', () => {
+    railCollapsed = !railCollapsed;
+    persistUi();
+    renderRail();
+  });
+  focusWideBtn.addEventListener('click', () => {
+    if (!onToggleFocusWide) return;
+    const isWide = onToggleFocusWide();
+    focusWideBtn.classList.toggle('active', isWide);
+  });
+  histBackBtn.addEventListener('click', () => {
+    if (histIdx <= 0) return;
+    histIdx--;
+    const node = nodes.find(n => n.id === history[histIdx]);
+    if (node) void openNote(node, false);
+  });
+  histFwdBtn.addEventListener('click', () => {
+    if (histIdx >= history.length - 1) return;
+    histIdx++;
+    const node = nodes.find(n => n.id === history[histIdx]);
+    if (node) void openNote(node, false);
+  });
   syncBtn.addEventListener('click', () => void handleSync());
 
-  applyViewMode();
-  updateHeaderState();
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (container.hidden) return;
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'e') {
+      e.preventDefault();
+      setViewMode(viewMode === 'preview' ? 'edit' : 'preview');
+    } else if ((e.ctrlKey || e.metaKey) && e.key === '\\') {
+      e.preventDefault();
+      railCollapsed = !railCollapsed;
+      persistUi();
+      renderRail();
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+      e.preventDefault();
+      void handleSync();
+    } else if (e.altKey && e.key === 'ArrowLeft' && histIdx > 0) {
+      e.preventDefault();
+      histIdx--;
+      const node = nodes.find(n => n.id === history[histIdx]);
+      if (node) void openNote(node, false);
+    } else if (e.altKey && e.key === 'ArrowRight' && histIdx < history.length - 1) {
+      e.preventDefault();
+      histIdx++;
+      const node = nodes.find(n => n.id === history[histIdx]);
+      if (node) void openNote(node, false);
+    }
+  };
+  shell.addEventListener('keydown', onKeyDown);
+
+  setViewMode(viewMode);
+  renderAll();
 
   return {
     refresh() {
       void loadList(isConnected());
     },
     dispose() {
+      disposed = true;
+      cancelPointerDrag?.();
       if (autosaveTimer !== null) {
         window.clearTimeout(autosaveTimer);
         autosaveTimer = null;
       }
+      activeAiStream?.stop();
+      activeAiStream = null;
+      shell.removeEventListener('keydown', onKeyDown);
     },
   };
 }

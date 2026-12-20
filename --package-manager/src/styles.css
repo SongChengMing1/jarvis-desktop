@@ -926,9 +926,9 @@ body:has(#newsDialog[open]) #news ul { animation-play-state: paused; }
    CLOUD VAULT WORKBENCH (云匣 · 4 页签独立 · 极简零灰字)
    ========================================================= */
 #cloudVaultDialog {
-  width: min(1060px, calc(100vw / var(--hud-dialog-scale, 1) - 36px));
-  height: min(700px, calc(100vh / var(--hud-dialog-scale, 1) - 36px));
-  max-height: calc(100vh / var(--hud-dialog-scale, 1) - 36px);
+  width: min(1240px, calc(100vw / var(--hud-dialog-scale, 1) - 32px));
+  height: min(780px, calc(100vh / var(--hud-dialog-scale, 1) - 32px));
+  max-height: calc(100vh / var(--hud-dialog-scale, 1) - 32px);
 }
 .cloudHdAccount {
   margin-left: auto;
@@ -946,11 +946,13 @@ body:has(#newsDialog[open]) #news ul { animation-play-state: paused; }
 
 .cloudShell {
   display: grid;
-  grid-template-columns: 184px minmax(0, 1fr);
+  grid-template-columns: 168px minmax(0, 1fr);
   flex: 1;
   min-height: 0;
   overflow: hidden;
 }
+.cloudShell.focus-wide { grid-template-columns: minmax(0, 1fr); }
+.cloudShell.focus-wide #cloudNav { display: none; }
 #cloudNav {
   display: flex;
   flex-direction: column;
@@ -1237,27 +1239,62 @@ body:has(#newsDialog[open]) #news ul { animation-play-state: paused; }
 .cfGhostBtn:hover { border-color: var(--line); background: rgba(95, 244, 255, .1); color: #fff; }
 .cfEmpty { padding: 48px 18px; text-align: center; color: var(--c-muted); font: 13px var(--sans); }
 
-/* --- 03 笔记本 (Clean 2-Pane Markdown Studio + Unified Icon Toolbar) --- */
+/* --- 03 笔记本 (Obsidian-Inspired Knowledge Studio + AI Copilot) --- */
 .cnShell {
   flex: 1;
+  min-width: 0;
   min-height: 0;
-  display: grid;
-  grid-template-columns: 224px minmax(0, 1fr);
+  display: flex;
+  overflow: hidden;
+  position: relative;
 }
 .cnRail {
+  width: 216px;
+  flex: none;
   display: flex; flex-direction: column; min-height: 0;
   border-right: 1px solid rgba(95, 244, 255, .11);
-  background: rgba(2, 11, 22, .45);
+  background: rgba(2, 11, 22, .48);
 }
-.cnRailTop {
-  padding: 10px;
-  display: flex; flex-direction: column; gap: 8px;
+.cnRail.collapsed { display: none; }
+.cnRailHead {
+  flex: none;
+  height: 36px; padding: 0 8px;
+  display: flex; align-items: center; gap: 4px;
   border-bottom: 1px solid rgba(95, 244, 255, .11);
 }
-.cnRailTop .hud-input { height: 30px; font-size: 12px; }
+.cnRailTabs { display: flex; gap: 2px; margin-right: auto; }
+.cnHeadIconBtn {
+  width: 27px; height: 27px; padding: 0;
+  flex: none;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid transparent; background: transparent;
+  color: var(--c-muted); cursor: pointer; position: relative;
+  transition: border-color .14s, background .14s, color .14s;
+}
+.cnHeadIconBtn:hover { border-color: var(--line); background: rgba(95, 244, 255, .08); color: #fff; }
+.cnHeadIconBtn.active { border-color: rgba(95, 244, 255, .42); background: rgba(95, 244, 255, .14); color: var(--c); }
+.cnHeadIconBtn.primary { border-color: rgba(95, 244, 255, .36); background: rgba(95, 244, 255, .10); color: #fff; }
+.cnHeadIconBtn:disabled { opacity: .35; cursor: not-allowed; }
+.cnHeadIconBtn svg { width: 15px; height: 15px; display: block; }
+.cnBadgeNum {
+  position: absolute; top: 1px; right: 1px;
+  min-width: 13px; height: 13px; padding: 0 3px;
+  font: 600 9px/13px var(--mono); text-align: center;
+  background: var(--warn); color: #08121c; border-radius: 99px;
+}
+
+.cnRailTop {
+  padding: 8px;
+  border-bottom: 1px solid rgba(95, 244, 255, .11);
+}
+.cnSearchBox {
+  padding: 8px;
+  border-bottom: 1px solid rgba(95, 244, 255, .11);
+}
+.cnSearchBox .hud-input { height: 28px; font-size: 12px; }
 .cnIconRow { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
 .cnIconBtn {
-  height: 30px; padding: 0;
+  height: 28px; padding: 0;
   display: inline-flex; align-items: center; justify-content: center;
   border: 1px solid var(--line); background: rgba(95, 244, 255, .045);
   color: var(--c2); cursor: pointer;
@@ -1266,82 +1303,382 @@ body:has(#newsDialog[open]) #news ul { animation-play-state: paused; }
 .cnIconBtn:hover { border-color: var(--c); background: rgba(95, 244, 255, .15); color: #fff; box-shadow: 0 0 10px rgba(95, 244, 255, .18); }
 .cnIconBtn.primary { border-color: rgba(95, 244, 255, .52); background: rgba(95, 244, 255, .13); color: #fff; }
 .cnIconBtn svg { width: 15px; height: 15px; display: block; }
-.cnSidePrompt { display: flex; gap: 5px; flex-wrap: wrap; padding: 8px 10px; border-bottom: 1px solid rgba(95, 244, 255, .12); }
-.cnSidePrompt .hud-input { flex: 1 1 100%; height: 28px; font-size: 12px; }
+.cnSidePrompt { display: flex; gap: 5px; flex-wrap: wrap; padding: 8px; border-bottom: 1px solid rgba(95, 244, 255, .12); background: rgba(5, 22, 38, .48); }
+.cnSidePrompt .hud-input, .cnSidePrompt .cnSelect { flex: 1 1 100%; height: 28px; font-size: 12px; }
 
-.cnTree { flex: 1; overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 2px; }
+.cnTree { flex: 1; min-height: 0; overflow-y: auto; padding: 6px; display: flex; flex-direction: column; gap: 2px; }
+.cnTree.drag-over { outline: 1.5px dashed var(--c); outline-offset: -4px; background: rgba(95, 244, 255, .08); }
 .cnTreeRow {
-  display: flex; align-items: center; gap: 4px;
-  height: 32px; padding: 0 8px;
+  display: flex; align-items: center; gap: 3px;
+  height: 30px; padding: 0 6px;
   border: 1px solid transparent;
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
 }
+.cnTreeRow:active { cursor: grabbing; }
 .cnTreeRow:hover { background: rgba(95, 244, 255, .075); }
 .cnTreeRow.active { border-color: rgba(95, 244, 255, .38); background: rgba(95, 244, 255, .13); }
 .cnTreeRow.selected-dir { border-color: rgba(255, 182, 72, .42); }
+.cnTreeRow.dragging { opacity: .45; }
+.cnTreeRow.drop-target {
+  border-color: var(--c);
+  background: rgba(95, 244, 255, .18);
+  box-shadow: inset 0 0 0 1px rgba(95, 244, 255, .35);
+}
+.cnRootDropZone {
+  margin-top: auto;
+  padding: 8px;
+  border: 1px dashed rgba(95, 244, 255, .36);
+  color: var(--c-muted);
+  font: 11.5px var(--sans);
+  text-align: center;
+}
+.cnRootDropZone.drop-target {
+  border-color: var(--c);
+  background: rgba(95, 244, 255, .14);
+  color: #fff;
+}
+.cnShell.cnDragging, .cnShell.cnDragging * {
+  user-select: none !important;
+  cursor: grabbing !important;
+}
+.cnDragGhost {
+  position: absolute;
+  left: 0; top: 0;
+  z-index: 40;
+  pointer-events: none;
+  max-width: 210px;
+  padding: 5px 10px;
+  border: 1px solid var(--c);
+  background: rgba(3, 18, 32, .94);
+  color: #fff;
+  font: 12px var(--sans);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  box-shadow: 0 8px 22px rgba(0, 6, 16, .65);
+}
 .cnTreeMain {
-  display: flex; align-items: center; gap: 7px; flex: 1; min-width: 0;
+  display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0;
   background: transparent; border: 0; color: #e8fcff;
   text-align: left; cursor: pointer; font: 12.5px var(--sans); padding: 2px 0;
 }
 .cnTreeName { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cnFolderGlyph { color: var(--warn); font-size: 11px; flex: none; }
+.cnFolderGlyph { color: var(--warn); font-size: 10.5px; width: 11px; flex: none; }
 .cnDot { margin-left: auto; width: 6px; height: 6px; border-radius: 50%; flex: none; }
 .cnDot.warn { background: var(--warn); }
 .cnDot.draft { background: var(--c); }
 .cnDot.err { background: #ff6e6e; }
-.cnTinyDel {
-  background: transparent; border: 0; color: rgba(146, 214, 232, .5);
-  cursor: pointer; font: 14px/1 var(--mono); padding: 0 3px;
-  opacity: 0; transition: opacity .14s, color .14s;
+.cnRowActs { display: flex; align-items: center; gap: 1px; opacity: 0; transition: opacity .12s; }
+.cnTreeRow:hover .cnRowActs, .cnTreeRow:focus-within .cnRowActs { opacity: 1; }
+.cnRowActBtn {
+  width: 20px; height: 20px; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: transparent; border: 0; color: rgba(146, 214, 232, .62); cursor: pointer;
 }
-.cnTreeRow:hover .cnTinyDel { opacity: 1; }
-.cnTinyDel:hover { color: #ff8e8e; }
-.cnEmpty { padding: 20px 8px; font: 12px var(--sans); color: var(--c-muted); text-align: center; }
+.cnRowActBtn:hover { color: #fff; background: rgba(95, 244, 255, .1); }
+.cnRowActBtn.danger:hover { color: #ff8e8e; }
+.cnRowActBtn svg { width: 12px; height: 12px; }
+.cnEmpty { padding: 22px 10px; font: 12px var(--sans); color: var(--c-muted); text-align: center; }
 
-.cnStage { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-.cnBar {
-  flex: none;
-  height: 52px; padding: 0 20px;
-  display: flex; align-items: center; gap: 10px;
+.cnHit {
+  display: flex; flex-direction: column; gap: 3px;
+  padding: 7px 8px; border: 1px solid transparent;
+  background: transparent; text-align: left; cursor: pointer;
+}
+.cnHit:hover { border-color: rgba(95, 244, 255, .16); background: rgba(95, 244, 255, .07); }
+.cnHitTitle { font: 600 12px var(--sans); color: #effdff; }
+.cnHitSnip { font: 11px/1.45 var(--sans); color: var(--c-muted); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.cnTagRow {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 6px 9px; border: 1px solid transparent; background: transparent;
+  color: var(--c2); font: 12px var(--sans); cursor: pointer;
+}
+.cnTagRow:hover { background: rgba(95, 244, 255, .075); color: #fff; }
+.cnTagCnt { font: 10.5px var(--mono); color: var(--c-muted); }
+.cnTagFilterBar {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 6px 8px; margin-bottom: 4px;
+  border: 1px solid var(--line); background: rgba(95, 244, 255, .10);
+  color: #fff; font: 11.5px var(--sans);
+}
+
+/* Center Stage */
+.cnStage { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.cnTabs {
+  flex: none; height: 34px; padding: 0 8px;
+  display: flex; align-items: flex-end; gap: 2px;
   border-bottom: 1px solid rgba(95, 244, 255, .11);
+  background: rgba(2, 11, 22, .45);
+  overflow-x: auto;
 }
-.cnTitleInput {
-  flex: 1; min-width: 0;
-  background: transparent; border: 0; outline: none;
-  color: #fff; font: 600 16px var(--sans); user-select: text;
+.cnTab {
+  flex: 0 1 156px; min-width: 78px; height: 28px; padding: 0 7px 0 10px;
+  display: flex; align-items: center; gap: 6px;
+  border: 1px solid transparent; border-bottom: 0;
+  color: var(--c-muted); font: 12px var(--sans); cursor: pointer; position: relative;
 }
-.cnSyncPill {
-  font: 11px var(--mono); padding: 2px 8px;
-  border: 1px solid rgba(95, 244, 255, .24); color: var(--c-muted); white-space: nowrap;
+.cnTab:hover { background: rgba(95, 244, 255, .07); color: #e8fcff; }
+.cnTab.active {
+  border-color: rgba(95, 244, 255, .18);
+  background: rgba(5, 22, 38, .65);
+  color: #fff;
 }
-.cnSyncPill[data-cls="ok"] { border-color: rgba(110, 255, 184, .38); color: var(--ok); }
-.cnSyncPill[data-cls="warn"] { border-color: rgba(255, 182, 72, .5); color: var(--warn); }
-.cnSyncPill[data-cls="draft"] { border-color: rgba(95, 244, 255, .48); color: var(--c); }
-.cnSyncPill[data-cls="err"] { border-color: rgba(255, 110, 110, .6); color: #ff8e8e; }
-.cnModeBlade button { padding: 5px 11px; font-size: 12px; }
-.cnConflictBar {
+.cnTab.active::after { content: ""; position: absolute; left: 0; right: 0; top: -1px; height: 2px; background: var(--c); }
+.cnTabTitle { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cnTabClose {
+  width: 16px; height: 16px; border: 0; background: transparent;
+  color: var(--c-muted); cursor: pointer; font: 13px/1 var(--mono);
+  opacity: 0; display: inline-flex; align-items: center; justify-content: center;
+}
+.cnTab:hover .cnTabClose, .cnTab.active .cnTabClose { opacity: .8; }
+.cnTabClose:hover { opacity: 1; color: #fff; }
+.cnTabAdd { margin-bottom: 2px; margin-left: 2px; }
+
+.cnBar {
+  flex: none; height: 40px; padding: 0 8px;
+  display: flex; align-items: center; gap: 4px;
+  border-bottom: 1px solid rgba(95, 244, 255, .11);
+  overflow: hidden;
+}
+.cnCrumbs {
+  flex: 1 1 0;
+  display: flex; align-items: center; gap: 5px;
+  min-width: 0; margin-right: 4px;
+  font: 12px var(--sans); color: var(--c-muted); overflow: hidden;
+}
+.cnCrumbs span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cnCrumbs .cur { color: #effdff; }
+.cnBarSep { width: 1px; height: 15px; background: rgba(95, 244, 255, .14); flex: none; }
+.cnModeBlade { flex: none; }
+.cnModeBlade button { padding: 4px 9px; font-size: 11.5px; white-space: nowrap; }
+.cnSyncIconBtn[data-state="synced"] { color: var(--ok); }
+.cnSyncIconBtn[data-state="dirty"] { color: var(--warn); border-color: rgba(255, 182, 72, .45); }
+.cnSyncIconBtn[data-state="offline_draft"] { color: var(--c); border-color: rgba(95, 244, 255, .36); }
+.cnSyncIconBtn[data-state="conflict"] { color: #ff8e8e; border-color: rgba(255, 110, 110, .55); }
+
+.cnConflictBar, .cnUndoBar {
   flex: none;
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
-  padding: 8px 20px;
+  padding: 7px 16px;
   border-bottom: 1px solid rgba(255, 182, 72, .45);
   background: rgba(255, 182, 72, .11);
   color: #ffdfad; font: 12px var(--sans);
 }
-.cnWorkArea { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; }
-.cnWorkArea.mode-edit, .cnWorkArea.mode-preview { grid-template-columns: 1fr; }
+.cnUndoBar {
+  border-bottom-color: rgba(95, 244, 255, .32);
+  background: rgba(95, 244, 255, .10);
+  color: #effdff;
+}
+.cnSpacer { margin-left: auto; }
+.cnConflictDiff {
+  flex: none; max-height: 210px;
+  display: grid; grid-template-columns: 1fr 1fr;
+  border-bottom: 1px solid rgba(255, 182, 72, .4);
+  background: rgba(2, 10, 20, .7);
+}
+.cnConflictCol { min-width: 0; overflow-y: auto; padding: 10px 14px; font: 12px/1.6 var(--mono); color: var(--c2); }
+.cnConflictCol:first-child { border-right: 1px solid rgba(95, 244, 255, .12); }
+.cnConflictCol h4 { margin: 0 0 6px; font: 600 11px var(--sans); color: var(--warn); }
+.cnConflictCol pre { margin: 0; white-space: pre-wrap; word-break: break-word; }
+
+/* Inline Title + Frontmatter Strip */
+.cnDocHead {
+  flex: none;
+  padding: 14px 22px 8px;
+  display: flex; flex-direction: column; gap: 7px;
+}
+.cnInlineTitle {
+  width: 100%; border: 0; outline: none; background: transparent;
+  color: #fff; font: 700 20px/1.3 var(--sans); user-select: text;
+}
+.cnProps { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.cnTagChip {
+  display: inline-flex; align-items: center; gap: 4px;
+  height: 22px; padding: 0 8px;
+  border: 1px solid rgba(95, 244, 255, .26); background: rgba(95, 244, 255, .07);
+  color: var(--c); font: 11.5px var(--sans); cursor: pointer;
+}
+.cnTagChip:hover { border-color: var(--c); background: rgba(95, 244, 255, .15); }
+.cnTagRm { border: 0; background: transparent; color: var(--c-muted); cursor: pointer; font: 12px/1 var(--mono); padding-left: 2px; }
+.cnTagRm:hover { color: #ff8e8e; }
+.cnTagAddBtn {
+  height: 22px; padding: 0 7px;
+  border: 1px dashed rgba(95, 244, 255, .28); background: transparent;
+  color: var(--c-muted); font: 11px var(--sans); cursor: pointer;
+}
+.cnTagAddBtn:hover { border-color: var(--c); color: #fff; }
+.cnTagInlineInput {
+  width: 96px; height: 22px; padding: 0 7px;
+  border: 1px solid var(--c); background: rgba(2, 10, 20, .85);
+  color: #fff; font: 11.5px var(--sans); outline: none;
+}
+
+/* Work Area */
+.cnWorkArea { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr; }
+.cnWorkArea.mode-split { grid-template-columns: 1fr 1fr; }
+.cnEditorWrap { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .cnTextarea {
-  width: 100%; height: 100%;
-  padding: 18px 20px; resize: none; outline: none;
+  flex: 1; width: 100%; height: 100%;
+  padding: 8px 22px 26px; resize: none; outline: none;
   background: rgba(2, 10, 20, .55);
-  border: 0; border-right: 1px solid rgba(95, 244, 255, .11);
-  color: #e6fbff; font: 13px/1.75 var(--mono); user-select: text;
+  border: 0;
+  color: #e6fbff; font: 13.5px/1.78 var(--mono); tab-size: 2; user-select: text;
 }
-.cnWorkArea.mode-edit .cnTextarea { border-right: 0; }
+.cnWorkArea.mode-split .cnTextarea { border-right: 1px solid rgba(95, 244, 255, .11); padding: 10px 16px 24px; }
+.cnAcPop {
+  position: absolute; left: 22px; top: 34px;
+  width: 236px; max-height: 192px; overflow-y: auto;
+  border: 1px solid var(--c); background: rgba(3, 15, 28, .96);
+  box-shadow: 0 12px 28px rgba(0, 6, 16, .72);
+  padding: 4px; z-index: 20;
+}
+.cnAcItem {
+  width: 100%; padding: 6px 8px;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  border: 0; background: transparent; color: var(--c2);
+  font: 12px var(--sans); text-align: left; cursor: pointer;
+}
+.cnAcItem.active, .cnAcItem:hover { background: rgba(95, 244, 255, .15); color: #fff; }
+.cnAcItem small { font: 10.5px var(--mono); color: var(--c-muted); }
+
 .cnPreview {
-  height: 100%; overflow-y: auto;
-  padding: 18px 22px;
-  color: #def7ff; font: 13.5px/1.7 var(--sans); user-select: text;
+  min-width: 0; height: 100%; overflow-y: auto;
+  padding: 8px 22px 32px;
+  color: #def7ff; font: 13.5px/1.75 var(--sans); user-select: text;
 }
+.cnWorkArea.mode-split .cnPreview { padding: 10px 18px 26px; }
+.cnMd .cnTaskItem { list-style: none; margin-left: -1.35em; display: flex; align-items: flex-start; gap: 8px; }
+.cnMd .cnTaskItem input[type="checkbox"] { margin-top: 4px; accent-color: var(--c); cursor: pointer; width: 14px; height: 14px; flex: none; }
+.cnMd .cnTaskItem.done > span { text-decoration: line-through; color: var(--c-muted); }
+.cnCallout {
+  border: 1px solid rgba(95, 244, 255, .24);
+  border-left: 3px solid var(--c);
+  background: rgba(5, 22, 38, .6);
+  padding: 9px 12px;
+}
+.cnCallout.tip { border-left-color: var(--ok); }
+.cnCallout.warning { border-left-color: var(--warn); }
+.cnCallout.important { border-left-color: var(--violet); }
+.cnCalloutTitle { font: 600 12px var(--sans); color: var(--c); margin-bottom: 3px; }
+.cnCallout.tip .cnCalloutTitle { color: var(--ok); }
+.cnCallout.warning .cnCalloutTitle { color: var(--warn); }
+.cnCallout.important .cnCalloutTitle { color: var(--violet); }
+.cnCalloutBody { font-size: 13px; color: var(--c2); }
+.cnWikilink {
+  color: var(--c); border-bottom: 1px solid rgba(95, 244, 255, .52);
+  text-decoration: none; padding: 0 2px; cursor: pointer;
+}
+.cnWikilink:hover { background: rgba(95, 244, 255, .14); }
+.cnWikilink.missing { color: var(--c-muted); border-bottom-style: dashed; border-bottom-color: var(--c-muted); }
+.cnInlineTag {
+  display: inline-block; padding: 0 6px; font: 12px/1.6 var(--sans);
+  color: var(--violet); background: rgba(214, 164, 255, .11); cursor: pointer;
+}
+.cnExtLink { color: var(--c3); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+
+/* Right 3-in-1 Drawer (Outline / Backlinks / AI Copilot) */
+.cnDrawer {
+  width: 288px; flex: none;
+  display: flex; flex-direction: column; min-height: 0;
+  border-left: 1px solid rgba(95, 244, 255, .11);
+  background: rgba(2, 11, 22, .66);
+}
+.cnDrawerHead {
+  flex: none; height: 40px; padding: 0 8px;
+  display: flex; align-items: center; gap: 4px;
+  border-bottom: 1px solid rgba(95, 244, 255, .11);
+}
+.cnDrawerTabs { display: flex; gap: 3px; margin-right: auto; }
+.cnDrawerTab {
+  height: 26px; padding: 0 9px;
+  border: 1px solid transparent; background: transparent;
+  color: var(--c-muted); font: 12px var(--sans); cursor: pointer;
+}
+.cnDrawerTab:hover { color: #fff; background: rgba(95, 244, 255, .07); }
+.cnDrawerTab.active { border-color: rgba(95, 244, 255, .42); background: rgba(95, 244, 255, .14); color: #fff; }
+.cnDrawerBody { flex: 1; min-height: 0; overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+.cnOutlineItem {
+  width: 100%; padding: 5px 8px; border: 0; background: transparent;
+  color: var(--c2); font: 12.5px/1.4 var(--sans); text-align: left; cursor: pointer;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.cnOutlineItem:hover { background: rgba(95, 244, 255, .08); color: #fff; }
+.cnSecTitle {
+  display: flex; align-items: center; justify-content: space-between;
+  font: 600 11px var(--sans); color: var(--c-muted); padding: 2px 4px;
+}
+.cnLinkCard {
+  width: 100%; padding: 8px 10px;
+  border: 1px solid rgba(95, 244, 255, .14); background: rgba(5, 22, 38, .55);
+  text-align: left; cursor: pointer; display: flex; flex-direction: column; gap: 4px;
+}
+.cnLinkCard:hover { border-color: var(--c); }
+.cnLinkCard strong { font: 600 12px var(--sans); color: #fff; }
+.cnLinkCard p { margin: 0; font: 11.5px/1.45 var(--sans); color: var(--c-muted); }
+
+/* AI Copilot inside Drawer */
+.cnSelect {
+  flex: 1; min-width: 0; height: 28px; padding: 0 8px;
+  border: 1px solid var(--line); background: rgba(3, 15, 28, .85);
+  color: #effdff; font: 12px var(--sans); outline: none;
+}
+.cnAiTopRow { display: flex; align-items: center; gap: 6px; }
+.cnAiToggle {
+  height: 28px; padding: 0 9px;
+  border: 1px solid var(--line); background: transparent;
+  color: var(--c-muted); font: 11.5px var(--sans); cursor: pointer; white-space: nowrap;
+}
+.cnAiToggle.on { border-color: var(--c); background: rgba(95, 244, 255, .14); color: #fff; }
+.cnAiChips { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.cnAiChip {
+  height: 25px; padding: 0 9px;
+  border: 1px solid var(--line); background: rgba(5, 22, 38, .55);
+  color: var(--c2); font: 11.5px var(--sans); cursor: pointer;
+}
+.cnAiChip:hover { border-color: var(--c); color: #fff; background: rgba(95, 244, 255, .14); }
+.cnAiChip.primary { border-color: rgba(95, 244, 255, .52); color: var(--c); }
+.cnAiChip:disabled { opacity: .45; cursor: not-allowed; }
+.cnAiSelBadge {
+  font: 11px var(--mono); color: var(--warn);
+  padding: 2px 7px; border: 1px solid rgba(255, 182, 72, .45);
+}
+.cnAiCompose {
+  display: flex; flex-direction: column; gap: 6px;
+  border: 1px solid var(--line); background: rgba(5, 22, 38, .55); padding: 8px;
+}
+.cnAiCompose:focus-within { border-color: var(--c); }
+.cnAiCompose textarea {
+  width: 100%; min-height: 54px; max-height: 110px;
+  border: 0; outline: none; resize: none; background: transparent;
+  color: #effdff; font: 12.5px/1.55 var(--sans); user-select: text;
+}
+.cnAiComposeFoot { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.cnAiStat { font: 11px var(--mono); color: var(--c-muted); }
+.cnAiProposal {
+  display: flex; flex-direction: column; gap: 8px;
+  border: 1px solid var(--c); background: rgba(5, 22, 38, .68); padding: 10px;
+}
+.cnAiPropHead { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.cnAiPropHead strong { font: 600 12px var(--sans); color: #fff; }
+.cnAiPropTags, .cnAiPropLinks, .cnAiPropActs { display: flex; flex-wrap: wrap; gap: 5px; }
+.cnAiSugTag {
+  height: 22px; padding: 0 8px;
+  border: 1px solid var(--line); background: transparent;
+  color: var(--c2); font: 11px var(--sans); cursor: pointer;
+}
+.cnAiSugTag.checked { border-color: var(--c); background: rgba(95, 244, 255, .15); color: #fff; }
+.cnAiSugTag.new-tag { border-style: dashed; }
+.cnAiSugLink { font: 11px var(--sans); color: var(--c); padding: 2px 7px; border: 1px solid var(--line); background: rgba(95, 244, 255, .10); }
+.cnAiDiffBox {
+  max-height: 220px; overflow-y: auto;
+  border: 1px solid rgba(95, 244, 255, .14); background: rgba(2, 10, 20, .75);
+  padding: 8px; font: 11.5px/1.6 var(--mono);
+  white-space: pre-wrap; word-break: break-word; user-select: text;
+}
+.cnDiffLine { display: block; padding: 0 4px; }
+.cnDiffLine.add { background: rgba(110, 255, 184, .12); color: #a4ffd2; }
+.cnDiffLine.del { background: rgba(255, 122, 122, .12); color: #ffb0b0; }
+.cnDiffLine.ctx { color: var(--c-muted); }
 
 /* --- 04 密码本 (Centered Lock Box · Clean 2-Col Holographic Cards) --- */
 .cvAirlock { flex: 1; display: grid; place-items: center; padding: 24px; }
@@ -1509,7 +1846,9 @@ body:has(#newsDialog[open]) #news ul { animation-play-state: paused; }
 .cloudTextarea { min-height: 76px; resize: vertical; font: 12.5px/1.55 var(--mono); padding: 8px 10px; }
 
 @media (max-width: 760px) {
-  .cloudShell, .cnShell, .cnWorkArea, .cvShell, .cloudTopoGrid, .cloudOauthDrawer { grid-template-columns: 1fr; }
+  .cloudShell, .cnWorkArea, .cnWorkArea.mode-split, .cnConflictDiff, .cvShell, .cloudTopoGrid, .cloudOauthDrawer { grid-template-columns: 1fr; }
+  .cnShell { flex-direction: column; }
+  .cnRail, .cnDrawer { width: 100%; max-height: 220px; border-right: 0; border-left: 0; border-bottom: 1px solid rgba(95, 244, 255, .14); }
   .cfHead, .cfRow { grid-template-columns: minmax(0, 1fr) auto; }
   .cfMeta { display: none; }
   .cvFieldRow { grid-template-columns: 1fr; }
@@ -2441,6 +2780,18 @@ html[data-theme="ivory"] .cfGhostBtn:hover {
 
 html[data-theme="ivory"] .cnRail,
 html[data-theme="ivory"] .cvListCol { border-right-color: var(--iv-line-soft); background: #F5F0E7; }
+html[data-theme="ivory"] .cnRailHead,
+html[data-theme="ivory"] .cnSearchBox,
+html[data-theme="ivory"] .cnTabs,
+html[data-theme="ivory"] .cnDrawerHead { border-color: var(--iv-line-soft); }
+html[data-theme="ivory"] .cnTabs { background: #F5F0E7; }
+html[data-theme="ivory"] .cnTab { border-radius: 8px 8px 0 0; color: var(--c-muted); }
+html[data-theme="ivory"] .cnTab:hover { background: var(--iv-hover); color: var(--c-bright); }
+html[data-theme="ivory"] .cnTab.active { border-color: var(--iv-line-soft); background: #FCFBF7; color: var(--c-bright); }
+html[data-theme="ivory"] .cnHeadIconBtn { border-radius: 8px; color: var(--c-muted); }
+html[data-theme="ivory"] .cnHeadIconBtn:hover { border-color: var(--line); background: var(--iv-hover); color: var(--c-bright); }
+html[data-theme="ivory"] .cnHeadIconBtn.active,
+html[data-theme="ivory"] .cnHeadIconBtn.primary { border-color: var(--iv-accent-line); background: var(--iv-accent-soft); color: var(--iv-accent-strong); }
 html[data-theme="ivory"] .cnIconBtn,
 html[data-theme="ivory"] .cvIconBtn {
   border-radius: 10px; border-color: var(--line); background: #FFFDF9; color: var(--c2);
@@ -2453,23 +2804,109 @@ html[data-theme="ivory"] .cnIconBtn.primary,
 html[data-theme="ivory"] .cvIconBtn.primary {
   border-color: var(--c); background: var(--c); color: #FFFDF9;
 }
+html[data-theme="ivory"] .cnSidePrompt { background: var(--iv-surface); }
 html[data-theme="ivory"] .cnTreeRow,
-html[data-theme="ivory"] .cvCard { border-radius: 11px; }
+html[data-theme="ivory"] .cvCard,
+html[data-theme="ivory"] .cnHit,
+html[data-theme="ivory"] .cnTagRow,
+html[data-theme="ivory"] .cnOutlineItem { border-radius: 10px; }
 html[data-theme="ivory"] .cnTreeRow:hover,
-html[data-theme="ivory"] .cvCard:hover { background: var(--iv-hover); }
+html[data-theme="ivory"] .cvCard:hover,
+html[data-theme="ivory"] .cnHit:hover,
+html[data-theme="ivory"] .cnTagRow:hover,
+html[data-theme="ivory"] .cnOutlineItem:hover { background: var(--iv-hover); color: var(--c-bright); }
 html[data-theme="ivory"] .cnTreeRow.active,
 html[data-theme="ivory"] .cvCard.active {
   border-color: var(--iv-accent-line); background: #FFFDF9;
   box-shadow: 0 2px 8px rgba(68, 52, 34, .06);
 }
-html[data-theme="ivory"] .cnSyncPill { border-radius: 999px; border-color: var(--line); background: var(--iv-surface); }
+html[data-theme="ivory"] .cnTreeRow.drop-target {
+  border-color: var(--c);
+  background: var(--iv-accent-soft);
+  box-shadow: inset 0 0 0 1px var(--iv-accent-line);
+}
+html[data-theme="ivory"] .cnRootDropZone {
+  border-radius: 10px;
+  border-color: var(--iv-accent-line);
+  color: var(--iv-accent-strong);
+  background: var(--iv-accent-softer);
+}
+html[data-theme="ivory"] .cnRootDropZone.drop-target {
+  border-color: var(--c);
+  background: var(--iv-accent-soft);
+  color: var(--c-bright);
+}
+html[data-theme="ivory"] .cnDragGhost {
+  border-radius: 9px;
+  border-color: var(--c);
+  background: #FFFDF9;
+  color: var(--iv-accent-strong);
+  box-shadow: var(--iv-shadow-float);
+}
+html[data-theme="ivory"] .cnRowActBtn {
+  color: #C47239;
+  border-radius: 5px;
+}
+html[data-theme="ivory"] .cnRowActBtn:hover {
+  color: #A65B26;
+  background: var(--iv-accent-soft);
+}
+html[data-theme="ivory"] .cnRowActBtn.danger:hover {
+  color: var(--iv-danger);
+  background: rgba(207, 75, 75, .11);
+}
+html[data-theme="ivory"] .cnTabClose:hover {
+  color: #A65B26;
+  background: var(--iv-accent-soft);
+}
+html[data-theme="ivory"] .cnHitTitle,
+html[data-theme="ivory"] .cnCrumbs .cur,
+html[data-theme="ivory"] .cnInlineTitle,
+html[data-theme="ivory"] .cnLinkCard strong,
+html[data-theme="ivory"] .cnAiPropHead strong { color: var(--c-bright); }
+html[data-theme="ivory"] .cnTagFilterBar { border-radius: 8px; border-color: var(--iv-accent-line); background: var(--iv-accent-soft); color: var(--c-bright); }
+html[data-theme="ivory"] .cnTagChip,
+html[data-theme="ivory"] .cnTagAddBtn,
+html[data-theme="ivory"] .cnTagInlineInput,
+html[data-theme="ivory"] .cnInlineTag,
+html[data-theme="ivory"] .cnAiToggle,
+html[data-theme="ivory"] .cnAiChip,
+html[data-theme="ivory"] .cnAiSugTag,
+html[data-theme="ivory"] .cnDrawerTab { border-radius: 999px; }
+html[data-theme="ivory"] .cnTagChip { border-color: var(--iv-accent-line); background: var(--iv-accent-softer); color: var(--iv-accent-strong); }
+html[data-theme="ivory"] .cnTagInlineInput { background: #FFFDF9; color: var(--c-bright); }
+html[data-theme="ivory"] .cnInlineTag { background: rgba(125, 100, 176, .12); color: var(--violet); }
+html[data-theme="ivory"] .cnCallout { border-radius: 10px; border-color: var(--line); background: #FFFDF9; }
 html[data-theme="ivory"] .cnConflictBar {
   border-bottom-color: rgba(212, 126, 26, .35); background: rgba(212, 126, 26, .10); color: var(--c-bright);
 }
+html[data-theme="ivory"] .cnUndoBar {
+  border-bottom-color: var(--iv-accent-line); background: var(--iv-accent-soft); color: var(--c-bright);
+}
+html[data-theme="ivory"] .cnConflictDiff { background: #FAF6EF; border-bottom-color: rgba(212, 126, 26, .35); }
+html[data-theme="ivory"] .cnConflictCol:first-child { border-right-color: var(--iv-line-soft); }
 html[data-theme="ivory"] .cnTextarea {
   background: #FAF6EF; border-right-color: var(--iv-line-soft); color: #362F28;
 }
 html[data-theme="ivory"] .cnPreview { color: var(--c-bright); background: #FCFBF7; }
+html[data-theme="ivory"] .cnAcPop { border-radius: 10px; background: #FFFDF9; box-shadow: var(--iv-shadow-float); }
+html[data-theme="ivory"] .cnAcItem { border-radius: 6px; color: var(--c2); }
+html[data-theme="ivory"] .cnAcItem.active,
+html[data-theme="ivory"] .cnAcItem:hover { background: var(--iv-accent-soft); color: var(--iv-accent-strong); }
+html[data-theme="ivory"] .cnDrawer { border-left-color: var(--iv-line-soft); background: #F6F1E8; }
+html[data-theme="ivory"] .cnDrawerTab.active { border-color: var(--iv-accent-line); background: var(--iv-accent-soft); color: var(--iv-accent-strong); }
+html[data-theme="ivory"] .cnLinkCard,
+html[data-theme="ivory"] .cnAiCompose,
+html[data-theme="ivory"] .cnAiProposal,
+html[data-theme="ivory"] .cnSelect { border-radius: 10px; border-color: var(--line); background: #FFFDF9; color: var(--c-bright); }
+html[data-theme="ivory"] .cnAiCompose textarea { color: var(--c-bright); }
+html[data-theme="ivory"] .cnAiToggle.on,
+html[data-theme="ivory"] .cnAiSugTag.checked { border-color: var(--c); background: var(--iv-accent-soft); color: var(--iv-accent-strong); }
+html[data-theme="ivory"] .cnAiChip { border-color: var(--line); background: #FFFDF9; color: var(--c2); }
+html[data-theme="ivory"] .cnAiChip:hover { border-color: var(--c); background: var(--iv-accent-soft); color: var(--iv-accent-strong); }
+html[data-theme="ivory"] .cnAiDiffBox { border-radius: 8px; border-color: var(--iv-line-soft); background: #FAF6EF; color: var(--c-bright); }
+html[data-theme="ivory"] .cnDiffLine.add { background: rgba(45, 147, 100, .12); color: #1F6E49; }
+html[data-theme="ivory"] .cnDiffLine.del { background: rgba(207, 75, 75, .10); color: #A83535; }
 
 html[data-theme="ivory"] .cvLockBox {
   clip-path: none; border-radius: 24px; border-color: var(--iv-accent-line);

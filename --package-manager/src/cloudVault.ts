@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import type { Settings } from './chat';
 import type { HudVisibility } from './hudPerf';
 import { initCloudFiles } from './cloudFiles';
 import { initCloudNotes } from './cloudNotes';
@@ -19,6 +20,8 @@ import {
 
 export interface CloudVaultOptions {
   nativeWindows: boolean;
+  getModels?: () => Settings[];
+  onOpenAiSettings?: () => void;
   onStatusChange?: (status: CloudStatus, vaultUnlocked?: boolean) => void;
   onToast?: (message: string, title?: string) => void;
 }
@@ -38,6 +41,7 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
   }
 
   const closeBtn = document.getElementById('closeCloudVault') as HTMLButtonElement | null;
+  const cloudShell = dialog.querySelector<HTMLElement>('.cloudShell');
   const headerAccountBtn = document.getElementById('cloudHeaderAccount') as HTMLButtonElement | null;
   const headerAccountText = document.getElementById('cloudHeaderAccountText');
 
@@ -103,6 +107,7 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
 
   const switchSection = (section: CloudSection) => {
     currentSection = section;
+    if (section !== 'notes') cloudShell?.classList.remove('focus-wide');
     for (const btn of navButtons) {
       btn.setAttribute('aria-pressed', String(btn.dataset.section === section));
     }
@@ -144,6 +149,14 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
         container: panes.notes,
         nativeWindows: options.nativeWindows,
         isConnected: () => status.connected,
+        getModels: options.getModels,
+        onOpenAiSettings: options.onOpenAiSettings
+          ? () => {
+              dialog.close();
+              options.onOpenAiSettings?.();
+            }
+          : undefined,
+        onToggleFocusWide: () => Boolean(cloudShell?.classList.toggle('focus-wide')),
         onCountChange: count => updateCounts('notes', count),
         onToast: options.onToast,
       })

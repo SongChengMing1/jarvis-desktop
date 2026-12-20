@@ -316,6 +316,113 @@ impl NotesCache {
         Ok(updated)
     }
 
+    pub fn upsert_local_folder(
+        &self,
+        id: &str,
+        name: &str,
+        parent_id: Option<String>,
+        now: u64,
+    ) -> Result<CloudNoteNode, String> {
+        let safe_id = sanitize_note_id(id)?;
+        let safe_name = sanitize_entry_name(name, false)?;
+        let mut nodes = self.load_nodes()?;
+        let node = CloudNoteNode {
+            id: safe_id,
+            remote_id: None,
+            name: safe_name,
+            parent_id,
+            is_folder: true,
+            sync_state: NoteSyncState::OfflineDraft,
+            remote_modified_time: None,
+            local_updated_at: now,
+            size: 0,
+        };
+        nodes.push(node.clone());
+        sort_nodes(&mut nodes);
+        self.save_nodes(&nodes)?;
+        Ok(node)
+    }
+
+    pub fn move_node(
+        &self,
+        item_id: &str,
+        target_parent_id: Option<String>,
+        now: u64,
+    ) -> Result<CloudNoteNode, String> {
+        let safe_id = sanitize_note_id(item_id)?;
+        let target_parent = match target_parent_id {
+            Some(ref pid) if !pid.trim().is_empty() => Some(sanitize_note_id(pid)?),
+            _ => None,
+        };
+        let mut nodes = self.load_nodes()?;
+        let idx = nodes
+            .iter()
+            .position(|n| n.id == safe_id)
+            .ok_or("找不到指定笔记或目录")?;
+        if let Some(ref pid) = target_parent {
+            let parent_node = nodes
+                .iter()
+                .find(|n| n.id == *pid)
+                .ok_or("目标目录不存在")?;
+            if !parent_node.is_folder {
+                return Err("目标位置不是目录".into());
+            }
+            if nodes[idx].is_folder {
+                let mut cur = Some(pid.as_str());
+                while let Some(cid) = cur {
+                    if cid == safe_id {
+                        return Err("不能将目录移动到自身或其子目录中".into());
+                    }
+                    cur = nodes
+                        .iter()
+                        .find(|n| n.id == cid)
+                        .and_then(|n| n.parent_id.as_deref());
+                }
+            }
+        }
+        nodes[idx].parent_id = target_parent;
+        nodes[idx].local_updated_at = now;
+        if nodes[idx].remote_id.is_some() && nodes[idx].sync_state == NoteSyncState::Synced {
+            nodes[idx].sync_state = NoteSyncState::Dirty;
+        }
+        let updated = nodes[idx].clone();
+        sort_nodes(&mut nodes);
+        self.save_nodes(&nodes)?;
+        Ok(updated)
+    }
+
+    pub fn remove_subtree(&self, item_id: &str) -> Result<Vec<CloudNoteNode>, String> {
+        let safe_id = sanitize_note_id(item_id)?;
+        let nodes = self.load_nodes()?;
+        let mut to_remove = vec![safe_id.clone()];
+        let mut cursor = 0;
+        while cursor < to_remove.len() {
+            let parent = to_remove[cursor].clone();
+            cursor += 1;
+            for node in &nodes {
+                if node.parent_id.as_deref() == Some(parent.as_str())
+                    && !to_remove.iter().any(|id| id == &node.id)
+                {
+                    to_remove.push(node.id.clone());
+                }
+            }
+        }
+        let mut removed = Vec::new();
+        let mut kept = Vec::with_capacity(nodes.len());
+        for node in nodes {
+            if to_remove.iter().any(|id| id == &node.id) {
+                if !node.is_folder {
+                    self.remove_content(&node.id);
+                }
+                removed.push(node);
+            } else {
+                kept.push(node);
+            }
+        }
+        self.save_nodes(&kept)?;
+        Ok(removed)
+    }
+
     pub fn root(&self) -> &Path {
         &self.root
     }
@@ -396,6 +503,41 @@ mod tests {
         let n2 = merged.iter().find(|n| n.id == "local-2").unwrap();
         assert_eq!(n1.sync_state, NoteSyncState::Conflict);
         assert_eq!(n2.sync_state, NoteSyncState::OfflineDraft);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn move_node_updates_parent_and_rejects_folder_cycles() {
+        let dir = std::env::temp_dir().join(format!(
+            "jarvis-notes-cache-move-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        let cache = NotesCache::new(dir.clone());
+
+        let d1 = cache
+            .upsert_local_folder("dir-1", "目录A", None, 10)
+            .unwrap();
+        let d2 = cache
+            .upsert_local_folder("dir-2", "子目录B", Some(d1.id.clone()), 11)
+            .unwrap();
+        let note = cache
+            .upsert_local_draft("note-1", "文章", Some(d1.id.clone()), "# Hi", 12)
+            .unwrap();
+
+        let moved = cache
+            .move_node(&note.id, Some(d2.id.clone()), 20)
+            .expect("move note into child folder");
+        assert_eq!(moved.parent_id.as_deref(), Some("dir-2"));
+
+        assert!(cache.move_node(&d1.id, Some(d1.id.clone()), 21).is_err());
+        assert!(cache.move_node(&d1.id, Some(d2.id.clone()), 22).is_err());
+
+        let removed = cache.remove_subtree(&d1.id).expect("remove subtree");
+        assert_eq!(removed.len(), 3);
+        assert!(cache.load_nodes().unwrap().is_empty());
+        assert!(cache.read_content(&note.id).unwrap().is_none());
 
         let _ = fs::remove_dir_all(&dir);
     }

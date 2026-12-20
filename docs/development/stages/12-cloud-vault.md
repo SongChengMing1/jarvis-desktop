@@ -85,3 +85,20 @@
 - [x] **04 密码本**：单文件端到端加密建库、居中解锁小窗、左侧常驻存入/手动锁图标、4 类全息卡片、按住窥视与分色读码、密码生成器、保存/删除旋转加载反馈及仅重启后重新验证均已通过实测。
 - **带入阶段 13（Beta 安装包与跨机测试）**：随 Beta 安装包构建一并核对生产构建分包体积及跨机升级/干净安装表现。
 
+### 2026-12-20 笔记本模块 Obsidian 轻量化与 AI 协同升级（按原型 [cloud-notes.html](../../../prototypes/cloud-notes.html) 落地）
+- **交互原型先行**：新增 [prototypes/cloud-notes.html](../../../prototypes/cloud-notes.html) 并收录至 [prototypes/index.html](../../../prototypes/index.html)，验证冰蓝 + 暖象牙双主题、零灰字与零 `backdrop-filter`。明确不做 Quick Switcher 与每日速记，编辑器定为路线 A（轻量增强 Markdown 引擎）。
+- **知识网络与笔记专用渲染层**：
+  - [src/cloudNotesIndex.ts](../../../--package-manager/src/cloudNotesIndex.ts)：纯前端增量索引，支持 YAML Frontmatter 解析与标签回写、正文 `#tag` / `[[双链]]`（含 `#章节` 与 `|别名`）/ H1–H6 大纲提取、重命名自动重写 `[[双链]]`、全文检索及低 Token 的 `VaultAiContext`（Top 50 已有标签词表 + Top 60 笔记目录 + 可选关联笔记正文）。
+  - [src/noteMarkdown.ts](../../../--package-manager/src/noteMarkdown.ts)：独立笔记渲染器（按需懒加载，不改动聊天 `markdown.ts`），支持可勾选回写待办 `- [ ]`/`- [x]`、Obsidian Callout（`> [!NOTE|TIP|WARNING|IMPORTANT]`）、`[[双链]]` 跳转/缺省新建、KaTeX 公式、代码高亮及 Tauri Opener 安全外链。
+- **工作区升级与 AI 笔记助手**：
+  - [src/cloudNotesAi.ts](../../../--package-manager/src/cloudNotesAi.ts)：复用应用已配置 AI 模型（`main.ts` → `cloudVault.ts` → `cloudNotes.ts` 透传 `getModels`），提供「整理并关联」「润色选区/全文」「续写起草」「总结要点」及自定义指令；流式输出 + 逐项标签勾选（区分复用/新建）+ LCS 行级差异对比 + 显式应用与一键撤回，严禁静默覆盖原文。
+  - [src/cloudNotes.ts](../../../--package-manager/src/cloudNotes.ts) & [src/styles.css](../../../--package-manager/src/styles.css)：可折叠三视图左栏（目录树/全文搜索/标签）、多标签页与历史前进后退、专注宽屏切换、Inline Title + Frontmatter 属性条、路线 A 增强编辑（`Tab` 缩进、智能回车、`Ctrl+B/I/K/E/S`、`[[` 与 `#` 行内补全、分栏同步滚动）、本地/云端冲突双栏对比、右侧三合一抽屉（大纲/反链/AI 助手），全面适配冰蓝 HUD 与暖象牙双主题。
+- **Rust 原生后端增量**：
+  - [src-tauri/src/ai/native.rs](../../../--package-manager/src-tauri/src/ai/native.rs) & [src-tauri/src/lib.rs](../../../--package-manager/src-tauri/src/lib.rs)：新增独立取消通道 `cloud_notes_ai_stream` / `cloud_notes_ai_stop`（不干扰主 HUD 对话流）。
+  - [src-tauri/src/cloud/notes_cache.rs](../../../--package-manager/src-tauri/src/cloud/notes_cache.rs) & [src-tauri/src/cloud/drive_ops.rs](../../../--package-manager/src-tauri/src/cloud/drive_ops.rs)：新增 `cloud_notes_move`（跨目录移动与防循环校验）、离线建目录与同步自动补建远端目录链、离线重命名降级落盘以及删目录时递归清理本地子缓存。
+- **本地验证（2026-12-20，WSL Linux）**：
+  - `./node_modules/.bin/tsc --noEmit` 零错误；
+  - `node --test tests/*.test.mjs` **97/97 通过**（含新增 `tests/cloudNotes.test.mjs` 7 项）；
+  - `cargo fmt --check` 通过、`cargo check --locked --offline` 通过、`cargo test --lib --locked --offline` **53/53 通过**（含新增 `notes_cache` 移动/防循环/子树清理单测）。
+- **Windows 实机验收（2026-12-20，用户实测通过）**：已实测并修复三项实机体验细节——① 目录树拖拽移动改用 Pointer Events 绕开 Tauri 2 WebView2 原生 `IDropTarget` 拦截，支持拖入目录与拖回根目录；② 云匣弹窗扩大至 `1240×780` 并收紧三栏宽度与工具栏防溢出，三栏同开时 AI 图标不越界；③ 米白主题行操作图标改为陶土橙 `#C47239` 提升对比度。全部笔记本升级项（含知识网络、路线 A 编辑、AI 助手与指针拖拽）已通过实机测试。
+
