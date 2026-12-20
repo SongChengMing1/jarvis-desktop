@@ -23,6 +23,7 @@
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
+[hidden] { display: none !important; }
 html, body {
   width: 100%; height: 100%; overflow: hidden;
   background: var(--bg); color: var(--c2);
@@ -549,11 +550,14 @@ body:has(#newsDialog[open]) #news ul { animation-play-state: paused; }
   border-radius: 50%; background: var(--c); box-shadow: 0 0 6px var(--c);
 }
 #dockModelLabel { max-width: 132px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#openCloudVault .dot { background: rgba(146, 214, 232, .38); box-shadow: none; }
+#openCloudVault .dot[data-state="connected"] { background: var(--c); box-shadow: 0 0 7px var(--c); }
+#openCloudVault .dot[data-state="unlocked"] { background: var(--warn); box-shadow: 0 0 7px var(--warn); }
 #openSettings svg { transition: transform .3s var(--ease); }
 #openSettings:hover svg { transform: rotate(45deg); }
 
 #dockModelPop {
-  position: absolute; right: 118px; bottom: 68px; width: 268px;
+  position: absolute; right: 162px; bottom: 68px; width: 268px;
   background: var(--deck-bg); border: 1px solid var(--line-strong);
   box-shadow: 0 -8px 28px rgba(0, 6, 16, .82), 0 0 18px rgba(95, 244, 255, .2);
   padding: 6px; display: none; z-index: 25;
@@ -872,6 +876,591 @@ body:has(#newsDialog[open]) #news ul { animation-play-state: paused; }
 #projectRemovalPath { max-height: 7em; overflow: auto; }
 #projectRemoval .projectRowActions { justify-content: flex-end; margin-top: 10px; }
 #wslDialog { width: min(460px, calc(100vw / var(--hud-dialog-scale, 1) - 36px)); }
+
+/* =========================================================
+   CLOUD VAULT WORKBENCH (云匣 · 4 页签独立 · 极简零灰字)
+   ========================================================= */
+#cloudVaultDialog {
+  width: min(1060px, calc(100vw / var(--hud-dialog-scale, 1) - 36px));
+  height: min(700px, calc(100vh / var(--hud-dialog-scale, 1) - 36px));
+  max-height: calc(100vh / var(--hud-dialog-scale, 1) - 36px);
+}
+.cloudHdAccount {
+  margin-left: auto;
+  display: inline-flex; align-items: center; gap: 8px;
+  height: 28px; padding: 0 11px;
+  border: 1px solid var(--line);
+  background: rgba(95, 244, 255, .04);
+  color: var(--c2); font: 12px var(--mono);
+  cursor: pointer; white-space: nowrap;
+  transition: border-color .16s, background .16s, color .16s;
+}
+.cloudHdAccount:hover { border-color: var(--c); background: rgba(95, 244, 255, .12); color: #fff; }
+.cloudHdAccount .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 6px var(--ok); flex: none; }
+.cloudHdAccount.offline .dot { background: rgba(146, 214, 232, .45); box-shadow: none; }
+
+.cloudShell {
+  display: grid;
+  grid-template-columns: 184px minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+#cloudNav {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 16px 12px;
+  border-right: 1px solid rgba(95, 244, 255, .12);
+  background: rgba(2, 10, 20, .62);
+}
+#cloudNav button[data-section] {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--c-muted);
+  font: 13px var(--sans);
+  text-align: left;
+  cursor: pointer;
+  transition: background .15s, border-color .15s, color .15s;
+}
+#cloudNav button[data-section] .nav-idx { font: 10.5px var(--mono); color: rgba(95, 244, 255, .42); }
+#cloudNav button[data-section] .nav-pill { margin-left: auto; font: 10.5px var(--mono); color: var(--c-muted); }
+#cloudNav button[data-section] .nav-dot { margin-left: auto; width: 6px; height: 6px; border-radius: 50%; flex: none; }
+#cloudNav button[data-section] .nav-dot.ok { background: var(--ok); box-shadow: 0 0 6px var(--ok); }
+#cloudNav button[data-section] .nav-dot.off { background: rgba(146, 214, 232, .35); }
+#cloudNav button[data-section] .nav-dot.warn { background: var(--warn); box-shadow: 0 0 6px var(--warn); }
+#cloudNav button[data-section]:is(:hover, :focus-visible) { background: rgba(95, 244, 255, .07); color: #e8fcff; outline: none; }
+#cloudNav button[data-section][aria-pressed="true"] {
+  border-color: rgba(95, 244, 255, .48);
+  background: linear-gradient(90deg, rgba(95, 244, 255, .17), rgba(95, 244, 255, .03));
+  color: #fff;
+}
+#cloudNav button[data-section][aria-pressed="true"]::before {
+  content: "";
+  position: absolute; left: -1px; top: 6px; bottom: 6px; width: 2.5px;
+  background: var(--c); box-shadow: 0 0 8px var(--c);
+}
+#cloudNav button[data-section][aria-pressed="true"] .nav-idx { color: var(--c); }
+
+#cloudMain {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.cloudView {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.cloudInlineStatus {
+  margin: 0;
+  font: 12.5px/1.45 var(--sans);
+  color: var(--c2);
+}
+.cloudInlineStatus:empty { display: none; }
+.cloudInlineStatus[data-tone="ok"] { color: var(--ok); }
+.cloudInlineStatus[data-tone="warn"] { color: var(--warn); }
+.cloudInlineStatus[data-tone="err"] { color: #ff8e8e; }
+
+/* --- 01 云端连接 (Dedicated Connection Deck) --- */
+.cloudConnPage {
+  flex: 1;
+  overflow-y: auto;
+  padding: 22px 26px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.cloudConnHero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 20px 22px;
+  border: 1px solid rgba(110, 255, 184, .46);
+  background: linear-gradient(135deg, rgba(10, 44, 48, .66), rgba(3, 14, 26, .78));
+  box-shadow: inset 0 0 24px rgba(110, 255, 184, .06);
+  clip-path: polygon(12px 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%, 0 12px);
+}
+.cloudConnHero.offline {
+  border-color: rgba(255, 182, 72, .42);
+  background: linear-gradient(135deg, rgba(36, 26, 14, .46), rgba(3, 14, 26, .78));
+  box-shadow: none;
+}
+.cloudConnId { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.cloudConnId h4 {
+  margin: 0;
+  font: 600 16px var(--sans);
+  color: #fff;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.cloudConnAvatar {
+  width: 42px; height: 42px; flex: none;
+  display: grid; place-items: center;
+  border: 1px solid rgba(110, 255, 184, .5);
+  background: rgba(110, 255, 184, .09);
+  color: var(--ok); font: 600 18px var(--mono);
+}
+.cloudConnHero.offline .cloudConnAvatar {
+  border-color: rgba(255, 182, 72, .45);
+  background: rgba(255, 182, 72, .08);
+  color: var(--warn);
+}
+.cloudConnActs { display: flex; align-items: center; gap: 8px; flex: none; }
+
+.cloudTopoGrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.cloudTopoCard {
+  position: relative;
+  padding: 18px 18px 16px;
+  border: 1px solid var(--line);
+  background: rgba(4, 20, 35, .58);
+  text-align: left;
+  cursor: pointer;
+  color: var(--c2);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
+  transition: border-color .16s, background .16s;
+}
+.cloudTopoCard:hover { border-color: var(--c); background: rgba(95, 244, 255, .09); }
+.cloudTopoCard .top { display: flex; align-items: center; justify-content: space-between; }
+.cloudTopoCard .ico {
+  width: 32px; height: 32px;
+  display: grid; place-items: center;
+  border: 1px solid rgba(95, 244, 255, .32);
+  color: var(--c); font-size: 15px;
+}
+.cloudTopoCard.vault .ico { border-color: rgba(255, 182, 72, .45); color: var(--warn); }
+.cloudTopoCard .count { font: 12px var(--mono); color: var(--c-muted); }
+.cloudTopoCard .foot { display: flex; align-items: center; justify-content: space-between; }
+.cloudTopoCard strong { font: 600 15px var(--sans); color: #fff; }
+.cloudTopoCard .arrow { font: 14px var(--mono); color: var(--c); opacity: .65; transition: transform .16s var(--ease), opacity .16s; }
+.cloudTopoCard:hover .arrow { opacity: 1; transform: translate3d(3px, 0, 0); }
+
+.cloudCredBar {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  padding: 12px 16px;
+  border: 1px solid rgba(95, 244, 255, .17);
+  background: rgba(95, 244, 255, .03);
+}
+.cloudCredBar .lbl { display: flex; align-items: center; gap: 8px; font: 500 13px var(--sans); color: #effdff; }
+.cloudCredBar .right { display: flex; align-items: center; gap: 8px; }
+.cloudOauthDrawer {
+  padding: 14px 16px;
+  border: 1px solid rgba(95, 244, 255, .18);
+  border-top: 0;
+  background: rgba(2, 12, 22, .64);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.cloudOauthDrawerFoot {
+  grid-column: 1 / -1;
+  display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap;
+}
+.cloudOauthDrawerFoot .cloudInlineStatus { margin-right: auto; }
+
+/* Minimal unconnected gate for sub-tabs */
+.cloudGate { flex: 1; display: grid; place-items: center; padding: 24px; }
+.cloudGateCard {
+  width: min(360px, 100%);
+  padding: 28px 24px;
+  border: 1px solid var(--line);
+  background: rgba(4, 18, 32, .65);
+  text-align: center;
+  display: flex; flex-direction: column; align-items: center; gap: 14px;
+  clip-path: polygon(12px 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%, 0 12px);
+}
+.cloudGateCard h3 { margin: 0; font: 600 15px var(--sans); color: #fff; }
+
+/* --- 02 云端文件 (Quiet Chrome Explorer) --- */
+.cfBar {
+  flex: none;
+  height: 52px;
+  padding: 0 22px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border-bottom: 1px solid rgba(95, 244, 255, .11);
+}
+.cfCrumbs { display: flex; align-items: center; gap: 4px; font: 13px var(--mono); margin-right: auto; min-width: 0; overflow: hidden; }
+.cfCrumbs button {
+  background: transparent; border: 0; color: var(--c); cursor: pointer;
+  padding: 3px 6px; font: inherit; white-space: nowrap;
+}
+.cfCrumbs button:disabled { color: #fff; cursor: default; font-weight: 600; }
+.cfCrumbs span { color: rgba(146, 214, 232, .4); }
+.cfSearch { width: 176px; height: 32px; }
+.cfInlinePrompt {
+  flex: none;
+  display: flex; align-items: center; gap: 8px;
+  padding: 8px 22px;
+  border-bottom: 1px solid rgba(95, 244, 255, .24);
+  background: rgba(6, 26, 46, .72);
+}
+.cfInlinePrompt .hud-input { flex: 1; height: 32px; }
+.cfProgress {
+  flex: none;
+  display: flex; align-items: center; gap: 10px;
+  padding: 8px 22px;
+  border-bottom: 1px solid rgba(95, 244, 255, .2);
+  background: rgba(5, 24, 42, .7);
+  font: 12px var(--mono); color: var(--c2);
+}
+.cfProgressTrack { flex: 1; height: 4px; background: rgba(95, 244, 255, .14); overflow: hidden; }
+.cfProgressTrack i { display: block; width: 100%; height: 100%; background: var(--c); transform-origin: left center; transform: scaleX(0); }
+
+.cfDropArea {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px 14px;
+  transition: background .15s;
+}
+.cfDropArea.dragover { background: rgba(95, 244, 255, .07); outline: 1px dashed var(--c); outline-offset: -4px; }
+.cfHead, .cfRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 86px 132px 156px;
+  align-items: center;
+  gap: 12px;
+  padding: 0 12px;
+}
+.cfHead {
+  height: 30px;
+  font: 11px var(--mono); letter-spacing: 1px;
+  color: rgba(146, 214, 232, .5);
+  border-bottom: 1px solid rgba(95, 244, 255, .11);
+}
+.cfRow {
+  height: 44px;
+  border-bottom: 1px solid rgba(95, 244, 255, .06);
+  transition: background .14s;
+}
+.cfRow:hover { background: rgba(95, 244, 255, .075); }
+.cfRowMain {
+  display: flex; align-items: center; gap: 10px; min-width: 0;
+  background: transparent; border: 0; color: #effdff;
+  text-align: left; cursor: pointer; font: 13px var(--sans); padding: 6px 0;
+}
+.cfTypeTag {
+  flex: none; width: 34px; height: 22px;
+  display: grid; place-items: center;
+  font: 600 9.5px var(--mono);
+  border: 1px solid rgba(95, 244, 255, .28); color: var(--c);
+}
+.cfTypeTag.dir { border-color: rgba(255, 182, 72, .5); color: var(--warn); background: rgba(255, 182, 72, .06); }
+.cfTypeTag.code { border-color: rgba(110, 255, 184, .45); color: var(--ok); }
+.cfTypeTag.img { border-color: rgba(214, 164, 255, .45); color: var(--violet); }
+.cfName { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cfExtHint { font: 10.5px var(--mono); color: var(--c); opacity: 0; transition: opacity .14s; flex: none; }
+.cfRow:hover .cfExtHint { opacity: .88; }
+.cfMeta { font: 11.5px var(--mono); color: var(--c-muted); text-align: right; white-space: nowrap; }
+.cfRowActs {
+  display: flex; align-items: center; justify-content: flex-end; gap: 4px;
+  opacity: .22; transition: opacity .15s;
+}
+.cfRow:hover .cfRowActs, .cfRow:focus-within .cfRowActs { opacity: 1; }
+.cfGhostBtn {
+  height: 26px; padding: 0 8px;
+  border: 1px solid transparent; background: transparent;
+  color: var(--c-muted); font: 11.5px var(--sans); cursor: pointer;
+}
+.cfGhostBtn:hover { border-color: var(--line); background: rgba(95, 244, 255, .1); color: #fff; }
+.cfEmpty { padding: 48px 18px; text-align: center; color: var(--c-muted); font: 13px var(--sans); }
+
+/* --- 03 笔记本 (Clean 2-Pane Markdown Studio + Unified Icon Toolbar) --- */
+.cnShell {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 224px minmax(0, 1fr);
+}
+.cnRail {
+  display: flex; flex-direction: column; min-height: 0;
+  border-right: 1px solid rgba(95, 244, 255, .11);
+  background: rgba(2, 11, 22, .45);
+}
+.cnRailTop {
+  padding: 10px;
+  display: flex; flex-direction: column; gap: 8px;
+  border-bottom: 1px solid rgba(95, 244, 255, .11);
+}
+.cnRailTop .hud-input { height: 30px; font-size: 12px; }
+.cnIconRow { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.cnIconBtn {
+  height: 30px; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid var(--line); background: rgba(95, 244, 255, .045);
+  color: var(--c2); cursor: pointer;
+  transition: border-color .16s, background .16s, color .16s, box-shadow .16s;
+}
+.cnIconBtn:hover { border-color: var(--c); background: rgba(95, 244, 255, .15); color: #fff; box-shadow: 0 0 10px rgba(95, 244, 255, .18); }
+.cnIconBtn.primary { border-color: rgba(95, 244, 255, .52); background: rgba(95, 244, 255, .13); color: #fff; }
+.cnIconBtn svg { width: 15px; height: 15px; display: block; }
+.cnSidePrompt { display: flex; gap: 5px; flex-wrap: wrap; padding: 8px 10px; border-bottom: 1px solid rgba(95, 244, 255, .12); }
+.cnSidePrompt .hud-input { flex: 1 1 100%; height: 28px; font-size: 12px; }
+
+.cnTree { flex: 1; overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 2px; }
+.cnTreeRow {
+  display: flex; align-items: center; gap: 4px;
+  height: 32px; padding: 0 8px;
+  border: 1px solid transparent;
+}
+.cnTreeRow:hover { background: rgba(95, 244, 255, .075); }
+.cnTreeRow.active { border-color: rgba(95, 244, 255, .38); background: rgba(95, 244, 255, .13); }
+.cnTreeRow.selected-dir { border-color: rgba(255, 182, 72, .42); }
+.cnTreeMain {
+  display: flex; align-items: center; gap: 7px; flex: 1; min-width: 0;
+  background: transparent; border: 0; color: #e8fcff;
+  text-align: left; cursor: pointer; font: 12.5px var(--sans); padding: 2px 0;
+}
+.cnTreeName { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cnFolderGlyph { color: var(--warn); font-size: 11px; flex: none; }
+.cnDot { margin-left: auto; width: 6px; height: 6px; border-radius: 50%; flex: none; }
+.cnDot.warn { background: var(--warn); }
+.cnDot.draft { background: var(--c); }
+.cnDot.err { background: #ff6e6e; }
+.cnTinyDel {
+  background: transparent; border: 0; color: rgba(146, 214, 232, .5);
+  cursor: pointer; font: 14px/1 var(--mono); padding: 0 3px;
+  opacity: 0; transition: opacity .14s, color .14s;
+}
+.cnTreeRow:hover .cnTinyDel { opacity: 1; }
+.cnTinyDel:hover { color: #ff8e8e; }
+.cnEmpty { padding: 20px 8px; font: 12px var(--sans); color: var(--c-muted); text-align: center; }
+
+.cnStage { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.cnBar {
+  flex: none;
+  height: 52px; padding: 0 20px;
+  display: flex; align-items: center; gap: 10px;
+  border-bottom: 1px solid rgba(95, 244, 255, .11);
+}
+.cnTitleInput {
+  flex: 1; min-width: 0;
+  background: transparent; border: 0; outline: none;
+  color: #fff; font: 600 16px var(--sans); user-select: text;
+}
+.cnSyncPill {
+  font: 11px var(--mono); padding: 2px 8px;
+  border: 1px solid rgba(95, 244, 255, .24); color: var(--c-muted); white-space: nowrap;
+}
+.cnSyncPill[data-cls="ok"] { border-color: rgba(110, 255, 184, .38); color: var(--ok); }
+.cnSyncPill[data-cls="warn"] { border-color: rgba(255, 182, 72, .5); color: var(--warn); }
+.cnSyncPill[data-cls="draft"] { border-color: rgba(95, 244, 255, .48); color: var(--c); }
+.cnSyncPill[data-cls="err"] { border-color: rgba(255, 110, 110, .6); color: #ff8e8e; }
+.cnModeBlade button { padding: 5px 11px; font-size: 12px; }
+.cnConflictBar {
+  flex: none;
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 8px 20px;
+  border-bottom: 1px solid rgba(255, 182, 72, .45);
+  background: rgba(255, 182, 72, .11);
+  color: #ffdfad; font: 12px var(--sans);
+}
+.cnWorkArea { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; }
+.cnWorkArea.mode-edit, .cnWorkArea.mode-preview { grid-template-columns: 1fr; }
+.cnTextarea {
+  width: 100%; height: 100%;
+  padding: 18px 20px; resize: none; outline: none;
+  background: rgba(2, 10, 20, .55);
+  border: 0; border-right: 1px solid rgba(95, 244, 255, .11);
+  color: #e6fbff; font: 13px/1.75 var(--mono); user-select: text;
+}
+.cnWorkArea.mode-edit .cnTextarea { border-right: 0; }
+.cnPreview {
+  height: 100%; overflow-y: auto;
+  padding: 18px 22px;
+  color: #def7ff; font: 13.5px/1.7 var(--sans); user-select: text;
+}
+
+/* --- 04 密码本 (Centered Lock Box · Clean 2-Col Holographic Cards) --- */
+.cvAirlock { flex: 1; display: grid; place-items: center; padding: 24px; }
+.cvLockBox {
+  width: min(400px, 100%);
+  padding: 32px 28px;
+  border: 1px solid rgba(255, 182, 72, .38);
+  background: linear-gradient(180deg, rgba(14, 24, 38, .82), rgba(3, 11, 22, .9));
+  text-align: center;
+  display: flex; flex-direction: column; align-items: center; gap: 14px;
+  clip-path: polygon(14px 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%, 0 14px);
+}
+.cvLockRing {
+  width: 58px; height: 58px; border-radius: 50%;
+  display: grid; place-items: center;
+  border: 1.5px solid var(--warn);
+  color: var(--warn); font-size: 24px;
+  box-shadow: 0 0 24px rgba(255, 182, 72, .22);
+}
+.cvLockBox h3 { margin: 0; font: 600 17px var(--sans); color: #fff; }
+.cvLockForm { width: 100%; display: flex; flex-direction: column; gap: 10px; }
+.cvLockRow { display: flex; gap: 8px; }
+.cvLockRow .hud-input { flex: 1; height: 36px; }
+.cvLockRow .h-btn { height: 36px; }
+.cvLockLinks { display: flex; gap: 14px; font: 11.5px var(--sans); }
+.cvLockLinks button { background: transparent; border: 0; color: var(--c); cursor: pointer; font: inherit; }
+
+.cvShell { flex: 1; min-height: 0; display: grid; grid-template-columns: 266px minmax(0, 1fr); }
+.cvListCol {
+  display: flex; flex-direction: column; min-height: 0;
+  border-right: 1px solid rgba(95, 244, 255, .11);
+  background: rgba(2, 11, 22, .45);
+}
+.cvListTop {
+  padding: 12px; display: flex; flex-direction: column; gap: 8px;
+  border-bottom: 1px solid rgba(95, 244, 255, .11);
+}
+.cvSearchRow { display: flex; gap: 6px; }
+.cvSearchRow .hud-input { flex: 1; min-width: 0; height: 32px; }
+.cvIconBtn {
+  width: 32px; height: 32px; padding: 0; flex: none;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid var(--line); background: rgba(95, 244, 255, .045);
+  color: var(--c2); cursor: pointer;
+  transition: border-color .16s, background .16s, color .16s, box-shadow .16s;
+}
+.cvIconBtn:hover { border-color: var(--c); background: rgba(95, 244, 255, .15); color: #fff; box-shadow: 0 0 10px rgba(95, 244, 255, .18); }
+.cvIconBtn.primary { border-color: rgba(95, 244, 255, .52); background: rgba(95, 244, 255, .13); color: #fff; }
+.cvIconBtn svg { width: 15px; height: 15px; display: block; }
+.cvSpinner {
+  width: 14px; height: 14px; flex: none;
+  animation: spin .75s linear infinite;
+}
+.cvFilterPills { display: flex; gap: 4px; flex-wrap: wrap; }
+.cvFilterPills button {
+  padding: 3px 8px; border: 1px solid transparent; background: rgba(95, 244, 255, .04);
+  color: var(--c-muted); font: 11.5px var(--sans); cursor: pointer;
+}
+.cvFilterPills button.active { border-color: var(--c); background: rgba(95, 244, 255, .16); color: #fff; }
+
+.cvCards { flex: 1; overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 4px; }
+.cvCard {
+  display: flex; align-items: center; gap: 10px; width: 100%;
+  padding: 10px; border: 1px solid transparent; background: transparent;
+  color: #effdff; text-align: left; cursor: pointer;
+  transition: background .14s, border-color .14s;
+}
+.cvCard:hover { background: rgba(95, 244, 255, .075); }
+.cvCard.active { border-color: rgba(95, 244, 255, .44); background: rgba(95, 244, 255, .12); }
+.cvCardIcon {
+  width: 32px; height: 32px; flex: none;
+  display: grid; place-items: center;
+  border: 1px solid rgba(95, 244, 255, .32); color: var(--c); font-size: 14px;
+}
+.cvCard.kind-api_key .cvCardIcon { border-color: rgba(255, 182, 72, .48); color: var(--warn); }
+.cvCard.kind-server .cvCardIcon { border-color: rgba(110, 255, 184, .48); color: var(--ok); }
+.cvCard.kind-note .cvCardIcon { border-color: rgba(214, 164, 255, .48); color: var(--violet); }
+.cvCardText { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.cvCardText strong { font: 600 13px var(--sans); color: #fff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cvCardText small { font: 11px var(--mono); color: var(--c-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.cvDetailCol {
+  display: flex; flex-direction: column; min-width: 0; min-height: 0;
+  overflow-y: auto; padding: 20px 24px; gap: 16px;
+}
+.cvDetailHead {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
+  padding-bottom: 14px; border-bottom: 1px solid rgba(95, 244, 255, .11);
+}
+.cvDetailHead h4 { margin: 6px 0 0; font: 600 19px var(--sans); color: #fff; }
+.cvDetailActs { display: flex; align-items: center; gap: 6px; position: relative; }
+.cvKindBadge.kind-api_key { border-color: rgba(255, 182, 72, .48); color: var(--warn); }
+.cvKindBadge.kind-server { border-color: rgba(110, 255, 184, .48); color: var(--ok); }
+.cvKindBadge.kind-note { border-color: rgba(214, 164, 255, .48); color: var(--violet); }
+.cvMore { position: relative; }
+.cvMore summary { list-style: none; cursor: pointer; }
+.cvMorePop {
+  position: absolute; right: 0; top: calc(100% + 4px); min-width: 156px; z-index: 20;
+  padding: 4px; border: 1px solid var(--line-strong); background: var(--deck-bg);
+  display: flex; flex-direction: column; gap: 2px;
+}
+.cvMorePop button {
+  padding: 7px 10px; background: transparent; border: 0; color: var(--c2);
+  text-align: left; cursor: pointer; font: 12.5px var(--sans);
+}
+.cvMorePop button:hover { background: rgba(95, 244, 255, .14); color: #fff; }
+
+.cvSshBar {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 10px 14px;
+  border: 1px solid rgba(110, 255, 184, .34); background: rgba(110, 255, 184, .06);
+  font: 13px var(--mono); color: var(--ok);
+}
+.cvFields { display: flex; flex-direction: column; gap: 10px; }
+.cvFieldRow {
+  display: grid; grid-template-columns: 92px minmax(0, 1fr) auto;
+  align-items: center; gap: 12px;
+  padding: 11px 14px;
+  border: 1px solid rgba(95, 244, 255, .11); background: rgba(4, 18, 32, .52);
+}
+.cvFieldRow:hover { border-color: rgba(95, 244, 255, .28); }
+.cvFieldLabel { font: 12px var(--sans); color: var(--c-muted); }
+.cvFieldValue { font: 14px/1.45 var(--mono); color: #fff; word-break: break-all; user-select: text; }
+.cvFieldValue.masked { color: rgba(95, 244, 255, .45); letter-spacing: 3px; user-select: none; }
+.cvFieldActions { display: flex; gap: 4px; flex: none; }
+.cvFieldActions .copied { border-color: var(--ok); color: var(--ok); }
+
+.cvCh { font-style: normal; font-family: var(--mono); }
+.cvCh.letter { color: #7af2ff; }
+.cvCh.digit { color: #ffcb6b; }
+.cvCh.symbol { color: #e29bff; }
+.cvGap { display: inline-block; width: 8px; }
+
+.cvEditorForm { display: flex; flex-direction: column; gap: 11px; }
+.cvKindPicker { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.cvKindTile {
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
+  padding: 10px 6px; border: 1px solid var(--line); background: rgba(5, 22, 38, .5);
+  color: var(--c-muted); cursor: pointer;
+}
+.cvKindTile.active { border-color: var(--c); background: rgba(95, 244, 255, .15); color: #fff; }
+.cvKindTile span { font-size: 16px; }
+.cvKindTile small { font: 12px var(--sans); }
+.cvPwRow { display: flex; gap: 6px; }
+.cvPwRow .hud-input { flex: 1; }
+.cvGenBox {
+  padding: 12px; border: 1px solid rgba(95, 244, 255, .3); background: rgba(2, 12, 24, .82);
+  display: flex; flex-direction: column; gap: 8px;
+}
+.cvGenPreview {
+  padding: 8px 10px; border: 1px solid rgba(95, 244, 255, .14); background: rgba(6, 24, 42, .62);
+  font: 14.5px/1.4 var(--mono); word-break: break-all;
+}
+.cvEntropyTrack { height: 4px; background: rgba(95, 244, 255, .14); overflow: hidden; }
+.cvEntropyTrack i { display: block; width: 100%; height: 100%; background: var(--ok); transform-origin: left center; transform: scaleX(0); }
+.cvGenControls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font: 11.5px var(--sans); color: var(--c2); }
+.cvGenCheck { display: inline-flex; align-items: center; gap: 5px; font: 12px var(--sans); color: var(--c2); cursor: pointer; }
+.cvMoreDetails { border-top: 1px solid rgba(95, 244, 255, .12); padding-top: 8px; display: flex; flex-direction: column; gap: 8px; }
+.cvMoreDetails summary { cursor: pointer; color: var(--c2); font: 12px var(--sans); }
+.cvCustomList { display: flex; flex-direction: column; gap: 6px; }
+.cvCustomRow { display: grid; grid-template-columns: 1fr 1.4fr auto; gap: 6px; }
+.cvEditorActs { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+.cvEditorActs .cvGenCheck { margin-right: auto; }
+.cvEmpty { flex: 1; display: grid; place-items: center; padding: 30px 12px; text-align: center; color: var(--c-muted); font: 13px var(--sans); }
+.cloudTextarea { min-height: 76px; resize: vertical; font: 12.5px/1.55 var(--mono); padding: 8px 10px; }
+
+@media (max-width: 760px) {
+  .cloudShell, .cnShell, .cnWorkArea, .cvShell, .cloudTopoGrid, .cloudOauthDrawer { grid-template-columns: 1fr; }
+  .cfHead, .cfRow { grid-template-columns: minmax(0, 1fr) auto; }
+  .cfMeta { display: none; }
+  .cvFieldRow { grid-template-columns: 1fr; }
+  #cloudNav {
+    flex-direction: row; flex-wrap: wrap;
+    border-right: 0; border-bottom: 1px solid rgba(95, 244, 255, .14);
+  }
+  #cloudNav button[data-section] { width: auto; flex: 1 1 100px; }
+}
 
 /* =========================================================
    THE CROWN JEWEL: REDESIGNED SETTINGS DECK (ZERO GRAY TEXT!)

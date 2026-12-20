@@ -1,0 +1,402 @@
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::BTreeMap,
+    fs,
+    io::ErrorKind,
+    path::{Path, PathBuf},
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NoteSyncState {
+    Synced,
+    Dirty,
+    OfflineDraft,
+    Conflict,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudNoteNode {
+    pub id: String,
+    pub remote_id: Option<String>,
+    pub name: String,
+    pub parent_id: Option<String>,
+    pub is_folder: bool,
+    pub sync_state: NoteSyncState,
+    pub remote_modified_time: Option<String>,
+    pub local_updated_at: u64,
+    pub size: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudNotesTree {
+    pub nodes: Vec<CloudNoteNode>,
+    pub offline: bool,
+    pub notice: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudNoteDocument {
+    pub node: CloudNoteNode,
+    pub content: String,
+    pub remote_conflict_content: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+struct NotesIndexFile {
+    nodes: Vec<CloudNoteNode>,
+}
+
+#[derive(Clone, Debug)]
+pub struct RemoteNoteMeta {
+    pub remote_id: String,
+    pub name: String,
+    pub parent_id: Option<String>,
+    pub is_folder: bool,
+    pub modified_time: Option<String>,
+    pub size: u64,
+}
+
+pub fn sanitize_note_id(id: &str) -> Result<String, String> {
+    let trimmed = id.trim();
+    if trimmed.is_empty() || trimmed.len() > 160 {
+        return Err("笔记 ID 无效".into());
+    }
+    if trimmed.contains("..")
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || !trimmed
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    {
+        return Err("笔记 ID 包含非法字符".into());
+    }
+    Ok(trimmed.to_owned())
+}
+
+pub fn sanitize_entry_name(name: &str, ensure_md: bool) -> Result<String, String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return Err("名称不能为空".into());
+    }
+    if trimmed.len() > 140 {
+        return Err("名称过长".into());
+    }
+    if trimmed == "."
+        || trimmed == ".."
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.chars().any(|c| c.is_control())
+    {
+        return Err("名称包含非法路径字符".into());
+    }
+    if ensure_md && !trimmed.to_ascii_lowercase().ends_with(".md") {
+        Ok(format!("{trimmed}.md"))
+    } else {
+        Ok(trimmed.to_owned())
+    }
+}
+
+pub struct NotesCache {
+    root: PathBuf,
+}
+
+impl NotesCache {
+    pub fn new(root: PathBuf) -> Self {
+        Self { root }
+    }
+
+    fn index_path(&self) -> PathBuf {
+        self.root.join("index.json")
+    }
+
+    fn content_path(&self, id: &str) -> Result<PathBuf, String> {
+        let safe = sanitize_note_id(id)?;
+        Ok(self.root.join("content").join(format!("{safe}.md")))
+    }
+
+    pub fn load_nodes(&self) -> Result<Vec<CloudNoteNode>, String> {
+        match fs::read(&self.index_path()) {
+            Ok(bytes) => {
+                let parsed: NotesIndexFile =
+                    serde_json::from_slice(&bytes).map_err(|_| "本地笔记索引损坏")?;
+                Ok(parsed.nodes)
+            }
+            Err(err) if err.kind() == ErrorKind::NotFound => Ok(Vec::new()),
+            Err(_) => Err("读取本地笔记索引失败".into()),
+        }
+    }
+
+    pub fn save_nodes(&self, nodes: &[CloudNoteNode]) -> Result<(), String> {
+        fs::create_dir_all(&self.root).map_err(|_| "创建本地笔记缓存目录失败")?;
+        let data = serde_json::to_vec_pretty(&NotesIndexFile {
+            nodes: nodes.to_vec(),
+        })
+        .map_err(|_| "序列化本地笔记索引失败")?;
+        let tmp = self.root.join("index.json.tmp");
+        fs::write(&tmp, data).map_err(|_| "写入本地笔记临时索引失败")?;
+        let target = self.index_path();
+        if target.exists() {
+            let _ = fs::remove_file(&target);
+        }
+        fs::rename(&tmp, &target).map_err(|_| {
+            let _ = fs::remove_file(&tmp);
+            "更新本地笔记索引失败".to_owned()
+        })
+    }
+
+    pub fn read_content(&self, id: &str) -> Result<Option<String>, String> {
+        let path = self.content_path(id)?;
+        match fs::read_to_string(path) {
+            Ok(text) => Ok(Some(text)),
+            Err(err) if err.kind() == ErrorKind::NotFound => Ok(None),
+            Err(_) => Err("读取本地笔记内容失败".into()),
+        }
+    }
+
+    pub fn write_content(&self, id: &str, content: &str) -> Result<(), String> {
+        let path = self.content_path(id)?;
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|_| "创建笔记内容缓存目录失败")?;
+        }
+        fs::write(path, content).map_err(|_| "保存本地笔记内容失败".into())
+    }
+
+    pub fn remove_content(&self, id: &str) {
+        if let Ok(path) = self.content_path(id) {
+            let _ = fs::remove_file(path);
+        }
+    }
+
+    pub fn upsert_local_draft(
+        &self,
+        id: &str,
+        name: &str,
+        parent_id: Option<String>,
+        content: &str,
+        now: u64,
+    ) -> Result<CloudNoteNode, String> {
+        let safe_id = sanitize_note_id(id)?;
+        let safe_name = sanitize_entry_name(name, true)?;
+        let mut nodes = self.load_nodes()?;
+        let node = if let Some(existing) = nodes.iter_mut().find(|n| n.id == safe_id) {
+            existing.name = safe_name;
+            existing.parent_id = parent_id;
+            existing.local_updated_at = now;
+            existing.size = content.len() as u64;
+            existing.sync_state = if existing.remote_id.is_some() {
+                if existing.sync_state == NoteSyncState::Conflict {
+                    NoteSyncState::Conflict
+                } else {
+                    NoteSyncState::Dirty
+                }
+            } else {
+                NoteSyncState::OfflineDraft
+            };
+            existing.clone()
+        } else {
+            let created = CloudNoteNode {
+                id: safe_id.clone(),
+                remote_id: None,
+                name: safe_name,
+                parent_id,
+                is_folder: false,
+                sync_state: NoteSyncState::OfflineDraft,
+                remote_modified_time: None,
+                local_updated_at: now,
+                size: content.len() as u64,
+            };
+            nodes.push(created.clone());
+            created
+        };
+        self.write_content(&safe_id, content)?;
+        self.save_nodes(&nodes)?;
+        Ok(node)
+    }
+
+    pub fn merge_remote_list(
+        &self,
+        remote: &[RemoteNoteMeta],
+        now: u64,
+    ) -> Result<Vec<CloudNoteNode>, String> {
+        let local = self.load_nodes()?;
+        let mut by_remote: BTreeMap<String, CloudNoteNode> = BTreeMap::new();
+        let mut drafts: Vec<CloudNoteNode> = Vec::new();
+        for node in local {
+            if let Some(rid) = node.remote_id.clone() {
+                by_remote.insert(rid, node);
+            } else {
+                drafts.push(node);
+            }
+        }
+
+        let mut merged = Vec::with_capacity(remote.len() + drafts.len());
+        for item in remote {
+            if let Some(mut existing) = by_remote.remove(&item.remote_id) {
+                let remote_changed = item.modified_time.is_some()
+                    && existing.remote_modified_time != item.modified_time;
+                existing.name = item.name.clone();
+                existing.parent_id = item.parent_id.clone();
+                existing.is_folder = item.is_folder;
+                existing.size = item.size;
+                if !item.is_folder && remote_changed {
+                    match existing.sync_state {
+                        NoteSyncState::Dirty | NoteSyncState::Conflict => {
+                            existing.sync_state = NoteSyncState::Conflict;
+                        }
+                        _ => {
+                            existing.remote_modified_time = item.modified_time.clone();
+                            existing.sync_state = NoteSyncState::Synced;
+                        }
+                    }
+                }
+                merged.push(existing);
+            } else {
+                merged.push(CloudNoteNode {
+                    id: item.remote_id.clone(),
+                    remote_id: Some(item.remote_id.clone()),
+                    name: item.name.clone(),
+                    parent_id: item.parent_id.clone(),
+                    is_folder: item.is_folder,
+                    sync_state: NoteSyncState::Synced,
+                    remote_modified_time: item.modified_time.clone(),
+                    local_updated_at: now,
+                    size: item.size,
+                });
+            }
+        }
+
+        // Preserve unsynced local offline drafts even when remote refreshes.
+        merged.extend(drafts);
+        sort_nodes(&mut merged);
+        self.save_nodes(&merged)?;
+        Ok(merged)
+    }
+
+    pub fn mark_synced(
+        &self,
+        local_id: &str,
+        remote_id: &str,
+        name: &str,
+        parent_id: Option<String>,
+        remote_modified_time: Option<String>,
+        size: u64,
+        now: u64,
+    ) -> Result<CloudNoteNode, String> {
+        let mut nodes = self.load_nodes()?;
+        let updated = if let Some(node) = nodes.iter_mut().find(|n| n.id == local_id) {
+            node.remote_id = Some(remote_id.to_owned());
+            node.name = name.to_owned();
+            node.parent_id = parent_id;
+            node.sync_state = NoteSyncState::Synced;
+            node.remote_modified_time = remote_modified_time;
+            node.local_updated_at = now;
+            node.size = size;
+            node.clone()
+        } else {
+            let node = CloudNoteNode {
+                id: local_id.to_owned(),
+                remote_id: Some(remote_id.to_owned()),
+                name: name.to_owned(),
+                parent_id,
+                is_folder: false,
+                sync_state: NoteSyncState::Synced,
+                remote_modified_time,
+                local_updated_at: now,
+                size,
+            };
+            nodes.push(node.clone());
+            node
+        };
+        sort_nodes(&mut nodes);
+        self.save_nodes(&nodes)?;
+        Ok(updated)
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+}
+
+pub fn sort_nodes(nodes: &mut [CloudNoteNode]) {
+    nodes.sort_by(|a, b| {
+        b.is_folder
+            .cmp(&a.is_folder)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sanitize_rejects_traversal_and_adds_md_extension() {
+        assert!(sanitize_note_id("../secret").is_err());
+        assert!(sanitize_note_id("a/b").is_err());
+        assert_eq!(sanitize_note_id("note_1-abc.md").unwrap(), "note_1-abc.md");
+
+        assert!(sanitize_entry_name("a/b.md", true).is_err());
+        assert!(sanitize_entry_name("..", false).is_err());
+        assert_eq!(
+            sanitize_entry_name("设计笔记", true).unwrap(),
+            "设计笔记.md"
+        );
+        assert_eq!(sanitize_entry_name("demo.MD", true).unwrap(), "demo.MD");
+        assert_eq!(sanitize_entry_name("文件夹", false).unwrap(), "文件夹");
+    }
+
+    #[test]
+    fn offline_draft_persists_and_remote_conflict_is_detected() {
+        let dir =
+            std::env::temp_dir().join(format!("jarvis-notes-cache-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let cache = NotesCache::new(dir.clone());
+
+        let draft = cache
+            .upsert_local_draft("local-1", "灵感", None, "# Hello", 10)
+            .expect("save draft");
+        assert_eq!(draft.sync_state, NoteSyncState::OfflineDraft);
+        assert_eq!(
+            cache.read_content("local-1").unwrap().as_deref(),
+            Some("# Hello")
+        );
+
+        // Mark synced against remote id "r1".
+        cache
+            .mark_synced("local-1", "r1", "灵感.md", None, Some("t1".into()), 7, 20)
+            .expect("mark synced");
+        // Edit locally so it becomes dirty.
+        let dirty = cache
+            .upsert_local_draft("local-1", "灵感.md", None, "# Local Edit", 30)
+            .expect("dirty edit");
+        assert_eq!(dirty.sync_state, NoteSyncState::Dirty);
+
+        // Remote has newer timestamp t2 + a new offline draft exists.
+        cache
+            .upsert_local_draft("local-2", "离线草稿", None, "draft", 35)
+            .expect("second draft");
+        let merged = cache
+            .merge_remote_list(
+                &[RemoteNoteMeta {
+                    remote_id: "r1".into(),
+                    name: "灵感.md".into(),
+                    parent_id: None,
+                    is_folder: false,
+                    modified_time: Some("t2".into()),
+                    size: 15,
+                }],
+                40,
+            )
+            .expect("merge");
+        let n1 = merged.iter().find(|n| n.id == "local-1").unwrap();
+        let n2 = merged.iter().find(|n| n.id == "local-2").unwrap();
+        assert_eq!(n1.sync_state, NoteSyncState::Conflict);
+        assert_eq!(n2.sync_state, NoteSyncState::OfflineDraft);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

@@ -9,6 +9,8 @@ use tauri::Manager;
 mod ai;
 #[cfg(any(target_os = "windows", test))]
 mod autostart;
+#[cfg(any(target_os = "windows", test))]
+mod cloud;
 
 #[cfg(target_os = "windows")]
 mod desktop;
@@ -73,6 +75,7 @@ pub fn run() {
         .manage(system_metrics::native::Metrics::default())
         .manage(desktop::DesktopIconsState::default())
         .manage(perf_diagnostics::native::PerfDiagnosticsState::default())
+        .manage(cloud::native::CloudState::default())
         .invoke_handler(tauri::generate_handler![
             ai::native::ai_settings,
             ai::native::save_ai_settings,
@@ -105,6 +108,43 @@ pub fn run() {
             projects::remove_vscode_project,
             wsl::list_wsl_distributions,
             wsl::open_wsl_terminal,
+            cloud::native::cloud_get_status,
+            cloud::native::cloud_save_custom_oauth,
+            cloud::native::cloud_clear_custom_oauth,
+            cloud::native::cloud_connect_google_drive,
+            cloud::native::cloud_cancel_oauth,
+            cloud::native::cloud_disconnect_google_drive,
+            cloud::native::cloud_ensure_workspace,
+            cloud::drive_ops::cloud_list_files,
+            cloud::drive_ops::cloud_create_folder,
+            cloud::drive_ops::cloud_rename_item,
+            cloud::drive_ops::cloud_trash_item,
+            cloud::drive_ops::cloud_cancel_transfer,
+            cloud::drive_ops::cloud_pick_and_upload_files,
+            cloud::drive_ops::cloud_upload_dropped_file,
+            cloud::drive_ops::cloud_download_file,
+            cloud::drive_ops::cloud_reveal_local_file,
+            cloud::drive_ops::cloud_notes_list,
+            cloud::drive_ops::cloud_notes_read,
+            cloud::drive_ops::cloud_notes_save_local,
+            cloud::drive_ops::cloud_notes_sync,
+            cloud::drive_ops::cloud_notes_create_folder,
+            cloud::drive_ops::cloud_notes_rename,
+            cloud::drive_ops::cloud_notes_upload_md_files,
+            cloud::drive_ops::cloud_notes_trash,
+            cloud::drive_ops::cloud_vault_status,
+            cloud::drive_ops::cloud_vault_init,
+            cloud::drive_ops::cloud_vault_unlock,
+            cloud::drive_ops::cloud_vault_lock,
+            cloud::drive_ops::cloud_vault_list_summaries,
+            cloud::drive_ops::cloud_vault_get_entry,
+            cloud::drive_ops::cloud_vault_upsert_entry,
+            cloud::drive_ops::cloud_vault_delete_entry,
+            cloud::drive_ops::cloud_vault_resolve_conflict,
+            cloud::drive_ops::cloud_vault_change_master_password,
+            cloud::drive_ops::cloud_vault_set_idle_timeout,
+            cloud::drive_ops::cloud_vault_export_encrypted,
+            cloud::drive_ops::cloud_vault_import_encrypted,
         ]);
     #[cfg(not(target_os = "windows"))]
     let builder =

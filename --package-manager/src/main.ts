@@ -1374,6 +1374,63 @@ let appliedPerfMode: PerformanceMode = savedPreferences.performanceMode;
 const perfTracker = new PerfTracker(60);
 let perfTrackingEnabled = false;
 let latestProcessMetrics: HudProcessMetrics | null = null;
+let cloudVaultController: { open(): void; onVisibilityChange(visibility: HudVisibility): void } | null = null;
+let cloudVaultLoading: Promise<void> | null = null;
+
+const openCloudVaultBtn = document.getElementById('openCloudVault') as HTMLButtonElement | null;
+const cloudVaultDot = document.getElementById('cloudVaultDot') as HTMLElement | null;
+
+function applyCloudDockBadge(
+  status: { connected: boolean; accountEmail: string | null; workspaceReady: boolean },
+  vaultUnlocked = false,
+) {
+  if (cloudVaultDot) {
+    cloudVaultDot.dataset.state = vaultUnlocked
+      ? 'unlocked'
+      : status.connected
+        ? 'connected'
+        : 'disconnected';
+  }
+  if (openCloudVaultBtn) {
+    const account = status.accountEmail ? `（${status.accountEmail}）` : '';
+    openCloudVaultBtn.title = vaultUnlocked
+      ? `云匣 · 密码本已解锁${account}`
+      : status.connected
+        ? `云匣 · 已连接 Google Drive${account}`
+        : '云匣 · Google Drive 云端文件、笔记与密码本';
+  }
+}
+
+async function openCloudVaultWorkbench() {
+  if (cloudVaultController) {
+    cloudVaultController.open();
+    return;
+  }
+  if (!cloudVaultLoading) {
+    cloudVaultLoading = import('./cloudVault')
+      .then(({ initCloudVault }) => {
+        cloudVaultController = initCloudVault({
+          nativeWindows,
+          onStatusChange: applyCloudDockBadge,
+          onToast: (message, title) => toast(message, title),
+        });
+        cloudVaultController.onVisibilityChange(currentVisibility);
+        cloudVaultController.open();
+      })
+      .catch(error => {
+        console.error('无法加载云匣模块', error);
+        toast('无法加载云匣模块，请重试', 'CLOUD VAULT');
+      })
+      .finally(() => {
+        cloudVaultLoading = null;
+      });
+  }
+  await cloudVaultLoading;
+}
+
+openCloudVaultBtn?.addEventListener('click', () => {
+  void openCloudVaultWorkbench();
+});
 
 function applyHudPreferences(prefs: HudPreferences) {
   const isStatic = prefs.performanceMode === 'static';
@@ -1782,6 +1839,7 @@ function syncAnimationState() {
   syncHorizon(!paused);
   syncNews(!paused);
   syncTrending(!paused);
+  cloudVaultController?.onVisibilityChange(nextVisibility);
 
   if (nativeWindows) {
     if (!paused && !metricsActive) {

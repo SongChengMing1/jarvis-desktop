@@ -1,0 +1,1383 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>JARVIS · 云匣（CLOUD VAULT）视觉与交互原型</title>
+<style>
+/* =========================================================
+   J.A.R.V.I.S. v2 DESIGN SYSTEM · CLOUD VAULT REDESIGN
+   Zero backdrop-filter · Quiet Chrome · Crisp Chamfered HUD
+   ========================================================= */
+:root {
+  --c: #5ff4ff;
+  --c2: #a8f6ff;
+  --c3: #1aa8ff;
+  --c-bright: #effdff;
+  --c-muted: rgba(146, 214, 232, .68);
+  --line: rgba(95, 244, 255, .22);
+  --line-soft: rgba(95, 244, 255, .11);
+  --line-strong: rgba(95, 244, 255, .58);
+  --bg: #02060d;
+  --deck-bg: linear-gradient(155deg, #071e31, #030d19 88%);
+  --rail-bg: rgba(2, 10, 20, .62);
+  --surface: rgba(5, 22, 38, .55);
+  --surface-hover: rgba(95, 244, 255, .075);
+  --ok: #6effb8;
+  --warn: #ffb648;
+  --violet: #d6a4ff;
+  --danger: #ff7a7a;
+  --mono: "Cascadia Code", "JetBrains Mono", "Consolas", monospace;
+  --sans: "Microsoft YaHei UI", "PingFang SC", "Segoe UI", sans-serif;
+  --ease: cubic-bezier(.22, 1, .36, 1);
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+[hidden] { display: none !important; }
+html, body {
+  width: 100%; height: 100%;
+  background:
+    radial-gradient(ellipse at 50% 35%, rgba(16, 72, 118, .28), transparent 62%),
+    repeating-linear-gradient(to bottom, rgba(95, 244, 255, .018) 0 1px, transparent 1px 4px),
+    var(--bg);
+  color: var(--c2);
+  font-family: var(--sans);
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 16px;
+}
+.num { font-variant-numeric: tabular-nums; }
+
+/* ---- Prototype Review Switcher (Not part of production HUD) ---- */
+.proto-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 7px 14px;
+  border: 1px solid rgba(95, 244, 255, .24);
+  background: rgba(3, 14, 26, .88);
+  font: 12px var(--sans);
+  color: var(--c-muted);
+}
+.proto-bar b { font: 600 11px var(--mono); letter-spacing: 1.5px; color: var(--c); }
+.proto-bar .sep { width: 1px; height: 14px; background: rgba(95, 244, 255, .2); }
+.proto-btn {
+  padding: 4px 10px;
+  border: 1px solid rgba(95, 244, 255, .26);
+  background: rgba(95, 244, 255, .05);
+  color: var(--c2);
+  font: 11.5px var(--sans);
+  cursor: pointer;
+  transition: border-color .15s, background .15s, color .15s;
+}
+.proto-btn:hover { border-color: var(--c); color: #fff; }
+.proto-btn.on { border-color: var(--c); background: rgba(95, 244, 255, .2); color: #fff; }
+
+/* =========================================================
+   CLOUD VAULT DIALOG SHELL (Matches Settings Center v2)
+   ========================================================= */
+.deck {
+  position: relative;
+  width: min(1060px, 100%);
+  height: min(700px, calc(100vh - 82px));
+  display: flex;
+  flex-direction: column;
+  background: var(--deck-bg);
+  border: 1px solid var(--line-strong);
+  box-shadow: 0 24px 68px rgba(0, 6, 16, .82), inset 0 0 36px rgba(32, 180, 255, .06);
+  clip-path: polygon(0 0, calc(100% - 18px) 0, 100% 18px, 100% 100%, 18px 100%, 0 calc(100% - 18px));
+}
+.deck::before {
+  content: "";
+  position: absolute; left: 24px; right: 32px; top: 0; height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(95, 244, 255, .8) 50%, transparent);
+  pointer-events: none;
+}
+.deck::after {
+  content: "";
+  position: absolute; left: 0; top: 0; width: 16px; height: 16px;
+  border-top: 2px solid var(--c); border-left: 2px solid var(--c);
+  pointer-events: none;
+}
+
+/* Header */
+.deck-hd {
+  flex: none;
+  height: 50px;
+  padding: 0 20px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border-bottom: 1px solid var(--line-soft);
+  background: rgba(3, 15, 28, .65);
+}
+.deck-hd h1 {
+  display: flex; align-items: center; gap: 10px;
+  font: 600 15px var(--sans); color: #fff; letter-spacing: 1px;
+}
+.deck-hd .sub-tag {
+  font: 500 11px var(--mono); letter-spacing: 2px;
+  color: rgba(95, 244, 255, .62);
+}
+.beacon {
+  width: 7px; height: 7px; transform: rotate(45deg);
+  background: var(--c); box-shadow: 0 0 8px var(--c);
+  flex: none;
+}
+.beacon.ok { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+.beacon.off { background: rgba(146, 214, 232, .35); box-shadow: none; }
+
+.hd-account {
+  margin-left: auto;
+  display: inline-flex; align-items: center; gap: 8px;
+  height: 28px; padding: 0 11px;
+  border: 1px solid var(--line);
+  background: rgba(95, 244, 255, .04);
+  color: var(--c2);
+  font: 12px var(--mono);
+  cursor: pointer;
+  transition: border-color .16s, background .16s, color .16s;
+}
+.hd-account:hover { border-color: var(--c); background: rgba(95, 244, 255, .12); color: #fff; }
+.hd-account .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 6px var(--ok); }
+.hd-account.offline .dot { background: rgba(146, 214, 232, .45); box-shadow: none; }
+
+.deck-close {
+  height: 28px; padding: 0 10px;
+  border: 1px solid rgba(95, 244, 255, .24);
+  background: rgba(95, 244, 255, .04);
+  color: var(--c-muted); font: 12px var(--sans);
+  cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
+}
+.deck-close:hover { border-color: var(--c); color: #fff; }
+.deck-close kbd { font: 10px var(--mono); opacity: .7; }
+
+/* Main 2-Column Shell */
+.shell {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 184px minmax(0, 1fr);
+}
+
+/* Left Rail */
+.rail {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 16px 12px;
+  border-right: 1px solid var(--line-soft);
+  background: var(--rail-bg);
+}
+.rail button {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--c-muted);
+  font: 13px var(--sans);
+  text-align: left;
+  cursor: pointer;
+  transition: background .15s, border-color .15s, color .15s;
+}
+.rail button .idx { font: 10.5px var(--mono); color: rgba(95, 244, 255, .42); }
+.rail button .pill {
+  margin-left: auto;
+  font: 10px var(--mono);
+  color: var(--c-muted);
+}
+.rail button .dot {
+  margin-left: auto;
+  width: 6px; height: 6px; border-radius: 50%;
+}
+.rail button .dot.ok { background: var(--ok); box-shadow: 0 0 6px var(--ok); }
+.rail button .dot.off { background: rgba(146, 214, 232, .35); }
+.rail button .dot.warn { background: var(--warn); box-shadow: 0 0 6px var(--warn); }
+.rail button:hover { background: rgba(95, 244, 255, .07); color: #e8fcff; }
+.rail button[aria-pressed="true"] {
+  border-color: rgba(95, 244, 255, .48);
+  background: linear-gradient(90deg, rgba(95, 244, 255, .17), rgba(95, 244, 255, .03));
+  color: #fff;
+}
+.rail button[aria-pressed="true"]::before {
+  content: "";
+  position: absolute; left: -1px; top: 6px; bottom: 6px; width: 2.5px;
+  background: var(--c); box-shadow: 0 0 8px var(--c);
+}
+.rail button[aria-pressed="true"] .idx { color: var(--c); }
+.rail-foot {
+  margin-top: auto;
+  padding: 12px 8px 2px;
+  border-top: 1px solid var(--line-soft);
+  font: 10px/1.7 var(--mono);
+  color: rgba(146, 214, 232, .48);
+}
+
+/* Right Stage + Bottom Inspector */
+.main-col {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.view {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.view[hidden] { display: none; }
+
+/* Bottom Telemetry Inspector (Replaces all gray paragraphs) */
+.inspector {
+  flex: none;
+  height: 34px;
+  padding: 0 18px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border-top: 1px solid var(--line-soft);
+  background: rgba(2, 10, 20, .74);
+  font: 11.5px var(--sans);
+  color: var(--c-muted);
+}
+.ins-tag {
+  font: 600 10px var(--mono);
+  letter-spacing: 1.6px;
+  color: var(--c);
+  padding: 2px 6px;
+  border: 1px solid rgba(95, 244, 255, .32);
+}
+
+/* Shared Tactical Controls */
+.sec-hd {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding-bottom: 8px; border-bottom: 1px solid var(--line-soft);
+  margin-bottom: 14px;
+}
+.sec-hd h2 { font: 600 13px var(--sans); letter-spacing: 1.5px; color: var(--c); }
+.sec-right { display: flex; align-items: center; gap: 6px; }
+
+.badge {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 2px 8px;
+  font: 10.5px var(--mono);
+  border: 1px solid rgba(95, 244, 255, .26);
+  background: rgba(95, 244, 255, .06);
+  color: var(--c2); white-space: nowrap;
+}
+.badge.ok { border-color: rgba(110, 255, 184, .36); background: rgba(110, 255, 184, .08); color: var(--ok); }
+.badge.warn { border-color: rgba(255, 182, 72, .4); background: rgba(255, 182, 72, .08); color: var(--warn); }
+
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  height: 32px; padding: 0 12px;
+  border: 1px solid var(--line);
+  background: rgba(95, 244, 255, .05);
+  color: var(--c2); font: 12.5px var(--sans);
+  cursor: pointer; white-space: nowrap;
+  transition: border-color .16s, background .16s, color .16s, box-shadow .16s;
+}
+.btn:hover { border-color: var(--c); background: rgba(95, 244, 255, .14); color: #fff; }
+.btn.primary {
+  border-color: rgba(95, 244, 255, .66);
+  background: rgba(95, 244, 255, .16);
+  color: #fff; font-weight: 500;
+}
+.btn.primary:hover { background: rgba(95, 244, 255, .26); box-shadow: 0 0 14px rgba(95, 244, 255, .26); }
+.btn.danger { border-color: rgba(255, 122, 122, .38); color: #ffa0a0; background: rgba(255, 122, 122, .05); }
+.btn.danger:hover { border-color: var(--danger); background: rgba(255, 122, 122, .16); color: #fff; }
+.btn.ghost { height: 26px; padding: 0 8px; font-size: 11.5px; border-color: transparent; background: transparent; color: var(--c-muted); }
+.btn.ghost:hover { border-color: var(--line); background: rgba(95, 244, 255, .1); color: #fff; }
+
+.input, .select {
+  height: 32px; padding: 0 10px;
+  background: rgba(2, 13, 24, .85);
+  border: 1px solid rgba(95, 244, 255, .24);
+  color: #f0feff; font: 12.5px var(--sans); outline: none;
+}
+.input:focus, .select:focus { border-color: var(--c); box-shadow: 0 0 10px rgba(95, 244, 255, .18); }
+.input.mono { font-family: var(--mono); }
+
+.seg {
+  display: inline-flex;
+  border: 1px solid rgba(95, 244, 255, .26);
+  background: rgba(2, 12, 22, .8);
+}
+.seg button {
+  height: 28px; padding: 0 11px; border: 0; background: transparent;
+  color: var(--c-muted); font: 12px var(--sans); cursor: pointer;
+}
+.seg button + button { border-left: 1px solid rgba(95, 244, 255, .14); }
+.seg button.active { background: rgba(95, 244, 255, .2); color: #fff; box-shadow: inset 0 -2px 0 var(--c); }
+
+/* =========================================================
+   PAGE 01 · 云端连接 (Dedicated Connection Deck)
+   ========================================================= */
+.conn-page {
+  flex: 1;
+  overflow-y: auto;
+  padding: 22px 26px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.conn-hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 20px 22px;
+  border: 1px solid rgba(110, 255, 184, .46);
+  background: linear-gradient(135deg, rgba(10, 44, 48, .66), rgba(3, 14, 26, .78));
+  box-shadow: inset 0 0 24px rgba(110, 255, 184, .06);
+  clip-path: polygon(12px 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%, 0 12px);
+}
+.conn-hero.offline {
+  border-color: rgba(255, 182, 72, .42);
+  background: linear-gradient(135deg, rgba(36, 26, 14, .46), rgba(3, 14, 26, .78));
+  box-shadow: none;
+}
+.conn-id { display: flex; align-items: center; gap: 14px; }
+.conn-avatar {
+  width: 42px; height: 42px;
+  display: grid; place-items: center;
+  border: 1px solid rgba(110, 255, 184, .5);
+  background: rgba(110, 255, 184, .09);
+  color: var(--ok); font: 600 18px var(--mono);
+}
+.conn-hero.offline .conn-avatar {
+  border-color: rgba(255, 182, 72, .45);
+  background: rgba(255, 182, 72, .08);
+  color: var(--warn);
+}
+.conn-id h3 { font: 600 16px var(--sans); color: #fff; }
+.conn-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font: 11.5px var(--mono); color: var(--c-muted); }
+.conn-acts { display: flex; align-items: center; gap: 8px; flex: none; }
+
+/* 3-column Workspace Topology Cards (Matches Settings Perf Cards) */
+.topo-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.topo-card {
+  position: relative;
+  padding: 18px 18px 16px;
+  border: 1px solid var(--line);
+  background: rgba(4, 20, 35, .58);
+  text-align: left;
+  cursor: pointer;
+  color: var(--c2);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
+  transition: border-color .16s, background .16s;
+}
+.topo-card:hover { border-color: var(--c); background: rgba(95, 244, 255, .09); }
+.topo-card .top { display: flex; align-items: center; justify-content: space-between; }
+.topo-card .ico {
+  width: 32px; height: 32px;
+  display: grid; place-items: center;
+  border: 1px solid rgba(95, 244, 255, .32);
+  color: var(--c); font-size: 15px;
+}
+.topo-card.vault .ico { border-color: rgba(255, 182, 72, .45); color: var(--warn); }
+.topo-card .count { font: 12px var(--mono); color: var(--c-muted); }
+.topo-card .foot { display: flex; align-items: center; justify-content: space-between; }
+.topo-card strong { font: 600 15px var(--sans); color: #fff; }
+.topo-card .arrow { font: 14px var(--mono); color: var(--c); opacity: .65; transition: transform .16s var(--ease), opacity .16s; }
+.topo-card:hover .arrow { opacity: 1; transform: translate3d(3px, 0, 0); }
+
+.row-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  padding: 12px 16px;
+  border: 1px solid rgba(95, 244, 255, .17);
+  background: rgba(95, 244, 255, .03);
+}
+.row-bar .lbl { display: flex; align-items: center; gap: 8px; font: 500 13px var(--sans); color: #effdff; }
+.row-bar .right { display: flex; align-items: center; gap: 8px; }
+.oauth-drawer {
+  padding: 14px 16px;
+  border: 1px solid rgba(95, 244, 255, .18);
+  border-top: 0;
+  background: rgba(2, 12, 22, .64);
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.oauth-drawer[hidden] { display: none; }
+.field { display: flex; flex-direction: column; gap: 5px; }
+.field span { font: 11.5px var(--sans); color: var(--c-muted); }
+.field.full { grid-column: 1 / -1; }
+.oauth-drawer .foot { grid-column: 1 / -1; display: flex; justify-content: flex-end; gap: 8px; }
+
+/* Unconnected minimal gate for sub-tabs */
+.gate {
+  flex: 1; display: grid; place-items: center; padding: 24px;
+}
+.gate-card {
+  width: min(380px, 100%);
+  padding: 28px 24px;
+  border: 1px solid var(--line);
+  background: rgba(4, 18, 32, .65);
+  text-align: center;
+  display: flex; flex-direction: column; align-items: center; gap: 12px;
+}
+.gate-card h3 { font: 600 15px var(--sans); color: #fff; }
+.gate-card p { font: 12.5px/1.6 var(--sans); color: var(--c-muted); }
+
+/* =========================================================
+   PAGE 02 · 云端文件 (Quiet Chrome Explorer · Click -> Drive)
+   ========================================================= */
+.files-bar {
+  flex: none;
+  height: 52px;
+  padding: 0 22px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.crumbs { display: flex; align-items: center; gap: 4px; font: 13px var(--mono); margin-right: auto; }
+.crumbs button {
+  background: transparent; border: 0; color: var(--c); cursor: pointer;
+  padding: 3px 6px; font: inherit;
+}
+.crumbs button:last-child { color: #fff; cursor: default; font-weight: 600; }
+.crumbs span { color: rgba(146, 214, 232, .4); }
+.files-search { width: 176px; }
+
+.files-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px 14px;
+}
+.f-head, .f-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 86px 132px 156px;
+  align-items: center;
+  gap: 12px;
+  padding: 0 12px;
+}
+.f-head {
+  height: 30px;
+  font: 11px var(--mono);
+  letter-spacing: 1px;
+  color: rgba(146, 214, 232, .5);
+  border-bottom: 1px solid var(--line-soft);
+}
+.f-row {
+  height: 44px;
+  border-bottom: 1px solid rgba(95, 244, 255, .06);
+  transition: background .14s;
+}
+.f-row:hover { background: var(--surface-hover); }
+.f-main {
+  display: flex; align-items: center; gap: 10px; min-width: 0;
+  background: transparent; border: 0; color: #effdff;
+  text-align: left; cursor: pointer; font: 13px var(--sans); padding: 6px 0;
+}
+.f-icon {
+  flex: none; width: 32px; height: 22px;
+  display: grid; place-items: center;
+  font: 600 9.5px var(--mono);
+  border: 1px solid rgba(95, 244, 255, .28);
+  color: var(--c);
+}
+.f-icon.dir { border-color: rgba(255, 182, 72, .5); color: var(--warn); background: rgba(255, 182, 72, .06); }
+.f-icon.doc { border-color: rgba(95, 244, 255, .36); color: var(--c); }
+.f-icon.img { border-color: rgba(214, 164, 255, .45); color: var(--violet); }
+.f-icon.code { border-color: rgba(110, 255, 184, .45); color: var(--ok); }
+.f-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.f-ext {
+  font: 10.5px var(--mono); color: var(--c); opacity: 0;
+  transition: opacity .14s; flex: none;
+}
+.f-row:hover .f-ext { opacity: .88; }
+.f-meta { font: 11.5px var(--mono); color: var(--c-muted); text-align: right; }
+.f-acts {
+  display: flex; align-items: center; justify-content: flex-end; gap: 4px;
+  opacity: .22; transition: opacity .15s;
+}
+.f-row:hover .f-acts, .f-row:focus-within .f-acts { opacity: 1; }
+
+.files-foot {
+  flex: none;
+  height: 36px;
+  padding: 0 22px;
+  display: flex; align-items: center; justify-content: space-between;
+  border-top: 1px dashed rgba(95, 244, 255, .18);
+  background: rgba(2, 12, 22, .42);
+  font: 11.5px var(--sans);
+  color: var(--c-muted);
+}
+
+/* =========================================================
+   PAGE 03 · 笔记本 (Clean 2-Pane Markdown Studio + Upload .md)
+   ========================================================= */
+.notes-shell {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 224px minmax(0, 1fr);
+}
+.notes-rail {
+  display: flex; flex-direction: column;
+  border-right: 1px solid var(--line-soft);
+  background: rgba(2, 11, 22, .45);
+  min-height: 0;
+}
+.notes-rail-top {
+  padding: 10px 10px 10px;
+  display: flex; flex-direction: column; gap: 8px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.notes-rail-btns { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.icon-btn {
+  height: 30px; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid var(--line);
+  background: rgba(95, 244, 255, .045);
+  color: var(--c2);
+  cursor: pointer;
+  transition: border-color .16s, background .16s, color .16s, box-shadow .16s;
+}
+.icon-btn:hover {
+  border-color: var(--c);
+  background: rgba(95, 244, 255, .15);
+  color: #fff;
+  box-shadow: 0 0 10px rgba(95, 244, 255, .18);
+}
+.icon-btn.primary {
+  border-color: rgba(95, 244, 255, .52);
+  background: rgba(95, 244, 255, .13);
+  color: #fff;
+}
+.icon-btn svg { width: 15px; height: 15px; display: block; }
+.notes-tree {
+  flex: 1; overflow-y: auto; padding: 8px;
+  display: flex; flex-direction: column; gap: 2px;
+}
+.n-item {
+  display: flex; align-items: center; gap: 8px;
+  height: 32px; padding: 0 10px;
+  border: 1px solid transparent;
+  background: transparent; color: var(--c2);
+  font: 12.5px var(--sans); cursor: pointer; text-align: left;
+  width: 100%;
+}
+.n-item.sub { padding-left: 24px; }
+.n-item:hover { background: var(--surface-hover); color: #fff; }
+.n-item.active {
+  border-color: rgba(95, 244, 255, .38);
+  background: rgba(95, 244, 255, .13);
+  color: #fff;
+}
+.n-item .dir-g { color: var(--warn); font-size: 11px; }
+.n-item .st { margin-left: auto; width: 6px; height: 6px; border-radius: 50%; flex: none; }
+.n-item .st.draft { background: var(--c); }
+.n-item .st.dirty { background: var(--warn); }
+
+.notes-stage {
+  display: flex; flex-direction: column; min-width: 0; min-height: 0;
+}
+.notes-hd {
+  flex: none;
+  height: 52px;
+  padding: 0 20px;
+  display: flex; align-items: center; gap: 10px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.notes-title {
+  flex: 1; min-width: 0;
+  background: transparent; border: 0; outline: none;
+  color: #fff; font: 600 16px var(--sans);
+}
+.notes-body {
+  flex: 1; min-height: 0;
+  display: grid; grid-template-columns: 1fr 1fr;
+}
+.notes-body.mode-edit { grid-template-columns: 1fr; }
+.notes-body.mode-preview { grid-template-columns: 1fr; }
+.notes-edit {
+  padding: 18px 20px;
+  background: rgba(2, 10, 20, .55);
+  border: 0; border-right: 1px solid var(--line-soft);
+  color: #e6fbff; font: 13px/1.75 var(--mono);
+  resize: none; outline: none;
+}
+.notes-body.mode-edit .notes-edit { border-right: 0; }
+.notes-body.mode-preview .notes-edit { display: none; }
+.notes-body.mode-edit .notes-prev { display: none; }
+.notes-prev {
+  padding: 18px 22px;
+  overflow-y: auto;
+  color: #def7ff; font: 13.5px/1.7 var(--sans);
+}
+.notes-prev h1 { font-size: 19px; color: #fff; margin-bottom: 10px; padding-bottom: 6px; border-bottom: 1px solid var(--line-soft); }
+.notes-prev p { margin-bottom: 10px; color: var(--c2); }
+.notes-prev .formula {
+  margin: 12px 0; padding: 10px 14px; text-align: center;
+  background: rgba(95, 244, 255, .04); border-left: 2px solid var(--c);
+  font: italic 15px "Cambria Math", Georgia, serif; color: #fff;
+}
+.notes-prev pre {
+  margin: 12px 0; padding: 12px;
+  background: rgba(2, 10, 20, .86); border: 1px solid var(--line-soft);
+  font: 12px/1.6 var(--mono); color: #9cf4ff; overflow-x: auto;
+}
+.notes-prev ul { padding-left: 18px; color: var(--c2); }
+.notes-prev li { margin-bottom: 4px; }
+
+/* =========================================================
+   PAGE 04 · 密码本 (Zero Auto-Lock Noise · Holographic Cards)
+   ========================================================= */
+.vault-lock {
+  flex: 1; display: grid; place-items: center; padding: 24px;
+}
+.lock-box {
+  width: min(400px, 100%);
+  padding: 32px 28px;
+  border: 1px solid rgba(255, 182, 72, .38);
+  background: linear-gradient(180deg, rgba(14, 24, 38, .82), rgba(3, 11, 22, .9));
+  text-align: center;
+  display: flex; flex-direction: column; align-items: center; gap: 14px;
+  clip-path: polygon(14px 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%, 0 14px);
+}
+.lock-emblem {
+  width: 58px; height: 58px; border-radius: 50%;
+  display: grid; place-items: center;
+  border: 1.5px solid var(--warn);
+  color: var(--warn); font-size: 24px;
+  box-shadow: 0 0 24px rgba(255, 182, 72, .22);
+}
+.lock-box h3 { font: 600 17px var(--sans); color: #fff; }
+.lock-box .sub { font: 12.5px/1.55 var(--sans); color: var(--c-muted); }
+.lock-form { width: 100%; display: flex; gap: 8px; }
+.lock-form .input { flex: 1; height: 36px; }
+.lock-form .btn { height: 36px; }
+.lock-links { display: flex; gap: 14px; font: 11.5px var(--sans); color: var(--c-muted); }
+.lock-links button { background: transparent; border: 0; color: var(--c); cursor: pointer; font: inherit; }
+
+.vault-shell {
+  flex: 1; min-height: 0;
+  display: grid; grid-template-columns: 266px minmax(0, 1fr);
+}
+.vault-list-col {
+  display: flex; flex-direction: column; min-height: 0;
+  border-right: 1px solid var(--line-soft);
+  background: rgba(2, 11, 22, .45);
+}
+.vault-list-top {
+  padding: 12px; display: flex; flex-direction: column; gap: 8px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.vault-search-row { display: flex; gap: 6px; }
+.vault-search-row .input { flex: 1; min-width: 0; }
+.vault-pills { display: flex; gap: 4px; flex-wrap: wrap; }
+.vault-pills button {
+  padding: 3px 8px; border: 1px solid transparent; background: rgba(95, 244, 255, .04);
+  color: var(--c-muted); font: 11.5px var(--sans); cursor: pointer;
+}
+.vault-pills button.active { border-color: var(--c); background: rgba(95, 244, 255, .16); color: #fff; }
+
+.vault-cards {
+  flex: 1; overflow-y: auto; padding: 8px;
+  display: flex; flex-direction: column; gap: 4px;
+}
+.v-card {
+  display: flex; align-items: center; gap: 10px;
+  width: 100%; padding: 10px 10px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #effdff; text-align: left; cursor: pointer;
+  transition: background .14s, border-color .14s;
+}
+.v-card:hover { background: var(--surface-hover); }
+.v-card.active {
+  border-color: rgba(95, 244, 255, .44);
+  background: rgba(95, 244, 255, .12);
+}
+.v-ico {
+  width: 32px; height: 32px; flex: none;
+  display: grid; place-items: center;
+  border: 1px solid rgba(95, 244, 255, .32); color: var(--c); font-size: 14px;
+}
+.v-card.api .v-ico { border-color: rgba(255, 182, 72, .48); color: var(--warn); }
+.v-card.srv .v-ico { border-color: rgba(110, 255, 184, .48); color: var(--ok); }
+.v-card.note .v-ico { border-color: rgba(214, 164, 255, .48); color: var(--violet); }
+.v-txt { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.v-txt strong { font: 600 13px var(--sans); color: #fff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.v-txt small { font: 11px var(--mono); color: var(--c-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.vault-detail {
+  display: flex; flex-direction: column; min-width: 0; min-height: 0;
+  overflow-y: auto;
+  padding: 20px 24px;
+  gap: 16px;
+}
+.vd-top {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
+  padding-bottom: 14px; border-bottom: 1px solid var(--line-soft);
+}
+.vd-top h2 { font: 600 19px var(--sans); color: #fff; margin-top: 6px; }
+.vd-acts { display: flex; align-items: center; gap: 6px; }
+
+.vd-ssh {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 10px 14px;
+  border: 1px solid rgba(110, 255, 184, .34);
+  background: rgba(110, 255, 184, .06);
+  font: 13px var(--mono); color: var(--ok);
+}
+
+.vd-fields { display: flex; flex-direction: column; gap: 10px; }
+.vd-row {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 14px;
+  border: 1px solid var(--line-soft);
+  background: rgba(4, 18, 32, .52);
+}
+.vd-row:hover { border-color: rgba(95, 244, 255, .28); }
+.vd-lbl { font: 12px var(--sans); color: var(--c-muted); }
+.vd-val { font: 14px/1.45 var(--mono); color: #fff; word-break: break-all; user-select: text; }
+.vd-val.masked { color: rgba(95, 244, 255, .45); letter-spacing: 3px; user-select: none; }
+.vd-r-acts { display: flex; gap: 5px; }
+
+/* Color-coded readable secret */
+.ch-l { color: #7af2ff; }
+.ch-d { color: #ffcb6b; }
+.ch-s { color: #e29bff; }
+.ch-gap { display: inline-block; width: 8px; }
+
+.vd-legend {
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid var(--line-soft);
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  font: 11px var(--sans); color: var(--c-muted);
+}
+
+/* Quick Add Form inside Vault Detail */
+.vd-form { display: flex; flex-direction: column; gap: 12px; }
+.tpl-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.tpl-btn {
+  padding: 10px 6px;
+  border: 1px solid var(--line);
+  background: rgba(5, 22, 38, .5);
+  color: var(--c-muted);
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
+  cursor: pointer; font: 12px var(--sans);
+}
+.tpl-btn span { font-size: 16px; }
+.tpl-btn.active { border-color: var(--c); background: rgba(95, 244, 255, .15); color: #fff; }
+.pw-row { display: flex; gap: 6px; }
+.pw-row .input { flex: 1; }
+.gen-drawer {
+  padding: 12px;
+  border: 1px solid rgba(95, 244, 255, .3);
+  background: rgba(2, 12, 24, .82);
+  display: flex; flex-direction: column; gap: 8px;
+}
+.gen-out { font: 14.5px var(--mono); padding: 8px 10px; background: rgba(6, 24, 42, .62); border: 1px solid var(--line-soft); }
+.gen-bar { height: 4px; background: rgba(95, 244, 255, .14); overflow: hidden; }
+.gen-bar i { display: block; height: 100%; width: 84%; background: var(--ok); }
+.gen-ctrl { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font: 11.5px var(--sans); color: var(--c2); }
+
+.toast {
+  position: fixed; bottom: 20px; right: 24px;
+  padding: 9px 14px;
+  border: 1px solid var(--c);
+  background: rgba(4, 20, 36, .95);
+  color: #fff; font: 12.5px var(--sans);
+  box-shadow: 0 8px 26px rgba(0, 6, 16, .8);
+  opacity: 0; pointer-events: none;
+  transition: opacity .18s;
+}
+.toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+
+<!-- 原型交互预览条（仅原型评审使用，不进入正式 HUD） -->
+<div class="proto-bar">
+  <b>PROTOTYPE</b>
+  <span>云匣视觉重设计原型 · 点击体验各状态</span>
+  <span class="sep"></span>
+  <button class="proto-btn on" id="pConnOn">已连接态</button>
+  <button class="proto-btn" id="pConnOff">未连接态</button>
+  <span class="sep"></span>
+  <button class="proto-btn on" id="pVaultUnlock">密码本 · 已解锁</button>
+  <button class="proto-btn" id="pVaultLock">密码本 · 重启锁定态</button>
+  <button class="proto-btn" id="pVaultAdd">密码本 · 存入新卡片</button>
+</div>
+
+<!-- 正式云匣弹窗视觉原型 -->
+<section class="deck" aria-label="云匣全息工作台">
+  <header class="deck-hd">
+    <h1><span class="beacon"></span>云匣 <span class="sub-tag">CLOUD VAULT</span></h1>
+    <button class="hd-account" id="hdAccount" data-tip="点击快速跳转至「01 云端连接」管理 Google Drive 账号与 OAuth 凭据。">
+      <i class="dot"></i><span id="hdAccountTxt">commander@gmail.com</span>
+    </button>
+    <button class="deck-close" onclick="showToast('正式版中按 ESC 关闭云匣（密码本保持解锁不锁屏）')">关闭 <kbd>ESC</kbd></button>
+  </header>
+
+  <div class="shell">
+    <!-- 左侧 4 页签彻底分离 -->
+    <nav class="rail" id="rail">
+      <button data-tab="connect" aria-pressed="true" data-tip="独立管理 Google Drive 账号授权、专属空间状态与可选自定义 OAuth 凭据。">
+        <span class="idx">01</span><span>云端连接</span><i class="dot ok" id="railConnDot"></i>
+      </button>
+      <button data-tab="files" aria-pressed="false" data-tip="浏览 JARVIS_CloudVault/Files/；点击文件直接在浏览器打开 Google Drive 查看。">
+        <span class="idx">02</span><span>云端文件</span><span class="pill num">4</span>
+      </button>
+      <button data-tab="notes" aria-pressed="false" data-tip="云端 Markdown 笔记本，支持上传本地 .md 文档、实时公式代码预览与离线草稿。">
+        <span class="idx">03</span><span>笔记本</span><span class="pill num">3</span>
+      </button>
+      <button data-tab="vault" aria-pressed="false" data-tip="个人密码本，重启后需重新验证主密码。">
+        <span class="idx">04</span><span>密码本</span><i class="dot warn" id="railVaultDot"></i>
+      </button>
+    </nav>
+
+    <div class="main-col">
+      <!-- ==================== 01 云端连接 ==================== -->
+      <section class="view" id="tab-connect">
+        <div class="conn-page">
+          <div class="sec-hd">
+            <h2>Google Drive</h2>
+          </div>
+
+          <!-- 已连接主卡 -->
+          <div class="conn-hero" id="heroConnected">
+            <div class="conn-id">
+              <div class="conn-avatar">G</div>
+              <h3>commander@gmail.com</h3>
+            </div>
+            <div class="conn-acts">
+              <button class="btn" onclick="showToast('云端空间正常')">校验</button>
+              <button class="btn danger" onclick="setConnected(false)">断开</button>
+            </div>
+          </div>
+
+          <!-- 未连接主卡 -->
+          <div class="conn-hero offline" id="heroOffline" hidden>
+            <div class="conn-id">
+              <div class="conn-avatar">◈</div>
+              <h3>尚未连接 Google Drive</h3>
+            </div>
+            <div class="conn-acts">
+              <button class="btn primary" onclick="setConnected(true); showToast('Google Drive 已连接')">连接 Google Drive</button>
+            </div>
+          </div>
+
+          <!-- 3 列专属空间快捷卡片 -->
+          <div class="sec-hd" style="margin-top:6px">
+            <h2>云端空间</h2>
+          </div>
+          <div class="topo-grid">
+            <button class="topo-card" onclick="switchTab('files')" data-tip="浏览、上传与下载云端文件。">
+              <div class="top"><span class="ico">▤</span><span class="count num">4 项</span></div>
+              <div class="foot"><strong>云端文件</strong><span class="arrow">→</span></div>
+            </button>
+            <button class="topo-card" onclick="switchTab('notes')" data-tip="编辑或上传 Markdown 笔记。">
+              <div class="top"><span class="ico">✎</span><span class="count num">3 篇</span></div>
+              <div class="foot"><strong>笔记本</strong><span class="arrow">→</span></div>
+            </button>
+            <button class="topo-card vault" onclick="switchTab('vault')" data-tip="查看和管理加密密钥卡片。">
+              <div class="top"><span class="ico">◈</span><span class="count">已解锁</span></div>
+              <div class="foot"><strong>密码本</strong><span class="arrow">→</span></div>
+            </button>
+          </div>
+
+          <!-- 极简一行 OAuth 凭据设置 -->
+          <div class="sec-hd" style="margin-top:6px">
+            <h2>连接凭据</h2>
+          </div>
+          <div>
+            <div class="row-bar" data-tip="可导入 Google Cloud 下载的 credentials.json，或展开手动填写。">
+              <div class="lbl">
+                自定义客户端
+                <span class="badge ok">已配置</span>
+              </div>
+              <div class="right">
+                <button class="btn" onclick="showToast('已打开文件框导入 credentials.json')">导入 JSON</button>
+                <button class="btn" id="toggleOauthDrawer">手动填写 ▾</button>
+              </div>
+            </div>
+            <div class="oauth-drawer" id="oauthDrawer" hidden>
+              <label class="field">
+                <span>Client ID</span>
+                <input class="input mono" placeholder="xxx.apps.googleusercontent.com">
+              </label>
+              <label class="field">
+                <span>Client Secret</span>
+                <input class="input mono" type="password" placeholder="GOCSPX-...">
+              </label>
+              <div class="foot">
+                <button class="btn danger" onclick="showToast('已清除自定义凭据')">恢复默认</button>
+                <button class="btn primary" onclick="showToast('已加密保存自定义 OAuth 凭据')">保存凭据</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== 02 云端文件 ==================== -->
+      <section class="view" id="tab-files" hidden>
+        <div class="gate" id="filesGate" hidden>
+          <div class="gate-card" data-tip="请先在「01 云端连接」完成 Google Drive 授权，即可浏览、上传与下载专属文件。">
+            <h3>尚未连接 Google Drive</h3>
+            <button class="btn primary" onclick="switchTab('connect')">前往云端连接 →</button>
+          </div>
+        </div>
+        <div id="filesContent" style="display:flex;flex-direction:column;flex:1;min-height:0" data-tip="支持拖放文件直接上传（≤ 32 MB）；点击文件直接在默认浏览器打开 Google Drive。">
+          <div class="files-bar">
+            <div class="crumbs" id="fileCrumbs">
+              <button>Files</button><span>/</span><button>架构资料</button>
+            </div>
+            <input class="input files-search" type="search" placeholder="筛选文件名…">
+            <button class="btn" onclick="showToast('新建云端文件夹')">＋ 文件夹</button>
+            <button class="btn primary" onclick="showToast('打开系统文件选择器上传（>4MB 自动断点续传）')">↑ 上传文件</button>
+          </div>
+
+          <div class="files-list">
+            <div class="f-head">
+              <span>名称</span><span style="text-align:right">大小</span><span style="text-align:right">修改时间</span><span style="text-align:right">操作</span>
+            </div>
+
+            <div class="f-row" data-tip="点击文件夹进入下一级子目录。">
+              <button class="f-main" onclick="showToast('进入子目录：设计稿/')">
+                <span class="f-icon dir">DIR</span>
+                <span class="f-name">设计稿</span>
+              </button>
+              <span class="f-meta num">—</span>
+              <span class="f-meta num">2026-12-20 09:40</span>
+              <div class="f-acts">
+                <button class="btn ghost" onclick="showToast('重命名文件夹')">重命名</button>
+                <button class="btn ghost" onclick="showToast('移入 Drive 回收站')">回收站</button>
+              </div>
+            </div>
+
+            <div class="f-row" data-tip="点击文件名直接在默认浏览器打开 Google Drive 查看该文件。">
+              <button class="f-main" onclick="showToast('↗ 已在默认浏览器打开 Google Drive 预览：JARVIS-云匣规格.pdf')">
+                <span class="f-icon doc">PDF</span>
+                <span class="f-name">JARVIS-云匣规格.pdf</span>
+                <span class="f-ext">在 Drive 打开 ↗</span>
+              </button>
+              <span class="f-meta num">1.24 MB</span>
+              <span class="f-meta num">2026-12-20 10:12</span>
+              <div class="f-acts">
+                <button class="btn ghost" onclick="showToast('开始流式下载 JARVIS-云匣规格.pdf')">下载</button>
+                <button class="btn ghost" onclick="showToast('重命名文件')">重命名</button>
+                <button class="btn ghost" onclick="showToast('移入 Drive 回收站')">回收站</button>
+              </div>
+            </div>
+
+            <div class="f-row" data-tip="点击文件名直接在默认浏览器打开 Google Drive 查看该图片。">
+              <button class="f-main" onclick="showToast('↗ 已在默认浏览器打开 Google Drive 预览：hud-blueprint-v2.png')">
+                <span class="f-icon img">IMG</span>
+                <span class="f-name">hud-blueprint-v2.png</span>
+                <span class="f-ext">在 Drive 打开 ↗</span>
+              </button>
+              <span class="f-meta num">642 KB</span>
+              <span class="f-meta num">2026-12-19 22:08</span>
+              <div class="f-acts">
+                <button class="btn ghost" onclick="showToast('开始流式下载 hud-blueprint-v2.png')">下载</button>
+                <button class="btn ghost" onclick="showToast('重命名文件')">重命名</button>
+                <button class="btn ghost" onclick="showToast('移入 Drive 回收站')">回收站</button>
+              </div>
+            </div>
+
+            <div class="f-row" data-tip="点击文件名直接在默认浏览器打开 Google Drive 查看该脚本。">
+              <button class="f-main" onclick="showToast('↗ 已在默认浏览器打开 Google Drive 预览：deploy-notes.json')">
+                <span class="f-icon code">JSON</span>
+                <span class="f-name">deploy-notes.json</span>
+                <span class="f-ext">在 Drive 打开 ↗</span>
+              </button>
+              <span class="f-meta num">14.8 KB</span>
+              <span class="f-meta num">2026-12-19 18:30</span>
+              <div class="f-acts">
+                <button class="btn ghost" onclick="showToast('开始流式下载 deploy-notes.json')">下载</button>
+                <button class="btn ghost" onclick="showToast('重命名文件')">重命名</button>
+                <button class="btn ghost" onclick="showToast('移入 Drive 回收站')">回收站</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== 03 笔记本 ==================== -->
+      <section class="view" id="tab-notes" hidden>
+        <div class="notes-shell">
+          <aside class="notes-rail">
+            <div class="notes-rail-top">
+              <input class="input" type="search" placeholder="搜索笔记…">
+              <div class="notes-rail-btns">
+                <button class="icon-btn primary" title="新建笔记" aria-label="新建笔记" onclick="showToast('新建空白 Markdown 笔记')" data-tip="新建一篇空白 Markdown 笔记（离线可用）。">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M12 11v6"/><path d="M9 14h6"/></svg>
+                </button>
+                <button class="icon-btn" title="上传 .md 文档" aria-label="上传本地 .md 文档" onclick="showToast('选择本地 .md 文件上传并同步到当前笔记目录')" data-tip="从本机选择 .md 文档直接上传并同步至 Google Drive Notes/ 目录。">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>
+                </button>
+                <button class="icon-btn" title="新建目录" aria-label="新建目录" onclick="showToast('新建笔记子目录')" data-tip="在当前 Notes/ 空间下新建分类文件夹。">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 11v6"/><path d="M9 14h6"/></svg>
+                </button>
+              </div>
+            </div>
+            <div class="notes-tree">
+              <button class="n-item"><span class="dir-g">▾</span><span>技术笔记</span></button>
+              <button class="n-item sub active"><span>云匣架构速记</span></button>
+              <button class="n-item sub"><span>阶段 12 实机记录</span><i class="st dirty" title="待同步"></i></button>
+              <button class="n-item"><span>离线灵感草稿</span><i class="st draft" title="离线草稿"></i></button>
+            </div>
+          </aside>
+
+          <div class="notes-stage">
+            <div class="notes-hd">
+              <input class="notes-title" value="云匣架构速记.md" aria-label="笔记标题">
+              <span class="badge ok">已同步</span>
+              <div class="seg" id="noteModeSeg">
+                <button data-mode="edit">编辑</button>
+                <button data-mode="split" class="active">分栏</button>
+                <button data-mode="preview">阅读</button>
+              </div>
+              <button class="btn primary" onclick="showToast('已同步至 Google Drive Notes/（Ctrl+S）')">同步</button>
+            </div>
+            <div class="notes-body" id="notesBody">
+<textarea class="notes-edit" spellcheck="false"># 云匣架构速记
+
+支持标准 Markdown、KaTeX 公式与代码高亮，亦可点击左侧「↑ 上传 .md」直接导入本地文档。
+
+$$H(X) = -\sum_{i=1}^{n} p(x_i)\log_2 p(x_i)$$
+
+```rust
+let key = derive_key(master_password, &kdf)?;
+let env = encrypt_payload(&key, &kdf, &payload, nonce, pad)?;
+```
+
+- 离线编辑自动落盘本地缓存，断网不丢字
+- 同步前校验云端版本，拒绝静默覆盖</textarea>
+              <div class="notes-prev">
+                <h1>云匣架构速记</h1>
+                <p>支持标准 Markdown、KaTeX 公式与代码高亮，亦可点击左侧「↑ 上传 .md」直接导入本地文档。</p>
+                <div class="formula">H(X) = − ∑ p(xᵢ) log₂ p(xᵢ)</div>
+                <pre>let key = derive_key(master_password, &amp;kdf)?;
+let env = encrypt_payload(&amp;key, &amp;kdf, &amp;payload, nonce, pad)?;</pre>
+                <ul>
+                  <li>离线编辑自动落盘本地缓存，断网不丢字</li>
+                  <li>同步前校验云端版本，拒绝静默覆盖</li>
+                </ul>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== 04 密码本 ==================== -->
+      <section class="view" id="tab-vault" hidden>
+        <!-- 重启后首次解锁态（仅在中心显示解锁小窗口） -->
+        <div class="vault-lock" id="vaultLocked" hidden>
+          <div class="lock-box" data-tip="Argon2id + AES-256-GCM 端到端加密。解锁后本次开机运行期间持续保持打开，仅关机重启后需重新验证。">
+            <div class="lock-emblem">◈</div>
+            <h3>解锁密码本</h3>
+            <form class="lock-form" onsubmit="event.preventDefault(); setVaultMode('unlocked'); showToast('主密码验证通过，本次运行持续保持解锁')">
+              <input class="input" type="password" placeholder="输入主密码…">
+              <button class="btn primary" type="submit">解锁</button>
+            </form>
+            <div class="lock-links">
+              <button type="button" onclick="showToast('选择本地 .jcv 加密备份导入')">导入 .jcv 备份</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 解锁后纯净双栏 -->
+        <div class="vault-shell" id="vaultUnlocked">
+          <aside class="vault-list-col">
+            <div class="vault-list-top">
+              <div class="vault-search-row">
+                <input class="input" type="search" placeholder="搜索密钥…">
+                <button class="btn primary" onclick="setVaultMode('add')">＋ 存入</button>
+              </div>
+              <div class="vault-pills">
+                <button class="active">全部 3</button>
+                <button>★</button>
+                <button>网站</button>
+                <button>API</button>
+                <button>服务器</button>
+                <button>备忘</button>
+              </div>
+            </div>
+            <div class="vault-cards" id="vaultCards">
+              <button class="v-card active" data-entry="github">
+                <span class="v-ico">◈</span>
+                <span class="v-txt"><strong>★ GitHub</strong><small>c***@gmail.com</small></span>
+              </button>
+              <button class="v-card api" data-entry="deepseek">
+                <span class="v-ico">⚿</span>
+                <span class="v-txt"><strong>★ DeepSeek API</strong><small>api.deepseek.com</small></span>
+              </button>
+              <button class="v-card srv" data-entry="nas">
+                <span class="v-ico">▣</span>
+                <span class="v-txt"><strong>家庭 NAS 主机</strong><small>19***88</small></span>
+              </button>
+            </div>
+          </aside>
+
+          <!-- 右侧详情视图 -->
+          <div class="vault-detail" id="vaultDetailView"></div>
+
+          <!-- 右侧极速录入视图 -->
+          <div class="vault-detail" id="vaultAddView" hidden>
+            <div class="vd-top">
+              <div>
+                <h2>存入新密钥</h2>
+              </div>
+              <div class="vd-acts">
+                <button class="btn" onclick="setVaultMode('unlocked')">返回</button>
+              </div>
+            </div>
+            <div class="vd-form">
+              <div class="tpl-grid" id="tplGrid">
+                <button class="tpl-btn active"><span>◈</span>网站 / 应用</button>
+                <button class="tpl-btn"><span>⚿</span>API Key</button>
+                <button class="tpl-btn"><span>▣</span>服务器 SSH</button>
+                <button class="tpl-btn"><span>▤</span>私密备忘</button>
+              </div>
+              <label class="field"><span>名称</span><input class="input" placeholder="如 GitHub / DeepSeek / 家庭 NAS"></label>
+              <label class="field" data-tip="粘贴网址可自动提取服务名。"><span>网址</span><input class="input mono" placeholder="https://github.com"></label>
+              <label class="field"><span>账号</span><input class="input mono" placeholder="commander@gmail.com"></label>
+              <div class="field">
+                <span>密码</span>
+                <div class="pw-row">
+                  <input class="input mono" id="addPwInput" value="K9#mP2!xQ7@rL4$v">
+                  <button class="btn" id="toggleGenBtn">⚡ 生成</button>
+                </div>
+              </div>
+              <div class="gen-drawer" id="genDrawer">
+                <div class="gen-out" id="genOut"></div>
+                <div class="gen-bar"><i></i></div>
+                <div class="gen-ctrl">
+                  <button class="btn ghost" onclick="regenDemo()">换一个</button>
+                  <label><input type="checkbox" checked> 避开 0O1lI</label>
+                  <span style="margin-left:auto" class="num">18 位</span>
+                  <button class="btn primary" onclick="applyGenDemo()">填入</button>
+                </div>
+              </div>
+              <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px">
+                <button class="btn" onclick="setVaultMode('unlocked')">取消</button>
+                <button class="btn primary" onclick="setVaultMode('unlocked'); showToast('已保存')">保存</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+</section>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const ENTRIES = {
+  github: {
+    badge: '◈ 网站 / 应用', cls: '', title: '★ GitHub',
+    rows: [
+      { lbl: '网址', val: 'https://github.com', link: true },
+      { lbl: '账号', val: 'commander@gmail.com' },
+      { lbl: '密码', val: 'K9#mP2!xQ7@rL4$v', secret: true },
+      { lbl: '备注', val: '主开发账号' },
+    ],
+  },
+  deepseek: {
+    badge: '⚿ API Key / Token', cls: 'warn', title: '★ DeepSeek API',
+    rows: [
+      { lbl: '接口地址', val: 'https://api.deepseek.com', link: true },
+      { lbl: 'API Key', val: 'sk-9f28A7kP4mQ1zR6x', secret: true },
+      { lbl: '备注', val: 'HUD 对话模型密钥' },
+    ],
+  },
+  nas: {
+    badge: '▣ 服务器 / SSH / DB', cls: 'ok', title: '家庭 NAS 主机',
+    ssh: 'ssh admin@192.168.1.88 -p 2222',
+    rows: [
+      { lbl: 'Host / IP', val: '192.168.1.88' },
+      { lbl: '端口', val: '2222' },
+      { lbl: '用户名', val: 'admin' },
+      { lbl: '密码 / 口令', val: 'Nas#7492!Box', secret: true },
+    ],
+  },
+};
+
+let connected = true;
+let vaultMode = 'unlocked';
+let currentEntry = 'github';
+let toastTimer;
+
+function showToast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 2200);
+}
+
+function colorizeHtml(secret) {
+  return Array.from(secret).map((ch, i) => {
+    const gap = i > 0 && i % 4 === 0 ? '<span class="ch-gap"></span>' : '';
+    const cls = /[A-Za-z]/.test(ch) ? 'ch-l' : /[0-9]/.test(ch) ? 'ch-d' : 'ch-s';
+    const esc = ch.replace(/&/g,'&amp;').replace(/</g,'&lt;');
+    return `${gap}<span class="${cls}">${esc}</span>`;
+  }).join('');
+}
+
+function switchTab(tab) {
+  document.querySelectorAll('#rail button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.tab === tab)));
+  document.querySelectorAll('.view').forEach(v => v.hidden = v.id !== `tab-${tab}`);
+}
+
+function setConnected(state) {
+  connected = state;
+  document.getElementById('pConnOn').classList.toggle('on', state);
+  document.getElementById('pConnOff').classList.toggle('on', !state);
+  document.getElementById('heroConnected').hidden = !state;
+  document.getElementById('heroOffline').hidden = state;
+  document.getElementById('filesGate').hidden = state;
+  document.getElementById('filesContent').hidden = !state;
+  document.getElementById('hdAccount').classList.toggle('offline', !state);
+  document.getElementById('hdAccountTxt').textContent = state ? 'commander@gmail.com' : '未连接 Google Drive';
+  document.getElementById('railConnDot').className = state ? 'dot ok' : 'dot off';
+}
+
+function setVaultMode(mode) {
+  vaultMode = mode;
+  document.getElementById('pVaultUnlock').classList.toggle('on', mode === 'unlocked');
+  document.getElementById('pVaultLock').classList.toggle('on', mode === 'locked');
+  document.getElementById('pVaultAdd').classList.toggle('on', mode === 'add');
+  document.getElementById('vaultLocked').hidden = mode !== 'locked';
+  document.getElementById('vaultUnlocked').hidden = mode === 'locked';
+  document.getElementById('vaultDetailView').hidden = mode !== 'unlocked';
+  document.getElementById('vaultAddView').hidden = mode !== 'add';
+  document.getElementById('railVaultDot').className = mode === 'locked' ? 'dot off' : 'dot warn';
+}
+
+function renderVaultDetail(key) {
+  currentEntry = key;
+  const item = ENTRIES[key];
+  const host = document.getElementById('vaultDetailView');
+  host.innerHTML = `
+    <div class="vd-top">
+      <div>
+        <span class="badge ${item.cls}">${item.badge}</span>
+        <h2>${item.title}</h2>
+      </div>
+      <div class="vd-acts">
+        <button class="btn" onclick="setVaultMode('add')">编辑</button>
+        <button class="btn danger" onclick="showToast('删除该卡片')">删除</button>
+        <button class="btn ghost" title="修改主密码 / 导出 .jcv" onclick="showToast('更多：修改主密码 · 导出加密备份 (.jcv)')">•••</button>
+        <button class="btn ghost" title="手动锁定（默认仅重启后锁定）" onclick="setVaultMode('locked'); showToast('已手动锁定密码本')">🔒</button>
+      </div>
+    </div>
+    ${item.ssh ? `<div class="vd-ssh"><span>${item.ssh}</span><button class="btn" onclick="showToast('已复制 SSH 连接命令')">复制 SSH</button></div>` : ''}
+    <div class="vd-fields" id="vdFields"></div>
+  `;
+  const list = document.getElementById('vdFields');
+  item.rows.forEach(r => {
+    const row = document.createElement('div');
+    row.className = 'vd-row';
+    let pinned = false;
+    row.innerHTML = `<span class="vd-lbl">${r.lbl}</span><div class="vd-val ${r.secret ? 'masked' : ''}">${r.secret ? '●●●● ●●●● ●●●●' : r.val}</div><div class="vd-r-acts"></div>`;
+    const valEl = row.querySelector('.vd-val');
+    const acts = row.querySelector('.vd-r-acts');
+    if (r.secret) {
+      const hold = document.createElement('button');
+      hold.className = 'btn ghost'; hold.textContent = '按住窥视';
+      const show = () => { valEl.classList.remove('masked'); valEl.innerHTML = colorizeHtml(r.val); };
+      const hide = () => { if (!pinned) { valEl.classList.add('masked'); valEl.textContent = '●●●● ●●●● ●●●●'; } };
+      hold.addEventListener('pointerdown', show);
+      hold.addEventListener('pointerup', hide);
+      hold.addEventListener('pointerleave', hide);
+      const pin = document.createElement('button');
+      pin.className = 'btn ghost'; pin.textContent = '显示';
+      pin.addEventListener('click', () => {
+        pinned = !pinned;
+        pin.textContent = pinned ? '遮罩' : '显示';
+        pinned ? show() : hide();
+      });
+      acts.append(hold, pin);
+    }
+    if (r.link) {
+      const openBtn = document.createElement('button');
+      openBtn.className = 'btn ghost'; openBtn.textContent = '打开 ↗';
+      openBtn.onclick = () => showToast(`已在默认浏览器打开 ${r.val}`);
+      acts.append(openBtn);
+    }
+    const cp = document.createElement('button');
+    cp.className = 'btn ghost'; cp.textContent = '复制';
+    cp.onclick = () => { navigator.clipboard?.writeText(r.val).catch(()=>{}); showToast(`已复制 ${r.lbl}`); };
+    acts.append(cp);
+    list.append(row);
+  });
+}
+
+let demoGen = 'H7@mX4!qR9#wN2$kP8';
+function regenDemo() {
+  const pool = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%&*';
+  demoGen = Array.from({ length: 18 }, () => pool[Math.floor(Math.random() * pool.length)]).join('');
+  document.getElementById('genOut').innerHTML = colorizeHtml(demoGen);
+}
+function applyGenDemo() {
+  document.getElementById('addPwInput').value = demoGen;
+  showToast('已填入密码框');
+}
+
+document.querySelectorAll('#rail button').forEach(b => b.addEventListener('click', () => switchTab(b.dataset.tab)));
+document.getElementById('hdAccount').addEventListener('click', () => switchTab('connect'));
+document.getElementById('toggleOauthDrawer').addEventListener('click', () => {
+  const d = document.getElementById('oauthDrawer');
+  d.hidden = !d.hidden;
+});
+document.querySelectorAll('#noteModeSeg button').forEach(b => b.addEventListener('click', () => {
+  document.querySelectorAll('#noteModeSeg button').forEach(x => x.classList.remove('active'));
+  b.classList.add('active');
+  document.getElementById('notesBody').className = `notes-body mode-${b.dataset.mode}`;
+}));
+document.querySelectorAll('#vaultCards .v-card').forEach(c => c.addEventListener('click', () => {
+  document.querySelectorAll('#vaultCards .v-card').forEach(x => x.classList.remove('active'));
+  c.classList.add('active');
+  setVaultMode('unlocked');
+  renderVaultDetail(c.dataset.entry);
+}));
+document.querySelectorAll('#tplGrid .tpl-btn').forEach(b => b.addEventListener('click', () => {
+  document.querySelectorAll('#tplGrid .tpl-btn').forEach(x => x.classList.remove('active'));
+  b.classList.add('active');
+}));
+document.getElementById('toggleGenBtn').addEventListener('click', () => {
+  const g = document.getElementById('genDrawer');
+  g.hidden = !g.hidden;
+});
+
+document.getElementById('pConnOn').onclick = () => { setConnected(true); };
+document.getElementById('pConnOff').onclick = () => { setConnected(false); };
+document.getElementById('pVaultUnlock').onclick = () => { switchTab('vault'); setVaultMode('unlocked'); };
+document.getElementById('pVaultLock').onclick = () => { switchTab('vault'); setVaultMode('locked'); };
+document.getElementById('pVaultAdd').onclick = () => { switchTab('vault'); setVaultMode('add'); };
+
+renderVaultDetail('github');
+regenDemo();
+setConnected(true);
+setVaultMode('unlocked');
+</script>
+</body>
+</html>
