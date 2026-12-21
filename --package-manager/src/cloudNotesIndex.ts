@@ -414,3 +414,48 @@ export function buildVaultAiContext(
 
   return { existingTags, noteCatalog, neighborNotes };
 }
+
+export type TabOpenMode = 'preview' | 'pin';
+
+export interface TabBarState {
+  openTabs: string[];
+  previewTabId: string | null;
+}
+
+/**
+ * VS Code-style preview tab state transition:
+ * - Single-click ('preview') opens a note in italic preview mode; opening another
+ *   unopened note in 'preview' mode replaces the current preview tab in-place.
+ * - Double-click / edit / create ('pin') pins the tab permanently so subsequent
+ *   single-clicks never replace it.
+ */
+export function resolveTabOpen(
+  state: TabBarState,
+  targetId: string,
+  mode: TabOpenMode,
+): TabBarState {
+  const openTabs = [...state.openTabs];
+  let previewTabId = state.previewTabId;
+
+  if (openTabs.includes(targetId)) {
+    if (mode === 'pin' && previewTabId === targetId) {
+      previewTabId = null;
+    }
+    return { openTabs, previewTabId };
+  }
+
+  if (mode === 'preview') {
+    const prevIdx = previewTabId ? openTabs.indexOf(previewTabId) : -1;
+    if (prevIdx >= 0) {
+      openTabs[prevIdx] = targetId;
+    } else {
+      openTabs.push(targetId);
+    }
+    previewTabId = targetId;
+    return { openTabs, previewTabId };
+  }
+
+  openTabs.push(targetId);
+  return { openTabs, previewTabId };
+}
+

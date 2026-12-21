@@ -281,6 +281,8 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
           return;
         }
         busy = true;
+        setButtonLoading(importBtn, true, '导入中…');
+        submitBtn.disabled = true;
         try {
           status = await invoke<VaultPublicStatus>('cloud_vault_import_encrypted', { masterPassword: pw });
           pw1.value = '';
@@ -291,6 +293,8 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
         } catch (err) {
           errLine.textContent = String(err);
           errLine.dataset.tone = 'err';
+          setButtonLoading(importBtn, false, '导入 .jcv 备份');
+          submitBtn.disabled = false;
         } finally {
           busy = false;
           notifyLockState();
@@ -556,17 +560,17 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
       mergeBtn.type = 'button';
       mergeBtn.className = 'micro-btn accent';
       mergeBtn.textContent = '智能合并';
-      mergeBtn.addEventListener('click', () => void handleConflict('merge_entries', pwInput.value));
+      mergeBtn.addEventListener('click', () => void handleConflict('merge_entries', pwInput.value, mergeBtn, '智能合并'));
       const overBtn = document.createElement('button');
       overBtn.type = 'button';
       overBtn.className = 'micro-btn danger';
       overBtn.textContent = '覆盖云端';
-      overBtn.addEventListener('click', () => void handleConflict('overwrite_remote'));
+      overBtn.addEventListener('click', () => void handleConflict('overwrite_remote', undefined, overBtn, '覆盖云端'));
       const reloadBtn = document.createElement('button');
       reloadBtn.type = 'button';
       reloadBtn.className = 'micro-btn';
       reloadBtn.textContent = '重载云端';
-      reloadBtn.addEventListener('click', () => void handleConflict('reload_remote', pwInput.value));
+      reloadBtn.addEventListener('click', () => void handleConflict('reload_remote', pwInput.value, reloadBtn, '重载云端'));
       conflictBar.append(tip, pwInput, mergeBtn, overBtn, reloadBtn);
       detailCol.append(conflictBar);
     }
@@ -1111,7 +1115,15 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
     }
   };
 
-  const handleConflict = async (strategy: string, password?: string) => {
+  const handleConflict = async (
+    strategy: string,
+    password?: string,
+    btn?: HTMLButtonElement,
+    idleLabel = '',
+  ) => {
+    if (busy) return;
+    busy = true;
+    if (btn) setButtonLoading(btn, true, '处理中…');
     try {
       status = await invoke<VaultPublicStatus>('cloud_vault_resolve_conflict', {
         strategy,
@@ -1123,6 +1135,9 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
       render();
     } catch (err) {
       onToast?.(String(err), '密码本');
+      if (btn) setButtonLoading(btn, false, idleLabel);
+    } finally {
+      busy = false;
     }
   };
 

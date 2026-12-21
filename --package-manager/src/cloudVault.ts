@@ -88,10 +88,18 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
   let status: CloudStatus = defaultCloudStatus(!options.nativeWindows);
   let loaded = false;
   let busy = false;
+  let busyOp: '' | 'verify' | 'disconnect' | 'save_custom' | 'clear_custom' = '';
   let connecting = false;
   let vaultUnlocked = false;
   let previewConnectTimer: number | null = null;
   let previewConnectReject: ((reason?: unknown) => void) | null = null;
+
+  const SPINNER_SVG = `<svg class="cvSpinner" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3.2-6.9"/></svg>`;
+  const setBtnSpin = (btn: HTMLButtonElement | null, loading: boolean, loadingText: string, idleText: string) => {
+    if (!btn) return;
+    if (loading) btn.innerHTML = `${SPINNER_SVG}<span>${loadingText}</span>`;
+    else btn.textContent = idleText;
+  };
 
   const setNotice = (message: string, tone: 'ok' | 'warn' | 'err' | '' = '') => {
     if (!authStatusEl) return;
@@ -220,10 +228,20 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
     if (clearCustomBtn) {
       clearCustomBtn.hidden = status.credentialSource !== 'custom';
       clearCustomBtn.disabled = busy || connecting;
+      setBtnSpin(clearCustomBtn, busyOp === 'clear_custom', '恢复中…', '恢复默认');
     }
-    if (saveCustomBtn) saveCustomBtn.disabled = busy || connecting;
-    if (verifyBtn) verifyBtn.disabled = busy || connecting;
-    if (disconnectBtn) disconnectBtn.disabled = busy || connecting;
+    if (saveCustomBtn) {
+      saveCustomBtn.disabled = busy || connecting;
+      setBtnSpin(saveCustomBtn, busyOp === 'save_custom', '保存中…', '保存自定义凭据');
+    }
+    if (verifyBtn) {
+      verifyBtn.disabled = busy || connecting;
+      setBtnSpin(verifyBtn, busyOp === 'verify', '校验中…', '校验空间');
+    }
+    if (disconnectBtn) {
+      disconnectBtn.disabled = busy || connecting;
+      setBtnSpin(disconnectBtn, busyOp === 'disconnect', '断开中…', '断开连接');
+    }
     if (cancelBtn) cancelBtn.disabled = !connecting;
 
     if (status.credentialSource === 'unconfigured' && oauthDrawer) {
@@ -307,6 +325,7 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
   const handleVerify = async () => {
     if (busy || connecting || !status.connected) return;
     busy = true;
+    busyOp = 'verify';
     setNotice('正在校验云端空间…');
     renderStatus();
     try {
@@ -320,6 +339,7 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
       setNotice(String(err), 'err');
     } finally {
       busy = false;
+      busyOp = '';
       renderStatus();
     }
   };
@@ -327,6 +347,7 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
   const handleDisconnect = async () => {
     if (busy || connecting || !status.connected) return;
     busy = true;
+    busyOp = 'disconnect';
     renderStatus();
     try {
       const next = options.nativeWindows
@@ -342,6 +363,7 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
       setNotice(String(err), 'err');
     } finally {
       busy = false;
+      busyOp = '';
       renderStatus();
     }
   };
@@ -354,6 +376,7 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
       return;
     }
     busy = true;
+    busyOp = 'save_custom';
     renderStatus();
     try {
       const next = options.nativeWindows
@@ -369,6 +392,7 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
       setCustomNotice(String(err), 'err');
     } finally {
       busy = false;
+      busyOp = '';
       renderStatus();
     }
   };
@@ -376,6 +400,7 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
   const handleClearCustom = async () => {
     if (busy || connecting) return;
     busy = true;
+    busyOp = 'clear_custom';
     renderStatus();
     try {
       const next = options.nativeWindows
@@ -390,6 +415,7 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
       setCustomNotice(String(err), 'err');
     } finally {
       busy = false;
+      busyOp = '';
       renderStatus();
     }
   };

@@ -1238,6 +1238,11 @@ body:has(#newsDialog[open]) #news ul { animation-play-state: paused; }
 .cfGhostBtn .cvSpinner { width: 12px; height: 12px; color: var(--c); }
 .cfGhostBtn:hover { border-color: var(--line); background: rgba(95, 244, 255, .1); color: #fff; }
 .cfEmpty { padding: 48px 18px; text-align: center; color: var(--c-muted); font: 13px var(--sans); }
+.cfLoading { display: flex; align-items: center; justify-content: center; gap: 8px; }
+.cfLoading .cvSpinner { color: var(--c); }
+.cloudConnAvatar .cvSpinner { width: 20px; height: 20px; }
+.h-btn .cvSpinner, .micro-btn .cvSpinner { width: 13px; height: 13px; }
+.cvLockLinks button { display: inline-flex; align-items: center; gap: 5px; }
 
 /* --- 03 笔记本 (Obsidian-Inspired Knowledge Studio + AI Copilot) --- */
 .cnShell {
@@ -1284,9 +1289,29 @@ body:has(#newsDialog[open]) #news ul { animation-play-state: paused; }
 }
 
 .cnRailTop {
+  position: relative;
   padding: 8px;
   border-bottom: 1px solid rgba(95, 244, 255, .11);
 }
+.cnUploadPop {
+  position: absolute;
+  left: 8px; right: 8px; top: calc(100% - 2px);
+  z-index: 25;
+  padding: 4px;
+  border: 1px solid var(--line-strong);
+  background: var(--deck-bg);
+  box-shadow: 0 12px 28px rgba(0, 6, 16, .72);
+  display: flex; flex-direction: column; gap: 2px;
+}
+.cnUploadPop button {
+  display: flex; align-items: center; gap: 8px;
+  padding: 7px 9px;
+  border: 0; background: transparent;
+  color: var(--c2); font: 12.5px var(--sans);
+  text-align: left; cursor: pointer;
+}
+.cnUploadPop button:hover { background: rgba(95, 244, 255, .14); color: #fff; }
+.cnUploadPop button svg { width: 14px; height: 14px; flex: none; color: var(--c); }
 .cnSearchBox {
   padding: 8px;
   border-bottom: 1px solid rgba(95, 244, 255, .11);
@@ -1305,6 +1330,24 @@ body:has(#newsDialog[open]) #news ul { animation-play-state: paused; }
 .cnIconBtn svg { width: 15px; height: 15px; display: block; }
 .cnSidePrompt { display: flex; gap: 5px; flex-wrap: wrap; padding: 8px; border-bottom: 1px solid rgba(95, 244, 255, .12); background: rgba(5, 22, 38, .48); }
 .cnSidePrompt .hud-input, .cnSidePrompt .cnSelect { flex: 1 1 100%; height: 28px; font-size: 12px; }
+.cnBusyBar {
+  flex: none;
+  display: flex; align-items: center; gap: 7px;
+  padding: 6px 10px;
+  border-bottom: 1px solid rgba(95, 244, 255, .16);
+  background: rgba(95, 244, 255, .09);
+  color: var(--c2); font: 11.5px var(--sans);
+}
+.cnBusyBar .cvSpinner { width: 13px; height: 13px; color: var(--c); }
+.cnRailSpin, .cnBarSpin {
+  display: inline-flex; align-items: center; justify-content: center;
+  color: var(--c); flex: none;
+}
+.cnRailSpin .cvSpinner, .cnBarSpin .cvSpinner { width: 13px; height: 13px; }
+.cnSyncIco { display: inline-flex; align-items: center; justify-content: center; }
+.cnSyncIco svg { width: 15px; height: 15px; display: block; }
+.cnLoadingEmpty { display: flex; align-items: center; justify-content: center; gap: 7px; }
+.cnLoadingEmpty .cvSpinner { width: 13px; height: 13px; color: var(--c); }
 
 .cnTree { flex: 1; min-height: 0; overflow-y: auto; padding: 6px; display: flex; flex-direction: column; gap: 2px; }
 .cnTree.drag-over { outline: 1.5px dashed var(--c); outline-offset: -4px; background: rgba(95, 244, 255, .08); }
@@ -1429,7 +1472,8 @@ body:has(#newsDialog[open]) #news ul { animation-play-state: paused; }
 .cnDot.draft { background: var(--c); }
 .cnDot.err { background: #ff6e6e; }
 .cnRowActs { display: flex; align-items: center; gap: 1px; opacity: 0; transition: opacity .12s; }
-.cnTreeRow:hover .cnRowActs, .cnTreeRow:focus-within .cnRowActs { opacity: 1; }
+.cnTreeRow:hover .cnRowActs, .cnTreeRow:focus-within .cnRowActs, .cnTreeRow.is-busy .cnRowActs { opacity: 1; }
+.cnTreeRow.is-busy { background: rgba(95, 244, 255, .08); }
 .cnRowActBtn {
   width: 20px; height: 20px; padding: 0;
   display: inline-flex; align-items: center; justify-content: center;
@@ -1485,6 +1529,7 @@ body:has(#newsDialog[open]) #news ul { animation-play-state: paused; }
 }
 .cnTab.active::after { content: ""; position: absolute; left: 0; right: 0; top: -1px; height: 2px; background: var(--c); }
 .cnTabTitle { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cnTab.preview .cnTabTitle { font-style: italic; }
 .cnTabClose {
   width: 16px; height: 16px; border: 0; background: transparent;
   color: var(--c-muted); cursor: pointer; font: 13px/1 var(--mono);
@@ -1719,6 +1764,8 @@ body:has(#newsDialog[open]) #news ul { animation-play-state: paused; }
   border: 1px solid var(--c); background: rgba(5, 22, 38, .68); padding: 10px;
 }
 .cnAiPropHead { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.cnAiPropTitleWrap { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.cnAiPropTitleWrap .cvSpinner { width: 13px; height: 13px; color: var(--c); }
 .cnAiPropHead strong { font: 600 12px var(--sans); color: #fff; }
 .cnAiPropTags, .cnAiPropLinks, .cnAiPropActs { display: flex; flex-wrap: wrap; gap: 5px; }
 .cnAiSugTag {
@@ -2866,6 +2913,16 @@ html[data-theme="ivory"] .cvIconBtn.primary {
   border-color: var(--c); background: var(--c); color: #FFFDF9;
 }
 html[data-theme="ivory"] .cnSidePrompt { background: var(--iv-surface); }
+html[data-theme="ivory"] .cnBusyBar {
+  border-bottom-color: var(--iv-accent-line); background: var(--iv-accent-soft); color: var(--iv-accent-strong);
+}
+html[data-theme="ivory"] .cnTreeRow.is-busy { background: var(--iv-hover); }
+html[data-theme="ivory"] .cnUploadPop {
+  border-radius: 12px; border-color: var(--line); background: #FFFDF9; box-shadow: var(--iv-shadow-float);
+}
+html[data-theme="ivory"] .cnUploadPop button { border-radius: 8px; color: var(--c2); }
+html[data-theme="ivory"] .cnUploadPop button:hover { background: var(--iv-accent-soft); color: var(--iv-accent-strong); }
+html[data-theme="ivory"] .cnUploadPop button svg { color: var(--c); }
 html[data-theme="ivory"] .cnTreeRow,
 html[data-theme="ivory"] .cvCard,
 html[data-theme="ivory"] .cnHit,

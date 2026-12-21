@@ -18,12 +18,14 @@ import {
   buildVaultIndex,
   noteTitleFromName,
   parseFrontmatter,
+  resolveTabOpen,
   rewriteWikilinksOnRename,
   searchVault,
   setFrontmatterTags,
   toggleTaskLine,
   type CloudNoteNode,
   type NoteSyncState,
+  type TabOpenMode,
   type VaultKnowledgeIndex,
 } from './cloudNotesIndex.ts';
 
@@ -81,6 +83,10 @@ function loadNoteMarkdown(): Promise<NoteMarkdownMod> {
 
 const PREVIEW_NOTES_KEY = 'jarvis.cloudVault.notes.preview.v1';
 const UI_STATE_KEY = 'jarvis.cloudVault.notes.ui.v1';
+const SPINNER_SVG = `<svg class="cvSpinner" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3.2-6.9"/></svg>`;
+const UPLOAD_ICON_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>`;
+const NEW_DIR_ICON_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 11v6"/><path d="M9 14h6"/></svg>`;
+const SYNC_ICON_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>`;
 
 interface PreviewNotesStore {
   nodes: CloudNoteNode[];
@@ -253,6 +259,7 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
   let vaultIndex: VaultKnowledgeIndex = buildVaultIndex([], {});
 
   let openTabs: string[] = Array.isArray(savedUi.openTabs) ? savedUi.openTabs : [];
+  let previewTabId: string | null = null;
   let activeNote: CloudNoteNode | null = null;
   let activeConflictRemote: string | null = null;
   let conflictDiffOpen = false;
@@ -287,6 +294,16 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
   let renderSeq = 0;
   let hydrateSeq = 0;
   let disposed = false;
+
+  // Busy / spinner states for async Drive & I/O operations
+  let loadingTree = false;
+  let openingNote = false;
+  let uploadingLabel: string | null = null;
+  let creatingFolder = false;
+  let syncing = false;
+  let syncingStrategy: 'overwrite_remote' | 'use_remote' | 'save_copy' | null = null;
+  let busyNodeId: string | null = null;
+  let busyNodeAction: 'rename' | 'move' | 'trash' | null = null;
 
   // AI Copilot state
   let selectedModelId = (() => {
@@ -578,7 +595,13 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
     renderRail();
   });
 
-  railHead.append(railTabs, collapseAllBtn);
+  const railSpin = document.createElement('span');
+  railSpin.className = 'cnRailSpin';
+  railSpin.setAttribute('aria-label', '正在加载目录');
+  railSpin.innerHTML = SPINNER_SVG;
+  railSpin.hidden = true;
+
+  railHead.append(railTabs, railSpin, collapseAllBtn);
 
   // Tree icon row (3 unified linear SVG icon buttons using .cnIconBtn)
   const railTop = document.createElement('div');
@@ -597,16 +620,35 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
   const uploadMdBtn = document.createElement('button');
   uploadMdBtn.type = 'button';
   uploadMdBtn.className = 'cnIconBtn';
-  uploadMdBtn.title = '上传 .md 文档';
-  uploadMdBtn.setAttribute('aria-label', '上传本地 .md 文档');
-  uploadMdBtn.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>`;
+  uploadMdBtn.title = '上传';
+  uploadMdBtn.setAttribute('aria-label', '上传');
+  uploadMdBtn.setAttribute('aria-haspopup', 'menu');
+  uploadMdBtn.setAttribute('aria-expanded', 'false');
+  uploadMdBtn.innerHTML = UPLOAD_ICON_SVG;
+
+  const uploadPop = document.createElement('div');
+  uploadPop.className = 'cnUploadPop';
+  uploadPop.setAttribute('role', 'menu');
+  uploadPop.hidden = true;
+
+  const uploadFilesItem = document.createElement('button');
+  uploadFilesItem.type = 'button';
+  uploadFilesItem.setAttribute('role', 'menuitem');
+  uploadFilesItem.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg><span>上传 .md 文档</span>`;
+
+  const uploadFolderItem = document.createElement('button');
+  uploadFolderItem.type = 'button';
+  uploadFolderItem.setAttribute('role', 'menuitem');
+  uploadFolderItem.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span>上传文件夹</span>`;
+
+  uploadPop.append(uploadFilesItem, uploadFolderItem);
 
   const newDirBtn = document.createElement('button');
   newDirBtn.type = 'button';
   newDirBtn.className = 'cnIconBtn';
   newDirBtn.title = '新建目录';
   newDirBtn.setAttribute('aria-label', '新建目录');
-  newDirBtn.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 11v6"/><path d="M9 14h6"/></svg>`;
+  newDirBtn.innerHTML = NEW_DIR_ICON_SVG;
 
   const previewMdInput = document.createElement('input');
   previewMdInput.type = 'file';
@@ -614,8 +656,15 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
   previewMdInput.multiple = true;
   previewMdInput.hidden = true;
 
+  const previewFolderInput = document.createElement('input');
+  previewFolderInput.type = 'file';
+  previewFolderInput.multiple = true;
+  previewFolderInput.setAttribute('webkitdirectory', '');
+  previewFolderInput.setAttribute('directory', '');
+  previewFolderInput.hidden = true;
+
   iconRow.append(newNoteBtn, uploadMdBtn, newDirBtn);
-  railTop.append(iconRow);
+  railTop.append(iconRow, uploadPop);
 
   const searchBox = document.createElement('div');
   searchBox.className = 'cnSearchBox';
@@ -630,9 +679,13 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
   sidePrompt.className = 'cnSidePrompt';
   sidePrompt.hidden = true;
 
+  const railBusyBar = document.createElement('div');
+  railBusyBar.className = 'cnBusyBar';
+  railBusyBar.hidden = true;
+
   const railBody = document.createElement('div');
   railBody.className = 'cnTree';
-  rail.append(railHead, railTop, searchBox, sidePrompt, railBody, previewMdInput);
+  rail.append(railHead, railTop, searchBox, sidePrompt, railBusyBar, railBody, previewMdInput, previewFolderInput);
 
   /* ---------------- Center Stage ---------------- */
   const stage = document.createElement('div');
@@ -702,7 +755,8 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
   syncBtn.className = 'cnHeadIconBtn cnSyncIconBtn';
   syncBtn.title = '同步笔记 (Ctrl+S)';
   syncBtn.setAttribute('aria-label', '同步笔记');
-  syncBtn.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg><span class="cnBadgeNum" hidden>0</span>`;
+  syncBtn.innerHTML = `<span class="cnSyncIco">${SYNC_ICON_SVG}</span><span class="cnBadgeNum" hidden>0</span>`;
+  const syncIcoSlot = syncBtn.querySelector('.cnSyncIco') as HTMLSpanElement;
   const dirtyBadge = syncBtn.querySelector('.cnBadgeNum') as HTMLSpanElement;
 
   const sep2 = document.createElement('span');
@@ -1017,17 +1071,20 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
     const overwriteBtn = document.createElement('button');
     overwriteBtn.type = 'button';
     overwriteBtn.className = 'micro-btn danger';
-    overwriteBtn.textContent = '覆盖云端';
+    overwriteBtn.disabled = syncing;
+    overwriteBtn.innerHTML = syncingStrategy === 'overwrite_remote' ? `${SPINNER_SVG}<span>覆盖中…</span>` : '覆盖云端';
     overwriteBtn.addEventListener('click', () => void handleSync('overwrite_remote'));
     const useRemoteBtn = document.createElement('button');
     useRemoteBtn.type = 'button';
     useRemoteBtn.className = 'micro-btn accent';
-    useRemoteBtn.textContent = '载入云端';
+    useRemoteBtn.disabled = syncing;
+    useRemoteBtn.innerHTML = syncingStrategy === 'use_remote' ? `${SPINNER_SVG}<span>载入中…</span>` : '载入云端';
     useRemoteBtn.addEventListener('click', () => void handleSync('use_remote'));
     const copyBtn = document.createElement('button');
     copyBtn.type = 'button';
     copyBtn.className = 'micro-btn';
-    copyBtn.textContent = '另存副本';
+    copyBtn.disabled = syncing;
+    copyBtn.innerHTML = syncingStrategy === 'save_copy' ? `${SPINNER_SVG}<span>另存中…</span>` : '另存副本';
     copyBtn.addEventListener('click', () => void handleSync('save_copy'));
     conflictBar.append(tip, toggleDiffBtn, spacer, overwriteBtn, useRemoteBtn, copyBtn);
 
@@ -1104,20 +1161,30 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
       cur.textContent = noteTitleFromName(activeNote.name);
       crumbs.append(cur);
     }
+    if (openingNote) {
+      const spin = document.createElement('span');
+      spin.className = 'cnBarSpin';
+      spin.setAttribute('aria-label', '正在加载笔记');
+      spin.innerHTML = SPINNER_SVG;
+      crumbs.append(spin);
+    }
 
     const pendingCount = nodes.filter(n => !n.isFolder && n.syncState !== 'synced').length;
-    dirtyBadge.hidden = pendingCount === 0;
+    dirtyBadge.hidden = syncing || pendingCount === 0;
     dirtyBadge.textContent = String(pendingCount);
     const st: NoteSyncState = activeNote?.syncState ?? 'synced';
     syncBtn.dataset.state = st;
-    syncBtn.disabled = !activeNote && pendingCount === 0;
-    syncBtn.title = !isConnected()
-      ? '尚未连接云端（改动已本地保存）'
-      : st === 'conflict'
-        ? '存在版本冲突'
-        : pendingCount > 0
-          ? `同步笔记（共 ${pendingCount} 篇待上传，Ctrl+S）`
-          : '已同步（点击检查更新）';
+    syncBtn.disabled = syncing || (!activeNote && pendingCount === 0);
+    syncIcoSlot.innerHTML = syncing ? SPINNER_SVG : SYNC_ICON_SVG;
+    syncBtn.title = syncing
+      ? '正在同步…'
+      : !isConnected()
+        ? '尚未连接云端（改动已本地保存）'
+        : st === 'conflict'
+          ? '存在版本冲突'
+          : pendingCount > 0
+            ? `同步笔记（共 ${pendingCount} 篇待上传，Ctrl+S）`
+            : '已同步（点击检查更新）';
 
     outlineBtn.classList.toggle('active', drawerOpen && drawerTab === 'outline');
     linksBtn.classList.toggle('active', drawerOpen && drawerTab === 'links');
@@ -1212,13 +1279,17 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
     tabsBar.innerHTML = '';
     const existingIds = new Set(nodes.filter(n => !n.isFolder).map(n => n.id));
     openTabs = openTabs.filter(id => existingIds.has(id));
+    if (previewTabId && !openTabs.includes(previewTabId)) previewTabId = null;
 
     for (const id of openTabs) {
       const node = nodes.find(n => n.id === id);
       if (!node) continue;
+      const isPreview = previewTabId === id;
       const tab = document.createElement('div');
-      tab.className = activeNote?.id === id ? 'cnTab active' : 'cnTab';
-      tab.addEventListener('click', () => void openNote(node));
+      tab.className = `cnTab${activeNote?.id === id ? ' active' : ''}${isPreview ? ' preview' : ''}`;
+      if (isPreview) tab.title = '临时预览 · 双击固定标签';
+      tab.addEventListener('click', () => void openNote(node, true, '', 'preview'));
+      tab.addEventListener('dblclick', () => pinTab(id));
 
       const name = document.createElement('span');
       name.className = 'cnTabTitle';
@@ -1239,11 +1310,12 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
       close.addEventListener('click', e => {
         e.stopPropagation();
         openTabs = openTabs.filter(t => t !== id);
+        if (previewTabId === id) previewTabId = null;
         if (activeNote?.id === id) {
           const fallbackId = openTabs[openTabs.length - 1];
           const fallbackNode = fallbackId ? nodes.find(n => n.id === fallbackId) : null;
           if (fallbackNode) {
-            void openNote(fallbackNode, false);
+            void openNote(fallbackNode, false, '', 'preview');
           } else {
             activeNote = null;
             activeConflictRemote = null;
@@ -1318,6 +1390,24 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
     }
   };
 
+  const renderRailBusyChrome = () => {
+    railSpin.hidden = !loadingTree;
+    uploadMdBtn.disabled = Boolean(uploadingLabel);
+    uploadMdBtn.innerHTML = uploadingLabel ? SPINNER_SVG : UPLOAD_ICON_SVG;
+    newDirBtn.disabled = creatingFolder;
+    newDirBtn.innerHTML = creatingFolder ? SPINNER_SVG : NEW_DIR_ICON_SVG;
+    if (uploadingLabel) {
+      railBusyBar.hidden = false;
+      railBusyBar.innerHTML = `${SPINNER_SVG}<span>${uploadingLabel}</span>`;
+    } else if (creatingFolder) {
+      railBusyBar.hidden = false;
+      railBusyBar.innerHTML = `${SPINNER_SVG}<span>正在新建目录…</span>`;
+    } else {
+      railBusyBar.hidden = true;
+      railBusyBar.innerHTML = '';
+    }
+  };
+
   const renderRail = () => {
     onCountChange?.(nodes.filter(n => !n.isFolder).length);
     rail.classList.toggle('collapsed', railCollapsed);
@@ -1325,6 +1415,7 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
     railTop.hidden = railMode !== 'tree';
     searchBox.hidden = railMode !== 'search';
     collapseAllBtn.hidden = railMode !== 'tree';
+    renderRailBusyChrome();
 
     treeTabBtn.classList.toggle('active', railMode === 'tree');
     searchTabBtn.classList.toggle('active', railMode === 'search');
@@ -1335,8 +1426,9 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
     if (railMode === 'tree') {
       if (!nodes.length) {
         const empty = document.createElement('div');
-        empty.className = 'cnEmpty';
-        empty.textContent = '暂无笔记';
+        empty.className = loadingTree ? 'cnEmpty cnLoadingEmpty' : 'cnEmpty';
+        if (loadingTree) empty.innerHTML = `${SPINNER_SVG}<span>正在加载笔记…</span>`;
+        else empty.textContent = '暂无笔记';
         railBody.append(empty);
         return;
       }
@@ -1388,36 +1480,46 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
             main.append(dot);
           }
 
-          const activateNode = () => {
+          const activateNode = (mode: TabOpenMode) => {
             if (suppressNextTreeClick) return;
             if (node.isFolder) {
+              if (mode === 'pin') return;
               if (collapsedDirs.has(node.id)) collapsedDirs.delete(node.id);
               else collapsedDirs.add(node.id);
               selectedFolderId = selectedFolderId === node.id ? null : node.id;
               persistUi();
               renderRail();
+            } else if (mode === 'pin' && activeNote?.id === node.id) {
+              pinTab(node.id);
             } else {
-              void openNote(node);
+              void openNote(node, true, '', mode);
             }
           };
-          main.addEventListener('click', activateNode);
+          main.addEventListener('click', () => activateNode('preview'));
+          main.addEventListener('dblclick', () => activateNode('pin'));
           main.addEventListener('keydown', e => {
             if (e.key === 'Enter' || e.key === ' ') {
               e.preventDefault();
-              activateNode();
+              activateNode('preview');
             }
           });
           row.addEventListener('pointerdown', e => beginTreePointerDrag(e, node, row));
 
           const acts = document.createElement('div');
           acts.className = 'cnRowActs';
+          const isRowBusy = busyNodeId === node.id;
+          if (isRowBusy) row.classList.add('is-busy');
 
           const renameBtn = document.createElement('button');
           renameBtn.type = 'button';
           renameBtn.className = 'cnRowActBtn';
           renameBtn.title = '重命名';
           renameBtn.setAttribute('aria-label', '重命名');
-          renameBtn.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>`;
+          renameBtn.disabled = isRowBusy;
+          renameBtn.innerHTML =
+            isRowBusy && busyNodeAction === 'rename'
+              ? SPINNER_SVG
+              : `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>`;
           renameBtn.addEventListener('click', e => {
             e.stopPropagation();
             promptInline(
@@ -1435,7 +1537,11 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
             moveBtn.className = 'cnRowActBtn';
             moveBtn.title = '移动到目录';
             moveBtn.setAttribute('aria-label', '移动到目录');
-            moveBtn.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>`;
+            moveBtn.disabled = isRowBusy;
+            moveBtn.innerHTML =
+              isRowBusy && busyNodeAction === 'move'
+                ? SPINNER_SVG
+                : `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>`;
             moveBtn.addEventListener('click', e => {
               e.stopPropagation();
               const sel = document.createElement('select');
@@ -1461,7 +1567,11 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
           delBtn.className = 'cnRowActBtn danger';
           delBtn.title = '移入回收站';
           delBtn.setAttribute('aria-label', '移入回收站');
-          delBtn.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>`;
+          delBtn.disabled = isRowBusy;
+          delBtn.innerHTML =
+            isRowBusy && busyNodeAction === 'trash'
+              ? SPINNER_SVG
+              : `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>`;
           delBtn.addEventListener('click', e => {
             e.stopPropagation();
             void handleTrash(node);
@@ -1517,7 +1627,11 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
         btn.append(titleEl, snipEl);
         btn.addEventListener('click', () => {
           const target = nodes.find(n => n.id === hit.noteId);
-          if (target) void openNote(target);
+          if (target) void openNote(target, true, '', 'preview');
+        });
+        btn.addEventListener('dblclick', () => {
+          const target = nodes.find(n => n.id === hit.noteId);
+          if (target) void openNote(target, true, '', 'pin');
         });
         railBody.append(btn);
       }
@@ -1557,7 +1671,11 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
         btn.append(titleEl, snipEl);
         btn.addEventListener('click', () => {
           const target = nodes.find(n => n.id === id);
-          if (target) void openNote(target);
+          if (target) void openNote(target, true, '', 'preview');
+        });
+        btn.addEventListener('dblclick', () => {
+          const target = nodes.find(n => n.id === id);
+          if (target) void openNote(target, true, '', 'pin');
         });
         railBody.append(btn);
       }
@@ -1667,7 +1785,11 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
           card.append(st, p);
           card.addEventListener('click', () => {
             const target = nodes.find(n => n.id === hit.fromId);
-            if (target) void openNote(target);
+            if (target) void openNote(target, true, '', 'preview');
+          });
+          card.addEventListener('dblclick', () => {
+            const target = nodes.find(n => n.id === hit.fromId);
+            if (target) void openNote(target, true, '', 'pin');
           });
           drawerBody.append(card);
         }
@@ -1702,7 +1824,7 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
           card.addEventListener('click', () => {
             if (targetId) {
               const targetNode = nodes.find(n => n.id === targetId);
-              if (targetNode) void openNote(targetNode, true, lk.heading);
+              if (targetNode) void openNote(targetNode, true, lk.heading, 'preview');
             } else {
               void handleCreateNote(lk.target);
             }
@@ -1933,9 +2055,17 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
 
     const head = document.createElement('div');
     head.className = 'cnAiPropHead';
+    const titleWrap = document.createElement('span');
+    titleWrap.className = 'cnAiPropTitleWrap';
+    if (aiStreaming) {
+      const spin = document.createElement('span');
+      spin.innerHTML = SPINNER_SVG;
+      titleWrap.append(spin);
+    }
     const strong = document.createElement('strong');
     strong.textContent = prop.title;
-    head.append(strong);
+    titleWrap.append(strong);
+    head.append(titleWrap);
 
     if (!aiStreaming && entry && prop.action !== 'summary' && prop.action !== 'draft') {
       const diffBtn = document.createElement('button');
@@ -1996,7 +2126,7 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
         diffBox.append(span);
       }
     } else {
-      diffBox.textContent = prop.streamText;
+      diffBox.textContent = prop.streamText || (aiStreaming ? '正在生成建议…' : '');
     }
     card.append(diffBox);
 
@@ -2137,6 +2267,8 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
   };
 
   const loadList = async (refreshRemote: boolean) => {
+    loadingTree = true;
+    renderRail();
     try {
       if (nativeWindows) {
         const res = await invoke<CloudNotesTree>('cloud_notes_list', {
@@ -2164,7 +2296,8 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
         (savedUi.activeId && nodes.find(n => !n.isFolder && n.id === savedUi.activeId)) ||
         nodes.find(n => !n.isFolder);
       if (preferred) {
-        await openNote(preferred, true);
+        const initMode: TabOpenMode = openTabs.includes(preferred.id) ? 'pin' : 'preview';
+        await openNote(preferred, true, '', initMode);
       } else {
         activeNote = null;
         renderAll();
@@ -2172,10 +2305,30 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
       void hydrateNativeCacheIndex();
     } catch (err) {
       onToast?.(String(err), '笔记本');
+    } finally {
+      loadingTree = false;
+      renderRail();
     }
   };
 
-  const openNote = async (node: CloudNoteNode, pushHist = true, scrollHeading = '') => {
+  const pinTab = (id: string) => {
+    if (previewTabId !== id) return;
+    previewTabId = null;
+    persistUi();
+    renderTabs();
+  };
+
+  const openNote = async (
+    node: CloudNoteNode,
+    pushHist = true,
+    scrollHeading = '',
+    mode: TabOpenMode = 'pin',
+  ) => {
+    const needsRemoteWait = nativeWindows && contentsMap[node.id] === undefined;
+    if (needsRemoteWait) {
+      openingNote = true;
+      renderBarState();
+    }
     try {
       let content = '';
       if (nativeWindows) {
@@ -2190,7 +2343,9 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
         activeConflictRemote = null;
       }
       contentsMap[activeNote.id] = content;
-      if (!openTabs.includes(activeNote.id)) openTabs.push(activeNote.id);
+      const nextTabState = resolveTabOpen({ openTabs, previewTabId }, activeNote.id, mode);
+      openTabs = nextTabState.openTabs;
+      previewTabId = nextTabState.previewTabId;
       if (pushHist && history[histIdx] !== activeNote.id) {
         history = history.slice(0, histIdx + 1);
         history.push(activeNote.id);
@@ -2216,6 +2371,11 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
       }
     } catch (err) {
       onToast?.(String(err), '笔记本');
+    } finally {
+      if (openingNote) {
+        openingNote = false;
+        renderBarState();
+      }
     }
   };
 
@@ -2263,6 +2423,7 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
 
   const applyContentMutation = (nextContent: string, saveNow = false) => {
     if (!activeNote) return;
+    if (previewTabId === activeNote.id) previewTabId = null;
     textarea.value = nextContent;
     contentsMap[activeNote.id] = nextContent;
     if (activeNote.syncState === 'synced') activeNote.syncState = 'dirty';
@@ -2284,12 +2445,16 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
   };
 
   const handleSync = async (strategy?: 'overwrite_remote' | 'use_remote' | 'save_copy') => {
+    if (syncing) return;
     if (!isConnected()) {
       onToast?.('尚未连接 Google Drive，草稿已本地保存', '笔记本');
       return;
     }
-    if (strategy && activeNote) {
-      try {
+    syncing = true;
+    syncingStrategy = strategy ?? null;
+    renderBarState();
+    try {
+      if (strategy && activeNote) {
         if (nativeWindows) {
           const doc = await invoke<CloudNoteDocument>('cloud_notes_sync', {
             noteId: activeNote.id,
@@ -2319,24 +2484,19 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
           conflictDiffOpen = false;
           onToast?.(`已同步「${noteTitleFromName(activeNote.name)}」`, '笔记本');
         }
-        renderAll();
-      } catch (err) {
-        onToast?.(String(err), '笔记本');
+        return;
       }
-      return;
-    }
 
-    if (activeNote) await saveLocalDraft();
-    const toSync = nodes.filter(n => !n.isFolder && (n.syncState === 'dirty' || n.syncState === 'offline_draft'));
-    const targets = toSync.length ? toSync : activeNote ? [activeNote] : [];
-    if (!targets.length) {
-      onToast?.('全部笔记已是最新状态', '笔记本');
-      return;
-    }
+      if (activeNote) await saveLocalDraft();
+      const toSync = nodes.filter(n => !n.isFolder && (n.syncState === 'dirty' || n.syncState === 'offline_draft'));
+      const targets = toSync.length ? toSync : activeNote ? [activeNote] : [];
+      if (!targets.length) {
+        onToast?.('全部笔记已是最新状态', '笔记本');
+        return;
+      }
 
-    let syncedCount = 0;
-    let conflictFound = false;
-    try {
+      let syncedCount = 0;
+      let conflictFound = false;
       for (const item of targets) {
         if (nativeWindows) {
           const doc = await invoke<CloudNoteDocument>('cloud_notes_sync', {
@@ -2369,7 +2529,6 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
           }
         }
       }
-      renderAll();
       onToast?.(
         conflictFound
           ? '存在版本冲突，请展开差异对比后选择处理方式'
@@ -2378,6 +2537,10 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
       );
     } catch (err) {
       onToast?.(String(err), '笔记本');
+    } finally {
+      syncing = false;
+      syncingStrategy = null;
+      renderAll();
     }
   };
 
@@ -2392,6 +2555,9 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
         : `${trimmed}.md`;
     if (nextFileName === node.name) return;
 
+    busyNodeId = node.id;
+    busyNodeAction = 'rename';
+    renderRail();
     try {
       if (nativeWindows) {
         const updated = await invoke<CloudNoteNode>('cloud_notes_rename', {
@@ -2426,15 +2592,21 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
           }
         }
       }
-      renderAll();
       onToast?.(`已重命名为「${noteTitleFromName(nextFileName)}」`, '笔记本');
     } catch (err) {
       onToast?.(String(err), '笔记本');
+    } finally {
+      busyNodeId = null;
+      busyNodeAction = null;
+      renderAll();
     }
   };
 
   const handleMoveNode = async (node: CloudNoteNode, targetParentId: string | null) => {
     if (node.parentId === targetParentId) return;
+    busyNodeId = node.id;
+    busyNodeAction = 'move';
+    renderRail();
     try {
       if (nativeWindows) {
         const updated = await invoke<CloudNoteNode>('cloud_notes_move', {
@@ -2456,10 +2628,13 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
         nodes = store.nodes;
         if (activeNote?.id === node.id && target) activeNote = target;
       }
-      renderAll();
       onToast?.('已移动笔记位置', '笔记本');
     } catch (err) {
       onToast?.(String(err), '笔记本');
+    } finally {
+      busyNodeId = null;
+      busyNodeAction = null;
+      renderAll();
     }
   };
 
@@ -2507,7 +2682,9 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
 
   const handleCreateFolder = async (name: string) => {
     const clean = name.trim();
-    if (!clean) return;
+    if (!clean || creatingFolder) return;
+    creatingFolder = true;
+    renderRailBusyChrome();
     try {
       if (nativeWindows) {
         const dir = await invoke<CloudNoteNode>('cloud_notes_create_folder', {
@@ -2532,17 +2709,22 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
         savePreviewNotes(store);
         nodes = store.nodes;
       }
-      renderRail();
     } catch (err) {
       onToast?.(String(err), '笔记本');
+    } finally {
+      creatingFolder = false;
+      renderRail();
     }
   };
 
   const handleUploadMd = async () => {
+    if (uploadingLabel) return;
     if (!nativeWindows) {
       previewMdInput.click();
       return;
     }
+    uploadingLabel = '正在上传文档…';
+    renderRailBusyChrome();
     try {
       const uploaded = await invoke<CloudNoteNode[]>('cloud_notes_upload_md_files', {
         parentId: selectedFolderId,
@@ -2557,53 +2739,221 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
       onToast?.(`已导入 ${uploaded.length} 篇 Markdown 笔记`, '笔记本');
     } catch (err) {
       onToast?.(String(err), '笔记本');
+    } finally {
+      uploadingLabel = null;
+      renderRailBusyChrome();
+    }
+  };
+
+  const handleUploadFolder = async () => {
+    if (uploadingLabel) return;
+    if (!nativeWindows) {
+      previewFolderInput.click();
+      return;
+    }
+    uploadingLabel = '正在上传文件夹…';
+    renderRailBusyChrome();
+    try {
+      const uploaded = await invoke<CloudNoteNode[]>('cloud_notes_upload_folder', {
+        parentId: selectedFolderId,
+      });
+      if (!uploaded.length) return;
+      for (const node of uploaded) {
+        const idx = nodes.findIndex(n => n.id === node.id);
+        if (idx >= 0) nodes[idx] = node;
+        else nodes.push(node);
+      }
+      const folders = uploaded.filter(n => n.isFolder);
+      const notes = uploaded.filter(n => !n.isFolder);
+      if (folders[0]) {
+        collapsedDirs.delete(folders[0].id);
+        persistUi();
+      }
+      if (notes[0]) {
+        await openNote(notes[0]);
+      } else {
+        renderAll();
+      }
+      void hydrateNativeCacheIndex();
+      const rootName = folders[0]?.name ?? '文件夹';
+      onToast?.(
+        notes.length
+          ? `已导入「${rootName}」（${folders.length} 个目录，${notes.length} 篇笔记）`
+          : `已导入空目录「${rootName}」`,
+        '笔记本',
+      );
+    } catch (err) {
+      onToast?.(String(err), '笔记本');
+    } finally {
+      uploadingLabel = null;
+      renderRailBusyChrome();
+    }
+  };
+
+  const handleImportFolderFiles = async (files: FileList) => {
+    const all = Array.from(files);
+    if (!all.length || uploadingLabel) return;
+    uploadingLabel = '正在上传文件夹…';
+    renderRailBusyChrome();
+    try {
+      const store = loadPreviewNotes();
+      const now = Math.floor(Date.now() / 1000);
+      const connected = isConnected();
+      const dirMap = new Map<string, string>();
+      let folderCount = 0;
+      let noteCount = 0;
+      let firstNote: CloudNoteNode | null = null;
+      let rootFolderName = '';
+      let rootFolderId: string | null = null;
+
+      const ensureFolder = (segments: string[]): string | null => {
+        let parentId = selectedFolderId;
+        let pathKey = '';
+        for (const seg of segments) {
+          if (!seg || seg.startsWith('.') || seg.toLowerCase() === 'node_modules') return null;
+          pathKey = pathKey ? `${pathKey}/${seg}` : seg;
+          const existing = dirMap.get(pathKey);
+          if (existing) {
+            parentId = existing;
+            continue;
+          }
+          const id = `pn-dir-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`;
+          store.nodes.push({
+            id,
+            remoteId: connected ? id : null,
+            name: seg,
+            parentId,
+            isFolder: true,
+            syncState: connected ? 'synced' : 'offline_draft',
+            remoteModifiedTime: connected ? new Date().toISOString() : null,
+            localUpdatedAt: now,
+            size: 0,
+          });
+          dirMap.set(pathKey, id);
+          folderCount++;
+          if (!rootFolderName) {
+            rootFolderName = seg;
+            rootFolderId = id;
+          }
+          parentId = id;
+        }
+        return parentId;
+      };
+
+      for (const file of all) {
+        const rel = (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name;
+        const parts = rel.split('/').filter(Boolean);
+        if (parts.length < 2) continue;
+        const dirSegs = parts.slice(0, -1);
+        const fileName = parts[parts.length - 1];
+        if (dirSegs.some(s => s.startsWith('.') || s.toLowerCase() === 'node_modules')) continue;
+        const parentId = ensureFolder(dirSegs);
+        if (!/\.(md|markdown)$/i.test(fileName)) continue;
+
+        const content = await file.text();
+        const safeName = fileName.toLowerCase().endsWith('.markdown')
+          ? `${fileName.slice(0, -'.markdown'.length)}.md`
+          : fileName.toLowerCase().endsWith('.md')
+            ? fileName
+            : `${fileName}.md`;
+        const id = `pn-up-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`;
+        const node: CloudNoteNode = {
+          id,
+          remoteId: connected ? id : null,
+          name: safeName,
+          parentId,
+          isFolder: false,
+          syncState: connected ? 'synced' : 'offline_draft',
+          remoteModifiedTime: connected ? new Date().toISOString() : null,
+          localUpdatedAt: now,
+          size: content.length,
+        };
+        store.nodes.push(node);
+        store.contents[id] = content;
+        contentsMap[id] = content;
+        noteCount++;
+        firstNote ??= node;
+      }
+
+      if (!folderCount && !noteCount) {
+        onToast?.('所选文件夹中未找到可导入的内容', '笔记本');
+        return;
+      }
+      savePreviewNotes(store);
+      nodes = store.nodes;
+      if (rootFolderId) {
+        collapsedDirs.delete(rootFolderId);
+        persistUi();
+      }
+      if (firstNote) await openNote(firstNote);
+      else renderAll();
+      onToast?.(
+        noteCount
+          ? `已导入「${rootFolderName || '文件夹'}」（${folderCount} 个目录，${noteCount} 篇笔记）`
+          : `已导入空目录「${rootFolderName || '文件夹'}」`,
+        '笔记本',
+      );
+    } finally {
+      uploadingLabel = null;
+      renderRailBusyChrome();
     }
   };
 
   const handleImportFiles = async (files: FileList) => {
     const list = Array.from(files).filter(f => /\.(md|markdown)$/i.test(f.name) || f.type === 'text/markdown');
-    if (!list.length) return;
-    let first: CloudNoteNode | null = null;
-    for (const file of list) {
-      const content = await file.text();
-      if (nativeWindows) {
-        const created = await invoke<CloudNoteNode>('cloud_notes_save_local', {
-          noteId: null,
-          name: file.name,
-          parentId: selectedFolderId,
-          content,
-        });
-        nodes.push(created);
-        contentsMap[created.id] = content;
-        first ??= created;
-      } else {
-        const store = loadPreviewNotes();
-        const safeName = file.name.toLowerCase().endsWith('.md') ? file.name : `${file.name}.md`;
-        const id = `pn-up-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`;
-        const node: CloudNoteNode = {
-          id,
-          remoteId: isConnected() ? id : null,
-          name: safeName,
-          parentId: selectedFolderId,
-          isFolder: false,
-          syncState: isConnected() ? 'synced' : 'offline_draft',
-          remoteModifiedTime: isConnected() ? new Date().toISOString() : null,
-          localUpdatedAt: Math.floor(Date.now() / 1000),
-          size: content.length,
-        };
-        store.nodes.push(node);
-        store.contents[id] = content;
-        savePreviewNotes(store);
-        nodes = store.nodes;
-        contentsMap[id] = content;
-        first ??= node;
+    if (!list.length || uploadingLabel) return;
+    uploadingLabel = '正在导入笔记…';
+    renderRailBusyChrome();
+    try {
+      let first: CloudNoteNode | null = null;
+      for (const file of list) {
+        const content = await file.text();
+        if (nativeWindows) {
+          const created = await invoke<CloudNoteNode>('cloud_notes_save_local', {
+            noteId: null,
+            name: file.name,
+            parentId: selectedFolderId,
+            content,
+          });
+          nodes.push(created);
+          contentsMap[created.id] = content;
+          first ??= created;
+        } else {
+          const store = loadPreviewNotes();
+          const safeName = file.name.toLowerCase().endsWith('.md') ? file.name : `${file.name}.md`;
+          const id = `pn-up-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`;
+          const node: CloudNoteNode = {
+            id,
+            remoteId: isConnected() ? id : null,
+            name: safeName,
+            parentId: selectedFolderId,
+            isFolder: false,
+            syncState: isConnected() ? 'synced' : 'offline_draft',
+            remoteModifiedTime: isConnected() ? new Date().toISOString() : null,
+            localUpdatedAt: Math.floor(Date.now() / 1000),
+            size: content.length,
+          };
+          store.nodes.push(node);
+          store.contents[id] = content;
+          savePreviewNotes(store);
+          nodes = store.nodes;
+          contentsMap[id] = content;
+          first ??= node;
+        }
       }
+      if (first) await openNote(first);
+      onToast?.(`已导入 ${list.length} 篇 Markdown 笔记`, '笔记本');
+    } finally {
+      uploadingLabel = null;
+      renderRailBusyChrome();
     }
-    if (first) await openNote(first);
-    onToast?.(`已导入 ${list.length} 篇 Markdown 笔记`, '笔记本');
   };
 
   const handleTrash = async (node: CloudNoteNode) => {
+    if (busyNodeId) return;
+    busyNodeId = node.id;
+    busyNodeAction = 'trash';
+    renderRail();
     try {
       const idsToRemove = new Set<string>([node.id]);
       let grew = true;
@@ -2629,11 +2979,14 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
       }
       for (const id of idsToRemove) delete contentsMap[id];
       openTabs = openTabs.filter(id => !idsToRemove.has(id));
+      if (previewTabId && idsToRemove.has(previewTabId)) previewTabId = null;
+      busyNodeId = null;
+      busyNodeAction = null;
       if (activeNote && idsToRemove.has(activeNote.id)) {
         const nextId = openTabs[openTabs.length - 1] ?? nodes.find(n => !n.isFolder)?.id ?? null;
         const nextNode = nextId ? nodes.find(n => n.id === nextId) : null;
         if (nextNode) {
-          await openNote(nextNode, false);
+          await openNote(nextNode, false, '', 'preview');
         } else {
           activeNote = null;
           activeConflictRemote = null;
@@ -2644,6 +2997,9 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
       }
       onToast?.(`已移入回收站「${noteTitleFromName(node.name)}」`, '笔记本');
     } catch (err) {
+      busyNodeId = null;
+      busyNodeAction = null;
+      renderRail();
       onToast?.(String(err), '笔记本');
     }
   };
@@ -2762,6 +3118,7 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
 
   textarea.addEventListener('input', () => {
     if (!activeNote) return;
+    if (previewTabId === activeNote.id) previewTabId = null;
     contentsMap[activeNote.id] = textarea.value;
     if (activeNote.syncState === 'synced') activeNote.syncState = 'dirty';
     rebuildIndex();
@@ -2918,7 +3275,7 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
       const tid = vaultIndex.titleMap.get(targetName.toLowerCase());
       if (tid) {
         const node = nodes.find(n => n.id === tid);
-        if (node) void openNote(node, true, heading);
+        if (node) void openNote(node, true, heading, 'preview');
       } else if (targetName) {
         void handleCreateNote(targetName);
         onToast?.(`已创建并打开「${targetName}」`, '笔记本');
@@ -2951,6 +3308,7 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
   /* ---------------- Inline Title / Controls / Drag-Drop / Shortcuts ---------------- */
   const commitTitleRename = () => {
     if (!activeNote) return;
+    if (previewTabId === activeNote.id) previewTabId = null;
     const val = titleInput.value.trim();
     if (!val) {
       titleInput.value = noteTitleFromName(activeNote.name);
@@ -2970,10 +3328,38 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
   newNoteBtn.addEventListener('click', () => {
     promptInline('输入笔记标题', '', '新建', name => void handleCreateNote(name));
   });
-  uploadMdBtn.addEventListener('click', () => void handleUploadMd());
+  const closeUploadPop = () => {
+    uploadPop.hidden = true;
+    uploadMdBtn.setAttribute('aria-expanded', 'false');
+  };
+  const onDocPointerDown = (e: PointerEvent) => {
+    if (uploadPop.hidden) return;
+    const target = e.target as Node | null;
+    if (target && (uploadPop.contains(target) || uploadMdBtn.contains(target))) return;
+    closeUploadPop();
+  };
+  document.addEventListener('pointerdown', onDocPointerDown);
+
+  uploadMdBtn.addEventListener('click', () => {
+    const nextOpen = uploadPop.hidden;
+    uploadPop.hidden = !nextOpen;
+    uploadMdBtn.setAttribute('aria-expanded', String(nextOpen));
+  });
+  uploadFilesItem.addEventListener('click', () => {
+    closeUploadPop();
+    void handleUploadMd();
+  });
+  uploadFolderItem.addEventListener('click', () => {
+    closeUploadPop();
+    void handleUploadFolder();
+  });
   previewMdInput.addEventListener('change', () => {
     if (previewMdInput.files) void handleImportFiles(previewMdInput.files);
     previewMdInput.value = '';
+  });
+  previewFolderInput.addEventListener('change', () => {
+    if (previewFolderInput.files) void handleImportFolderFiles(previewFolderInput.files);
+    previewFolderInput.value = '';
   });
   newDirBtn.addEventListener('click', () => {
     promptInline('输入目录名称', '', '新建', name => void handleCreateFolder(name));
@@ -3006,18 +3392,24 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
     if (histIdx <= 0) return;
     histIdx--;
     const node = nodes.find(n => n.id === history[histIdx]);
-    if (node) void openNote(node, false);
+    if (node) void openNote(node, false, '', 'preview');
   });
   histFwdBtn.addEventListener('click', () => {
     if (histIdx >= history.length - 1) return;
     histIdx++;
     const node = nodes.find(n => n.id === history[histIdx]);
-    if (node) void openNote(node, false);
+    if (node) void openNote(node, false, '', 'preview');
   });
   syncBtn.addEventListener('click', () => void handleSync());
 
   const onKeyDown = (e: KeyboardEvent) => {
     if (container.hidden) return;
+    if (e.key === 'Escape' && !uploadPop.hidden) {
+      e.preventDefault();
+      e.stopPropagation();
+      closeUploadPop();
+      return;
+    }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'e') {
       e.preventDefault();
       setViewMode(viewMode === 'preview' ? 'edit' : 'preview');
@@ -3033,12 +3425,12 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
       e.preventDefault();
       histIdx--;
       const node = nodes.find(n => n.id === history[histIdx]);
-      if (node) void openNote(node, false);
+      if (node) void openNote(node, false, '', 'preview');
     } else if (e.altKey && e.key === 'ArrowRight' && histIdx < history.length - 1) {
       e.preventDefault();
       histIdx++;
       const node = nodes.find(n => n.id === history[histIdx]);
-      if (node) void openNote(node, false);
+      if (node) void openNote(node, false, '', 'preview');
     }
   };
   shell.addEventListener('keydown', onKeyDown);
@@ -3060,6 +3452,7 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
       }
       activeAiStream?.stop();
       activeAiStream = null;
+      document.removeEventListener('pointerdown', onDocPointerDown);
       shell.removeEventListener('keydown', onKeyDown);
     },
   };

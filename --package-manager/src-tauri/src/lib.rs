@@ -134,6 +134,7 @@ pub fn run() {
             cloud::drive_ops::cloud_notes_rename,
             cloud::drive_ops::cloud_notes_move,
             cloud::drive_ops::cloud_notes_upload_md_files,
+            cloud::drive_ops::cloud_notes_upload_folder,
             cloud::drive_ops::cloud_notes_trash,
             cloud::drive_ops::cloud_vault_status,
             cloud::drive_ops::cloud_vault_init,

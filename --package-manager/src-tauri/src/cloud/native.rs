@@ -32,8 +32,8 @@ use windows::{
         System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree},
         UI::Shell::{
             Common::COMDLG_FILTERSPEC, FOS_ALLOWMULTISELECT, FOS_FORCEFILESYSTEM,
-            FOS_OVERWRITEPROMPT, FOS_PATHMUSTEXIST, FileOpenDialog, FileSaveDialog,
-            IFileOpenDialog, IFileSaveDialog, SIGDN_FILESYSPATH,
+            FOS_OVERWRITEPROMPT, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, FileOpenDialog,
+            FileSaveDialog, IFileOpenDialog, IFileSaveDialog, SIGDN_FILESYSPATH,
         },
     },
     core::{PCWSTR, w},
@@ -707,6 +707,33 @@ pub(crate) fn pick_local_files(
         }
     })
     .map_err(|_| "无法打开系统文件选择框".to_owned())
+}
+
+pub(crate) fn pick_local_folder(owner: HWND, title: &str) -> Result<Option<PathBuf>, String> {
+    let wide_title: Vec<u16> = title.encode_utf16().chain([0]).collect();
+    crate::shell::with_sta(|| unsafe {
+        let dialog: IFileOpenDialog =
+            CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+        let opts = dialog.GetOptions()? | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_PICKFOLDERS;
+        dialog.SetOptions(opts)?;
+        let _ = dialog.SetTitle(PCWSTR(wide_title.as_ptr()));
+        match dialog.Show(Some(owner)) {
+            Ok(()) => {
+                let item = dialog.GetResult()?;
+                let pwstr = item.GetDisplayName(SIGDN_FILESYSPATH)?;
+                let path_str = pwstr.to_string().unwrap_or_default();
+                CoTaskMemFree(Some(pwstr.0.cast()));
+                if path_str.is_empty() {
+                    Ok(None)
+                } else {
+                    Ok(Some(PathBuf::from(path_str)))
+                }
+            }
+            Err(err) if err.code() == ERROR_CANCELLED.to_hresult() => Ok(None),
+            Err(err) => Err(err),
+        }
+    })
+    .map_err(|_| "无法打开系统文件夹选择框".to_owned())
 }
 
 pub(crate) fn pick_save_path(owner: HWND, default_name: &str) -> Result<Option<PathBuf>, String> {

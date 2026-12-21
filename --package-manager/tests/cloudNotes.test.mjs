@@ -9,6 +9,7 @@ import {
   extractWikilinks,
   noteTitleFromName,
   parseFrontmatter,
+  resolveTabOpen,
   rewriteWikilinksOnRename,
   searchVault,
   setFrontmatterTags,
@@ -163,6 +164,8 @@ test('notebook implementation wires rename/move/AI commands and omits excluded f
   assert.match(notesTs, /cloud_notes_rename/);
   assert.match(notesTs, /cloud_notes_move/);
   assert.match(notesTs, /cloud_notes_upload_md_files/);
+  assert.match(notesTs, /cloud_notes_upload_folder/);
+  assert.match(notesTs, /cnUploadPop/);
   assert.doesNotMatch(notesTs, /QuickSwitcher|DailyNote|每日速记/i);
 
   const notesAiTs = readFileSync(new URL('../src/cloudNotesAi.ts', import.meta.url), 'utf8');
@@ -185,4 +188,31 @@ test('notebook implementation wires rename/move/AI commands and omits excluded f
   assert.match(css, /\.cnTreeChildren\s*\{[\s\S]*?border-left:/);
   assert.match(css, /\.cnResizer\s*\{[\s\S]*?cursor:\s*col-resize;/);
   assert.match(css, /html\[data-theme="ivory"\]\s+\.cnRowActBtn\s*\{[\s\S]*?#C47239/);
+  assert.match(css, /\.cnTab\.preview\s+\.cnTabTitle\s*\{[\s\S]*?font-style:\s*italic;/);
+});
+
+test('resolveTabOpen implements VS Code preview tab replacement and double-click pinning', () => {
+  // Single-click opens in italic preview mode
+  let st = resolveTabOpen({ openTabs: [], previewTabId: null }, 'n1', 'preview');
+  assert.deepEqual(st, { openTabs: ['n1'], previewTabId: 'n1' });
+
+  // Single-clicking another note replaces the preview tab in-place
+  st = resolveTabOpen(st, 'n2', 'preview');
+  assert.deepEqual(st, { openTabs: ['n2'], previewTabId: 'n2' });
+
+  // Double-clicking pins n2
+  st = resolveTabOpen(st, 'n2', 'pin');
+  assert.deepEqual(st, { openTabs: ['n2'], previewTabId: null });
+
+  // Single-clicking n3 opens beside pinned n2 as a new preview tab
+  st = resolveTabOpen(st, 'n3', 'preview');
+  assert.deepEqual(st, { openTabs: ['n2', 'n3'], previewTabId: 'n3' });
+
+  // Single-clicking n4 replaces n3 in-place, leaving pinned n2 intact
+  st = resolveTabOpen(st, 'n4', 'preview');
+  assert.deepEqual(st, { openTabs: ['n2', 'n4'], previewTabId: 'n4' });
+
+  // Single-clicking pinned n2 does not unpin it or erase n4
+  st = resolveTabOpen(st, 'n2', 'preview');
+  assert.deepEqual(st, { openTabs: ['n2', 'n4'], previewTabId: 'n4' });
 });

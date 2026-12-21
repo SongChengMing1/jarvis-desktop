@@ -361,7 +361,12 @@ export function initCloudFiles(options: CloudFilesOptions): CloudFilesController
     if (!list.length) {
       const empty = document.createElement('div');
       empty.className = 'cfEmpty';
-      empty.textContent = q ? '无匹配文件' : '目录为空';
+      if (pendingAction?.kind === 'loading') {
+        empty.classList.add('cfLoading');
+        empty.innerHTML = `${SPINNER_SVG}<span>正在加载云端文件…</span>`;
+      } else {
+        empty.textContent = q ? '无匹配文件' : '目录为空';
+      }
       dropArea.append(empty);
       return;
     }

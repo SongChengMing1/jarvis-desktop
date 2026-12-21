@@ -428,6 +428,124 @@ impl NotesCache {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScannedFolderEntry {
+    pub local_key: String,
+    pub parent_key: Option<String>,
+    pub name: String,
+    pub is_folder: bool,
+    pub path: PathBuf,
+}
+
+const MAX_FOLDER_IMPORT_DEPTH: usize = 10;
+const MAX_FOLDER_IMPORT_ENTRIES: usize = 500;
+const MAX_MARKDOWN_FILE_BYTES: u64 = 2 * 1024 * 1024;
+
+fn is_skipped_import_dir(name: &str) -> bool {
+    name.starts_with('.') || name.eq_ignore_ascii_case("node_modules")
+}
+
+fn is_markdown_file_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.ends_with(".md") || lower.ends_with(".markdown")
+}
+
+/// Recursively collects the selected folder itself, all non-hidden subfolders,
+/// and all `.md`/`.markdown` files in parent-before-child order.
+pub fn collect_markdown_folder_tree(root: &Path) -> Result<Vec<ScannedFolderEntry>, String> {
+    let root_meta = fs::symlink_metadata(root).map_err(|_| "无法访问所选文件夹")?;
+    if !root_meta.is_dir() {
+        return Err("所选路径不是有效文件夹".into());
+    }
+    let root_raw = root
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or("文件夹名称无效")?;
+    let root_name = sanitize_entry_name(root_raw, false)?;
+
+    let mut entries = Vec::new();
+    let root_key = "0".to_owned();
+    entries.push(ScannedFolderEntry {
+        local_key: root_key.clone(),
+        parent_key: None,
+        name: root_name,
+        is_folder: true,
+        path: root.to_path_buf(),
+    });
+
+    fn walk(
+        dir: &Path,
+        parent_key: &str,
+        depth: usize,
+        out: &mut Vec<ScannedFolderEntry>,
+    ) -> Result<(), String> {
+        if depth >= MAX_FOLDER_IMPORT_DEPTH {
+            return Ok(());
+        }
+        let rd = fs::read_dir(dir).map_err(|_| "读取文件夹内容失败")?;
+        let mut children: Vec<(bool, String, PathBuf)> = Vec::new();
+        for item in rd.flatten() {
+            let path = item.path();
+            let Ok(meta) = fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            let Some(raw_name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if meta.is_dir() {
+                if is_skipped_import_dir(raw_name) {
+                    continue;
+                }
+                if let Ok(safe) = sanitize_entry_name(raw_name, false) {
+                    children.push((true, safe, path));
+                }
+            } else if meta.is_file() && is_markdown_file_name(raw_name) {
+                if meta.len() > MAX_MARKDOWN_FILE_BYTES {
+                    return Err(format!("「{raw_name}」超过单篇 2 MB 上限"));
+                }
+                let normalized = if raw_name.to_ascii_lowercase().ends_with(".markdown") {
+                    format!("{}.md", &raw_name[..raw_name.len() - ".markdown".len()])
+                } else {
+                    raw_name.to_owned()
+                };
+                if let Ok(safe) = sanitize_entry_name(&normalized, true) {
+                    children.push((false, safe, path));
+                }
+            }
+        }
+        children.sort_by(|a, b| {
+            b.0.cmp(&a.0)
+                .then_with(|| a.1.to_lowercase().cmp(&b.1.to_lowercase()))
+        });
+
+        for (is_dir, name, path) in children {
+            if out.len() >= MAX_FOLDER_IMPORT_ENTRIES {
+                return Err(format!(
+                    "单次上传最多包含 {MAX_FOLDER_IMPORT_ENTRIES} 个目录与笔记"
+                ));
+            }
+            let key = out.len().to_string();
+            out.push(ScannedFolderEntry {
+                local_key: key.clone(),
+                parent_key: Some(parent_key.to_owned()),
+                name,
+                is_folder: is_dir,
+                path: path.clone(),
+            });
+            if is_dir {
+                walk(&path, &key, depth + 1, out)?;
+            }
+        }
+        Ok(())
+    }
+
+    walk(root, &root_key, 0, &mut entries)?;
+    Ok(entries)
+}
+
 pub fn sort_nodes(nodes: &mut [CloudNoteNode]) {
     nodes.sort_by(|a, b| {
         b.is_folder
@@ -540,5 +658,50 @@ mod tests {
         assert!(cache.read_content(&note.id).unwrap().is_none());
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn collect_markdown_folder_tree_includes_root_subfolders_and_md_only() {
+        let base =
+            std::env::temp_dir().join(format!("jarvis-notes-folder-import-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let root = base.join("知识库");
+        let sub = root.join("架构");
+        let nested = sub.join("深层");
+        let hidden = root.join(".obsidian");
+        fs::create_dir_all(&nested).unwrap();
+        fs::create_dir_all(&hidden).unwrap();
+
+        fs::write(root.join("首页.md"), "# 首页").unwrap();
+        fs::write(root.join("ignore.txt"), "skip").unwrap();
+        fs::write(sub.join("设计.markdown"), "# 设计").unwrap();
+        fs::write(nested.join("细节.md"), "# 细节").unwrap();
+        fs::write(hidden.join("config.md"), "# hidden").unwrap();
+
+        let entries = collect_markdown_folder_tree(&root).expect("scan folder");
+        let summary: Vec<(bool, &str, bool)> = entries
+            .iter()
+            .map(|e| (e.is_folder, e.name.as_str(), e.parent_key.is_some()))
+            .collect();
+
+        assert_eq!(
+            summary,
+            vec![
+                (true, "知识库", false),
+                (true, "架构", true),
+                (true, "深层", true),
+                (false, "细节.md", true),
+                (false, "设计.md", true),
+                (false, "首页.md", true),
+            ]
+        );
+        // Verify parent-before-child ordering and hidden/non-md exclusion
+        assert!(
+            !entries
+                .iter()
+                .any(|e| e.name.contains("obsidian") || e.name.contains("ignore"))
+        );
+
+        let _ = fs::remove_dir_all(&base);
     }
 }

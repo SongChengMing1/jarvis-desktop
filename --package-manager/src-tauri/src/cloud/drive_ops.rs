@@ -3,12 +3,13 @@ use super::{
     native::{
         CloudState, FilePickerFilter, app_data_cloud_dir, create_drive_folder_raw,
         google_download_to_file, google_http_exchange, google_http_request, now_unix_millis,
-        now_unix_secs, pick_local_files, pick_save_path, random_array, random_bytes,
-        with_valid_token_and_workspace,
+        now_unix_secs, pick_local_files, pick_local_folder, pick_save_path, random_array,
+        random_bytes, with_valid_token_and_workspace,
     },
     notes_cache::{
         CloudNoteDocument, CloudNoteNode, CloudNotesTree, NoteSyncState, NotesCache,
-        RemoteNoteMeta, sanitize_entry_name, sanitize_note_id, sort_nodes,
+        RemoteNoteMeta, collect_markdown_folder_tree, sanitize_entry_name, sanitize_note_id,
+        sort_nodes,
     },
     percent_encode_query_component,
     vault_crypto::{
@@ -1280,6 +1281,134 @@ pub(crate) async fn cloud_notes_upload_md_files(
             )?;
         }
         created.push(node);
+    }
+
+    Ok(created)
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_notes_upload_folder(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, CloudState>,
+    parent_id: Option<String>,
+) -> Result<Vec<CloudNoteNode>, String> {
+    let owner = window.hwnd().map_err(|e| e.to_string())?.0 as usize;
+    let Some(root_path) = tauri::async_runtime::spawn_blocking(move || {
+        pick_local_folder(HWND(owner as _), "选择要上传的笔记文件夹")
+    })
+    .await
+    .map_err(|_| "打开文件夹选择器失败".to_owned())??
+    else {
+        return Ok(Vec::new());
+    };
+
+    let scanned = collect_markdown_folder_tree(&root_path)?;
+    let cache = notes_cache(&app)?;
+    let cache_root = cache.root().to_path_buf();
+    let base_parent = parent_id.filter(|s| !s.trim().is_empty());
+    let base_ts = now_unix_millis();
+
+    let mut key_to_id: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    let mut created = Vec::with_capacity(scanned.len());
+
+    for (idx, entry) in scanned.into_iter().enumerate() {
+        let logical_parent = match entry.parent_key {
+            Some(ref pkey) => key_to_id.get(pkey).cloned(),
+            None => base_parent.clone(),
+        };
+
+        if entry.is_folder {
+            let folder_name = entry.name.clone();
+            let parent_for_remote = logical_parent.clone();
+            let cache_root_clone = cache_root.clone();
+            let node =
+                match with_valid_token_and_workspace(&app, state.inner(), move |token, ws| {
+                    let target_parent = ensure_remote_folder_chain(
+                        token,
+                        ws,
+                        &NotesCache::new(cache_root_clone),
+                        parent_for_remote.as_deref(),
+                    )?;
+                    let id = create_drive_folder_raw(token, &folder_name, Some(&target_parent))?;
+                    fetch_file_meta(token, &id)
+                }) {
+                    Ok(remote_meta) => {
+                        let folder_node = CloudNoteNode {
+                            id: remote_meta.id.clone(),
+                            remote_id: Some(remote_meta.id),
+                            name: remote_meta.name,
+                            parent_id: logical_parent,
+                            is_folder: true,
+                            sync_state: NoteSyncState::Synced,
+                            remote_modified_time: remote_meta.modified_time,
+                            local_updated_at: now_unix_secs(),
+                            size: 0,
+                        };
+                        let mut nodes = cache.load_nodes()?;
+                        nodes.push(folder_node.clone());
+                        sort_nodes(&mut nodes);
+                        cache.save_nodes(&nodes)?;
+                        folder_node
+                    }
+                    Err(_) => {
+                        let draft_id = format!("dir-draft-{base_ts}-{idx}");
+                        cache.upsert_local_folder(
+                            &draft_id,
+                            &entry.name,
+                            logical_parent,
+                            now_unix_secs(),
+                        )?
+                    }
+                };
+            key_to_id.insert(entry.local_key, node.id.clone());
+            created.push(node);
+        } else {
+            let content = fs::read_to_string(&entry.path)
+                .map_err(|_| format!("读取「{}」失败，请确认文件为 UTF-8 编码", entry.name))?;
+            let draft_id = format!("draft-{base_ts}-{idx}");
+            let mut node = cache.upsert_local_draft(
+                &draft_id,
+                &entry.name,
+                logical_parent.clone(),
+                &content,
+                now_unix_secs(),
+            )?;
+
+            let upload_name = entry.name.clone();
+            let upload_parent = logical_parent.clone();
+            let upload_bytes = content.as_bytes().to_vec();
+            let cache_root_clone = cache_root.clone();
+            if let Ok(uploaded) =
+                with_valid_token_and_workspace(&app, state.inner(), move |token, ws| {
+                    let target_parent = ensure_remote_folder_chain(
+                        token,
+                        ws,
+                        &NotesCache::new(cache_root_clone),
+                        upload_parent.as_deref(),
+                    )?;
+                    upload_bytes_multipart(
+                        token,
+                        None,
+                        &upload_name,
+                        Some(&target_parent),
+                        "text/markdown; charset=utf-8",
+                        &upload_bytes,
+                    )
+                })
+            {
+                node = cache.mark_synced(
+                    &draft_id,
+                    &uploaded.id,
+                    &uploaded.name,
+                    logical_parent,
+                    uploaded.modified_time,
+                    content.len() as u64,
+                    now_unix_secs(),
+                )?;
+            }
+            created.push(node);
+        }
     }
 
     Ok(created)
