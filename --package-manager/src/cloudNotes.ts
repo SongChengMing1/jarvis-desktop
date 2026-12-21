@@ -93,6 +93,8 @@ interface PersistedUiState {
   collapsedDirs?: string[];
   viewMode?: NoteViewMode;
   railCollapsed?: boolean;
+  railWidth?: number;
+  drawerWidth?: number;
 }
 
 function defaultPreviewNotes(): PreviewNotesStore {
@@ -260,6 +262,16 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
   let selectedFolderId: string | null = null;
   let collapsedDirs = new Set<string>(Array.isArray(savedUi.collapsedDirs) ? savedUi.collapsedDirs : []);
   let railCollapsed = Boolean(savedUi.railCollapsed);
+  const DEFAULT_RAIL_WIDTH = 224;
+  const DEFAULT_DRAWER_WIDTH = 288;
+  let railWidth =
+    typeof savedUi.railWidth === 'number' && Number.isFinite(savedUi.railWidth)
+      ? Math.max(168, Math.min(420, Math.round(savedUi.railWidth)))
+      : DEFAULT_RAIL_WIDTH;
+  let drawerWidth =
+    typeof savedUi.drawerWidth === 'number' && Number.isFinite(savedUi.drawerWidth)
+      ? Math.max(240, Math.min(480, Math.round(savedUi.drawerWidth)))
+      : DEFAULT_DRAWER_WIDTH;
   let railMode: RailMode = 'tree';
   let activeTagFilter: string | null = null;
   let searchQuery = '';
@@ -294,6 +306,7 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
   let acState: AutocompleteState | null = null;
   let suppressNextTreeClick = false;
   let cancelPointerDrag: (() => void) | null = null;
+  let cancelPaneResize: (() => void) | null = null;
 
   const canDropIntoFolder = (sourceId: string, targetFolderId: string | null): boolean => {
     const source = nodes.find(n => n.id === sourceId);
@@ -482,6 +495,8 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
       collapsedDirs: [...collapsedDirs],
       viewMode,
       railCollapsed,
+      railWidth,
+      drawerWidth,
     });
   };
 
@@ -693,10 +708,10 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
   const sep2 = document.createElement('span');
   sep2.className = 'cnBarSep';
 
-  const makeDrawerToggleBtn = (tab: DrawerTab, title: string, svg: string, primary = false) => {
+  const makeDrawerToggleBtn = (tab: DrawerTab, title: string, svg: string) => {
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = primary ? 'cnHeadIconBtn primary' : 'cnHeadIconBtn';
+    btn.className = 'cnHeadIconBtn';
     btn.dataset.drawer = tab;
     btn.title = title;
     btn.setAttribute('aria-label', title);
@@ -727,7 +742,6 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
     'ai',
     'AI 笔记助手',
     `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/></svg>`,
-    true,
   );
 
   bar.append(
@@ -848,7 +862,86 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
   drawerBody.className = 'cnDrawerBody';
   drawer.append(drawerHead, drawerBody);
 
-  shell.append(rail, stage, drawer);
+  // Draggable splitters for resizing Left Rail <-> Center Stage <-> Right Drawer
+  const leftResizer = document.createElement('div');
+  leftResizer.className = 'cnResizer';
+  leftResizer.setAttribute('role', 'separator');
+  leftResizer.setAttribute('aria-orientation', 'vertical');
+  leftResizer.title = '拖动调整目录栏宽度（双击重置）';
+
+  const rightResizer = document.createElement('div');
+  rightResizer.className = 'cnResizer';
+  rightResizer.setAttribute('role', 'separator');
+  rightResizer.setAttribute('aria-orientation', 'vertical');
+  rightResizer.title = '拖动调整右侧栏宽度（双击重置）';
+  rightResizer.hidden = true;
+
+  const applyPaneWidths = () => {
+    rail.style.width = `${railWidth}px`;
+    drawer.style.width = `${drawerWidth}px`;
+  };
+
+  const bindPaneResizer = (handle: HTMLElement, side: 'left' | 'right') => {
+    handle.addEventListener('pointerdown', e => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      cancelPaneResize?.();
+
+      const startX = e.clientX;
+      const startWidth = side === 'left' ? railWidth : drawerWidth;
+      const rect = shell.getBoundingClientRect();
+      const scaleX = shell.offsetWidth > 0 ? rect.width / shell.offsetWidth : 1;
+
+      handle.classList.add('active');
+      shell.classList.add('cnResizing');
+
+      const cleanup = () => {
+        window.removeEventListener('pointermove', onMove, true);
+        window.removeEventListener('pointerup', onUp, true);
+        window.removeEventListener('pointercancel', onUp, true);
+        handle.classList.remove('active');
+        shell.classList.remove('cnResizing');
+        cancelPaneResize = null;
+      };
+
+      const onMove = (ev: PointerEvent) => {
+        ev.preventDefault();
+        const delta = (ev.clientX - startX) / scaleX;
+        const totalW = shell.offsetWidth || 960;
+        if (side === 'left') {
+          const maxLeft = Math.min(420, Math.max(180, totalW - (drawerOpen ? drawerWidth : 0) - 320));
+          railWidth = Math.max(168, Math.min(maxLeft, Math.round(startWidth + delta)));
+        } else {
+          const maxRight = Math.min(480, Math.max(240, totalW - (railCollapsed ? 0 : railWidth) - 320));
+          drawerWidth = Math.max(240, Math.min(maxRight, Math.round(startWidth - delta)));
+        }
+        applyPaneWidths();
+      };
+
+      const onUp = () => {
+        cleanup();
+        persistUi();
+      };
+
+      cancelPaneResize = cleanup;
+      window.addEventListener('pointermove', onMove, true);
+      window.addEventListener('pointerup', onUp, true);
+      window.addEventListener('pointercancel', onUp, true);
+    });
+
+    handle.addEventListener('dblclick', () => {
+      if (side === 'left') railWidth = DEFAULT_RAIL_WIDTH;
+      else drawerWidth = DEFAULT_DRAWER_WIDTH;
+      applyPaneWidths();
+      persistUi();
+    });
+  };
+
+  bindPaneResizer(leftResizer, 'left');
+  bindPaneResizer(rightResizer, 'right');
+  applyPaneWidths();
+
+  shell.append(rail, leftResizer, stage, rightResizer, drawer);
   container.append(shell);
 
   /* ---------------- View / Render Helpers ---------------- */
@@ -1228,6 +1321,7 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
   const renderRail = () => {
     onCountChange?.(nodes.filter(n => !n.isFolder).length);
     rail.classList.toggle('collapsed', railCollapsed);
+    leftResizer.hidden = railCollapsed;
     railTop.hidden = railMode !== 'tree';
     searchBox.hidden = railMode !== 'search';
     collapseAllBtn.hidden = railMode !== 'tree';
@@ -1247,15 +1341,17 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
         return;
       }
 
-      const appendBranch = (parentId: string | null, depth: number) => {
+      const appendBranch = (parentId: string | null, host: HTMLElement, depth: number) => {
         const children = nodes
           .filter(n => n.parentId === parentId)
           .sort((a, b) => Number(b.isFolder) - Number(a.isFolder) || a.name.localeCompare(b.name, 'zh-CN'));
         for (const node of children) {
+          const isCollapsed = node.isFolder && collapsedDirs.has(node.id);
           const row = document.createElement('div');
-          row.className = 'cnTreeRow';
+          row.className = node.isFolder ? 'cnTreeRow is-folder' : 'cnTreeRow is-note';
+          if (node.isFolder && !isCollapsed) row.classList.add('is-open');
+          if (depth === 0 && !node.isFolder) row.classList.add('is-root-note');
           row.dataset.nodeId = node.id;
-          row.style.paddingLeft = `${6 + Math.min(depth, 4) * 14}px`;
           if (node.isFolder && selectedFolderId === node.id) row.classList.add('selected-dir');
           if (!node.isFolder && activeNote?.id === node.id) row.classList.add('active');
 
@@ -1265,11 +1361,20 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
           main.tabIndex = 0;
 
           if (node.isFolder) {
-            const isCollapsed = collapsedDirs.has(node.id);
             const glyph = document.createElement('span');
-            glyph.className = 'cnFolderGlyph';
-            glyph.textContent = isCollapsed ? '▸' : '▾';
-            main.append(glyph);
+            glyph.className = isCollapsed ? 'cnFolderGlyph' : 'cnFolderGlyph open';
+            glyph.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>`;
+            const folderIco = document.createElement('span');
+            folderIco.className = 'cnFolderIco';
+            folderIco.innerHTML = isCollapsed
+              ? `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>`
+              : `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/></svg>`;
+            main.append(glyph, folderIco);
+          } else {
+            const fileIco = document.createElement('span');
+            fileIco.className = 'cnFileIco';
+            fileIco.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>`;
+            main.append(fileIco);
           }
 
           const name = document.createElement('span');
@@ -1364,14 +1469,22 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
           acts.append(delBtn);
 
           row.append(main, acts);
-          railBody.append(row);
-          if (node.isFolder && !collapsedDirs.has(node.id)) {
-            appendBranch(node.id, depth + 1);
+          host.append(row);
+
+          if (node.isFolder && !isCollapsed) {
+            const hasChildren = nodes.some(n => n.parentId === node.id);
+            if (hasChildren) {
+              const branch = document.createElement('div');
+              branch.className = 'cnTreeChildren';
+              branch.dataset.depth = String(Math.min(depth + 1, 4));
+              appendBranch(node.id, branch, depth + 1);
+              host.append(branch);
+            }
           }
         }
       };
 
-      appendBranch(null, 0);
+      appendBranch(null, railBody, 0);
 
       // Shown only while pointer-dragging an item from a subfolder to move back to root
       const rootZone = document.createElement('div');
@@ -1482,6 +1595,7 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
   /* ---------------- Right Drawer (Outline / Backlinks / AI) ---------------- */
   const renderDrawer = () => {
     drawer.hidden = !drawerOpen;
+    rightResizer.hidden = !drawerOpen;
     if (!drawerOpen) return;
     drawerBody.innerHTML = '';
 
@@ -2939,6 +3053,7 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
     dispose() {
       disposed = true;
       cancelPointerDrag?.();
+      cancelPaneResize?.();
       if (autosaveTimer !== null) {
         window.clearTimeout(autosaveTimer);
         autosaveTimer = null;

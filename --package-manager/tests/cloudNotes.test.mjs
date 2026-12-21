@@ -169,14 +169,20 @@ test('notebook implementation wires rename/move/AI commands and omits excluded f
   assert.match(notesAiTs, /cloud_notes_ai_stream/);
   assert.match(notesAiTs, /cloud_notes_ai_stop/);
 
-  // Pointer-based tree drag-and-drop move (WebView2-safe), enlarged dialog, and warm ivory orange row actions
+  // Pointer-based tree drag-and-drop move, resizable panes, visual folder branches, and neutral AI button state
   assert.match(notesTs, /beginTreePointerDrag/);
   assert.match(notesTs, /elementFromPoint/);
   assert.match(notesTs, /canDropIntoFolder/);
   assert.match(notesTs, /cnRootDropZone/);
+  assert.match(notesTs, /cnTreeChildren/);
+  assert.match(notesTs, /bindPaneResizer/);
+  assert.doesNotMatch(notesTs, /const aiBtn = makeDrawerToggleBtn\([^;]*,\s*true\s*,?\s*\)/);
+  assert.doesNotMatch(notesTs, /cnHeadIconBtn primary/);
 
   const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
   assert.match(css, /#cloudVaultDialog\s*\{[\s\S]*?min\(1240px,/);
   assert.match(css, /\.cnHeadIconBtn\s*\{[\s\S]*?flex:\s*none;/);
+  assert.match(css, /\.cnTreeChildren\s*\{[\s\S]*?border-left:/);
+  assert.match(css, /\.cnResizer\s*\{[\s\S]*?cursor:\s*col-resize;/);
   assert.match(css, /html\[data-theme="ivory"\]\s+\.cnRowActBtn\s*\{[\s\S]*?#C47239/);
 });
