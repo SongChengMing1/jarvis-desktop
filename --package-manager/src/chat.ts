@@ -122,6 +122,13 @@ export function setupChat(native: boolean, thinking: (busy: boolean) => void, to
   const status = el('aiStatus');
   const panel = el('chatPanel');
   const history = el<HTMLSelectElement>('chatHistory');
+  const historyTrigger = el<HTMLButtonElement>('chatHistoryTrigger');
+  const historyTitle = el('chatHistoryTitle');
+  const historyMeta = el('chatHistoryMeta');
+  const historyPop = el('chatHistoryPop');
+  const historySearchWrap = el('chatHistorySearchWrap');
+  const historySearch = el<HTMLInputElement>('chatHistorySearch');
+  const historyList = el('chatHistoryList');
   const log = el('chatLog');
   const reply = el('reply');
   const answer = el('replyTxt');
@@ -136,6 +143,7 @@ export function setupChat(native: boolean, thinking: (busy: boolean) => void, to
   let active = 0;
   let ready = false;
   let panelOpen = false;
+  let historyPopOpen = false;
   let configuring = false;
 
   function feedback(message: string, error = false) {
@@ -491,6 +499,126 @@ export function setupChat(native: boolean, thinking: (busy: boolean) => void, to
     log.scrollTop = log.scrollHeight;
   }
 
+  function chatTitle(chat: Conversation) {
+    return chat.turns[0]?.question.replace(/\s+/g, ' ').trim() || '新对话';
+  }
+
+  function formatChatTime(ts: number) {
+    if (!ts) return '';
+    const date = new Date(ts);
+    const now = new Date();
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const hm = `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+    const sameDay = (a: Date, b: Date) =>
+      a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+    if (sameDay(date, now)) return `今天 ${hm}`;
+    const yesterday = new Date(now);
+    yesterday.setDate(now.getDate() - 1);
+    if (sameDay(date, yesterday)) return `昨天 ${hm}`;
+    if (date.getFullYear() === now.getFullYear()) return `${date.getMonth() + 1}/${date.getDate()}`;
+    return `${date.getFullYear()}/${date.getMonth() + 1}/${date.getDate()}`;
+  }
+
+  function setHistoryPop(open: boolean) {
+    if (!historyTrigger || !historyPop) return;
+    if (open && (active || !ready)) return;
+    historyPopOpen = open;
+    historyPop.hidden = !open;
+    historyPop.classList.toggle('open', open);
+    historyTrigger.classList.toggle('open', open);
+    historyTrigger.setAttribute('aria-expanded', String(open));
+    if (open) {
+      if (historySearch) historySearch.value = '';
+      renderHistoryPop();
+      if (historyList) historyList.scrollTop = 0;
+      if (historySearch && historySearchWrap && !historySearchWrap.hidden) historySearch.focus();
+    }
+  }
+
+  function renderHistoryPop() {
+    if (historyTitle) historyTitle.textContent = current.turns.length ? chatTitle(current) : '新对话';
+    if (historyMeta) {
+      const meta = current.turns.length
+        ? [formatChatTime(current.updated), `${current.turns.length} 轮`].filter(Boolean).join(' · ')
+        : chats.length ? `${chats.length} 条记录` : '';
+      historyMeta.textContent = meta;
+      historyMeta.hidden = !meta;
+    }
+    if (!historyList) return;
+    if (historySearchWrap) historySearchWrap.hidden = chats.length < 6;
+    const query = (historySearch?.value ?? '').trim().toLowerCase();
+    const matched = query
+      ? chats.filter(chat => chat.turns.some(turn => turn.question.toLowerCase().includes(query)))
+      : chats;
+    const rows: HTMLElement[] = [];
+
+    if (!current.turns.length && !query && chats.length > 0) {
+      const row = document.createElement('div');
+      row.className = 'chatHistRow active draft';
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.className = 'chatHistItem';
+      item.setAttribute('role', 'option');
+      item.setAttribute('aria-selected', 'true');
+      const title = document.createElement('span');
+      title.className = 'ch-title';
+      title.textContent = '新对话';
+      const sub = document.createElement('span');
+      sub.className = 'ch-sub';
+      sub.textContent = '当前空白会话';
+      item.append(title, sub);
+      item.onclick = () => setHistoryPop(false);
+      row.append(item);
+      rows.push(row);
+    }
+
+    for (const chat of matched) {
+      const isCurrent = !!current.turns.length && chat.id === current.id;
+      const row = document.createElement('div');
+      row.className = 'chatHistRow' + (isCurrent ? ' active' : '');
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.className = 'chatHistItem';
+      item.setAttribute('role', 'option');
+      item.setAttribute('aria-selected', String(isCurrent));
+      const title = document.createElement('span');
+      title.className = 'ch-title';
+      const text = chatTitle(chat);
+      title.textContent = text;
+      item.title = text;
+      const sub = document.createElement('span');
+      sub.className = 'ch-sub num';
+      sub.textContent = [formatChatTime(chat.updated), `${chat.turns.length} 轮`].filter(Boolean).join(' · ');
+      item.append(title, sub);
+      item.onclick = () => {
+        setHistoryPop(false);
+        if (!isCurrent) selectChat(chat, true);
+      };
+
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'chatHistDel';
+      del.title = '删除此对话';
+      del.setAttribute('aria-label', '删除此对话');
+      del.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>';
+      del.onclick = event => {
+        event.stopPropagation();
+        void deleteChat(chat.id);
+      };
+
+      row.append(item, del);
+      rows.push(row);
+    }
+
+    if (!rows.length) {
+      const empty = document.createElement('div');
+      empty.className = 'chatHistEmpty';
+      empty.textContent = query ? '没有匹配的历史对话' : '暂无历史对话';
+      rows.push(empty);
+    }
+    historyList.replaceChildren(...rows);
+  }
+
   function refreshHistory() {
     history.replaceChildren();
     if (!current.turns.length) history.add(new Option('新对话', ''));
@@ -500,6 +628,18 @@ export function setupChat(native: boolean, thinking: (busy: boolean) => void, to
     }
     history.value = current.turns.length ? current.id : '';
     remove.disabled = !!active || !current.turns.length;
+    renderHistoryPop();
+  }
+
+  async function deleteChat(id: string) {
+    if (active) return;
+    if (!confirm('永久删除这段本地对话？')) return;
+    try {
+      if (db) await historyRequest(db, 'readwrite', store => store.delete(id));
+      chats = chats.filter(c => c.id !== id);
+      if (current.id === id) selectChat(chats[0]);
+      else refreshHistory();
+    } catch { toast('删除记录失败'); }
   }
 
   function selectChat(chat?: Conversation, keepDraft = false) {
@@ -513,6 +653,7 @@ export function setupChat(native: boolean, thinking: (busy: boolean) => void, to
 
   function expand(open: boolean) {
     panelOpen = open;
+    if (!open) setHistoryPop(false);
     panel.inert = !open;
     panel.classList.toggle('open', open);
     el('toggleChat').setAttribute('aria-expanded', String(open));
@@ -529,21 +670,65 @@ export function setupChat(native: boolean, thinking: (busy: boolean) => void, to
   el('toggleChat').onclick = () => expand(!panelOpen);
   el('hideChat').onclick = () => expand(false);
   el('replyX').onclick = () => reply.classList.remove('show');
-  create.onclick = () => { selectChat(); input.focus(); };
+  create.onclick = () => { setHistoryPop(false); selectChat(); input.focus(); };
   history.onchange = () => selectChat(chats.find(c => c.id === history.value), true);
-  remove.onclick = async () => {
-    if (!confirm('永久删除这段本地对话？')) return;
-    const id = current.id;
-    try {
-      if (db) await historyRequest(db, 'readwrite', store => store.delete(id));
-      chats = chats.filter(c => c.id !== id);
-      if (current.id === id) selectChat(chats[0]);
-      else refreshHistory();
-    } catch { toast('删除记录失败'); }
-  };
+  if (historyTrigger && historyPop) {
+    historyTrigger.onclick = event => {
+      event.stopPropagation();
+      setHistoryPop(!historyPopOpen);
+    };
+    historyTrigger.onkeydown = event => {
+      if (event.key === 'ArrowDown' && !historyPopOpen) {
+        event.preventDefault();
+        setHistoryPop(true);
+      }
+    };
+    if (historySearch) {
+      historySearch.oninput = () => renderHistoryPop();
+      historySearch.onkeydown = event => {
+        if (event.key === 'Escape') {
+          event.stopPropagation();
+          setHistoryPop(false);
+          historyTrigger.focus();
+        } else if (event.key === 'ArrowDown') {
+          event.preventDefault();
+          (historyList?.querySelector('.chatHistItem') as HTMLElement | null)?.focus();
+        }
+      };
+    }
+    historyPop.onkeydown = event => {
+      if (event.key === 'Escape') {
+        event.stopPropagation();
+        setHistoryPop(false);
+        historyTrigger.focus();
+      } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        const items = typeof historyList?.querySelectorAll === 'function'
+          ? Array.from(historyList.querySelectorAll<HTMLElement>('.chatHistItem'))
+          : [];
+        if (!items.length) return;
+        const idx = items.indexOf(document.activeElement as HTMLElement);
+        if (idx >= 0) {
+          event.preventDefault();
+          const next = items[(idx + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length];
+          next.focus();
+        }
+      }
+    };
+    if (typeof document.addEventListener === 'function') {
+      document.addEventListener('click', event => {
+        if (!historyPopOpen) return;
+        const target = event.target as HTMLElement | null;
+        if (!target || typeof target.closest !== 'function' || !target.closest('#chatHistoryTrigger, #chatHistoryPop')) {
+          setHistoryPop(false);
+        }
+      });
+    }
+  }
+  remove.onclick = () => void deleteChat(current.id);
 
   function busy(id: number) {
     active = id;
+    if (id) setHistoryPop(false);
     thinking(!!id);
     if (editor.open) updateQuestion();
     quickModel.disabled = !saved || !!id;
@@ -552,6 +737,7 @@ export function setupChat(native: boolean, thinking: (busy: boolean) => void, to
     const replyBeacon = el('replyBeacon');
     if (replyBeacon) replyBeacon.className = id ? 'beacon busy' : 'beacon ok';
     create.disabled = history.disabled = !!id;
+    if (historyTrigger) historyTrigger.disabled = !!id;
     remove.disabled = !!id || !current?.turns.length;
     send.textContent = id ? '停止' : '发送';
     el('chatStatus').textContent = id ? '正在生成…' : !native ? '仅模拟' : db ? '本地历史' : '仅本次会话';
@@ -559,11 +745,14 @@ export function setupChat(native: boolean, thinking: (busy: boolean) => void, to
 
   function updateQuestion() {
     const needsModel = native && !saved;
-    el('questionModel').textContent = !ready || configuring ? '正在加载模型…'
+    const note = !ready || configuring ? '正在加载模型…'
       : active ? '请等待当前回复结束'
       : !native ? '浏览器预览 · 仅模拟回复'
       : needsModel ? '未配置模型，可先复制问题'
-      : [saved.name, saved.model, new URL(saved.baseUrl).host].filter(Boolean).join(' · ');
+      : '';
+    const modelEl = el('questionModel');
+    modelEl.textContent = note;
+    modelEl.hidden = !note;
     confirmQuestion.textContent = needsModel ? '设置模型' : '发送到新对话';
     confirmQuestion.disabled = !ready || configuring || !!active || (!needsModel && !draft.value.trim());
   }
@@ -585,7 +774,9 @@ export function setupChat(native: boolean, thinking: (busy: boolean) => void, to
     };
     editor.showModal();
   }
-  confirmQuestion.before(copyButton('复制问题', () => draft.value));
+  const copyQuestion = copyButton('复制问题', () => draft.value, 'h-btn');
+  copyQuestion.id = 'questionCopy';
+  confirmQuestion.before(copyQuestion);
   el('questionCancel').onclick = () => editor.close();
   draft.oninput = updateQuestion;
 
@@ -740,6 +931,11 @@ export function setupChat(native: boolean, thinking: (busy: boolean) => void, to
     } else if (e.key === 'Escape') {
       el('dockModelPop')?.classList.remove('open');
       el('dockModelPill')?.setAttribute('aria-expanded', 'false');
+      if (historyPopOpen) {
+        setHistoryPop(false);
+        historyTrigger?.focus();
+        return;
+      }
       if (panelOpen) expand(false);
       else reply.classList.remove('show');
       input.blur();
@@ -748,6 +944,7 @@ export function setupChat(native: boolean, thinking: (busy: boolean) => void, to
 
   async function init() {
     create.disabled = history.disabled = remove.disabled = send.disabled = true;
+    if (historyTrigger) historyTrigger.disabled = true;
     if (native) {
       try { configs = await invoke<Settings[]>('ai_settings'); }
       catch (error) { toast(String(error)); }

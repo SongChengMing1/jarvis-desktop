@@ -652,8 +652,110 @@ body:has(#newsDialog[open]) #news ul { animation-play-state: paused; }
 #chatPanel header, .chatTools, #chatPanel footer { display: flex; align-items: center; gap: 10px; }
 #chatPanel header { padding: 14px 18px; border-bottom: 1px solid rgba(95, 244, 255, .18); }
 #chatPanel h2 { font: 600 15px var(--sans); letter-spacing: 2px; color: #f0feff; margin-right: auto; }
-.chatTools { padding: 12px 18px 0; }
-#chatHistory { flex: 1; min-width: 0; height: 32px; font-size: 12.5px; }
+.chatTools { position: relative; padding: 12px 18px 0; }
+#chatHistoryTrigger {
+  display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; height: 36px; padding: 0 11px;
+  border: 1px solid rgba(95, 244, 255, .26); background: rgba(2, 14, 26, .88);
+  color: #f0feff; font: 13px var(--sans); cursor: pointer;
+  transition: border-color .16s, background .16s, box-shadow .16s;
+}
+#chatHistoryTrigger:not(:disabled):is(:hover, :focus-visible, .open) {
+  border-color: var(--c); background: rgba(95, 244, 255, .09);
+  box-shadow: 0 0 12px rgba(95, 244, 255, .18); outline: none;
+}
+#chatHistoryTrigger svg {
+  width: 14px; height: 14px; flex: none;
+  stroke: currentColor; fill: none; stroke-width: 1.8;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+#chatHistoryTrigger .ch-ico { color: var(--c); opacity: .88; }
+#chatHistoryTrigger .ch-chev { color: var(--c-muted); transition: transform .18s var(--ease), color .16s; }
+#chatHistoryTrigger.open .ch-chev { transform: rotate(180deg); color: var(--c); }
+#chatHistoryTitle {
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left;
+}
+#chatHistoryMeta { flex: none; font: 11px var(--mono); color: var(--c-muted); letter-spacing: .3px; }
+#chatHistoryPop {
+  position: absolute; left: 18px; right: 18px; top: calc(100% + 6px); z-index: 30;
+  background: rgba(3, 14, 26, .97); border: 1px solid var(--line-strong);
+  box-shadow: 0 16px 40px rgba(0, 4, 12, .86), 0 0 22px rgba(95, 244, 255, .18), inset 0 0 24px rgba(32, 180, 255, .05);
+  clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 12px 100%, 0 calc(100% - 12px));
+  overflow: hidden;
+}
+#chatHistoryPop.open { animation: chatPopIn .16s var(--ease); }
+#chatHistoryPop::before {
+  content: ""; position: absolute; left: 18px; right: 24px; top: 0; height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(95, 244, 255, .72) 50%, transparent);
+  pointer-events: none; z-index: 2;
+}
+#chatHistoryPop::after {
+  content: ""; position: absolute; left: 0; top: 0; width: 11px; height: 11px;
+  border-top: 2px solid var(--c); border-left: 2px solid var(--c);
+  pointer-events: none; z-index: 2;
+}
+@keyframes chatPopIn { from { opacity: 0; transform: translate3d(0, -6px, 0); } }
+#chatHistorySearchWrap {
+  display: flex; align-items: center; gap: 8px; padding: 0 12px; height: 36px;
+  border-bottom: 1px solid rgba(95, 244, 255, .14); background: rgba(2, 10, 20, .72);
+}
+#chatHistorySearchWrap svg {
+  width: 13px; height: 13px; flex: none;
+  stroke: var(--c-muted); fill: none; stroke-width: 1.8;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+#chatHistorySearch {
+  flex: 1; min-width: 0; height: 100%; border: 0; background: transparent;
+  color: #f0feff; font: 12.5px var(--sans); caret-color: var(--c); outline: none; user-select: text;
+}
+#chatHistorySearch::placeholder { color: var(--c-muted); opacity: .75; }
+#chatHistoryList {
+  max-height: min(380px, calc(var(--chat-h, 1004px) * 0.48));
+  overflow-y: auto; overscroll-behavior: contain; padding: 6px;
+  scrollbar-width: thin; scrollbar-color: var(--line) transparent;
+}
+.chatHistRow {
+  position: relative; display: flex; align-items: center;
+  transition: background .14s;
+}
+.chatHistRow + .chatHistRow { border-top: 1px solid rgba(95, 244, 255, .07); }
+.chatHistRow:hover { background: rgba(95, 244, 255, .08); }
+.chatHistRow.active {
+  background: linear-gradient(90deg, rgba(95, 244, 255, .16), rgba(95, 244, 255, .03));
+}
+.chatHistRow.active::before {
+  content: ""; position: absolute; left: 0; top: 6px; bottom: 6px; width: 2.5px;
+  background: var(--c); box-shadow: 0 0 8px var(--c);
+}
+.chatHistItem {
+  flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px;
+  padding: 9px 12px; border: 0; background: transparent; text-align: left; cursor: pointer;
+}
+.chatHistItem:focus-visible { outline: 1px solid var(--c); outline-offset: -1px; }
+.chatHistItem .ch-title {
+  font: 13px/1.35 var(--sans); color: var(--c2);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.chatHistRow:hover .ch-title { color: #f4feff; }
+.chatHistRow.active .ch-title { color: #fff; font-weight: 500; }
+.chatHistItem .ch-sub { font: 11px/1.2 var(--mono); color: var(--c-muted); letter-spacing: .3px; }
+.chatHistDel {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 28px; height: 28px; margin-right: 6px;
+  border: 1px solid transparent; background: transparent; color: var(--c-muted);
+  cursor: pointer; opacity: 0; pointer-events: none;
+  transition: opacity .14s, border-color .14s, background .14s, color .14s;
+}
+.chatHistDel svg {
+  width: 13px; height: 13px; stroke: currentColor; fill: none; stroke-width: 1.75;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+.chatHistRow:is(:hover, :focus-within) .chatHistDel { opacity: 1; pointer-events: auto; }
+.chatHistDel:is(:hover, :focus-visible) {
+  border-color: rgba(255, 122, 122, .62); background: rgba(255, 122, 122, .14); color: #ffb3b3; outline: none;
+}
+.chatHistEmpty {
+  padding: 20px 12px; text-align: center; font: 12.5px var(--sans); color: var(--c-muted);
+}
 #chatLog {
   flex: 1; overflow: auto; overscroll-behavior: contain; padding: 10px 18px 24px;
   user-select: text; scrollbar-color: var(--line) transparent;
@@ -791,8 +893,12 @@ body:has(#newsDialog[open]) #news ul { animation-play-state: paused; }
   border: 1px solid var(--line); caret-color: var(--c); outline: none;
 }
 #questionDraft:focus { border-color: var(--c); box-shadow: 0 0 12px rgba(95, 244, 255, .2); }
-#questionDialog footer { display: flex; align-items: center; gap: 10px; padding: 14px 20px 18px; flex-wrap: wrap; }
-#questionModel { flex: 1 1 160px; font: 12.5px/1.6 var(--sans); color: var(--c-muted); overflow-wrap: anywhere; }
+#questionDialog footer {
+  display: flex; align-items: center; justify-content: flex-end; gap: 10px;
+  padding: 14px 20px 18px; flex-wrap: wrap;
+}
+#questionDialog footer .h-btn { padding: 0 14px; }
+#questionModel { margin-right: auto; font: 12.5px/1.6 var(--sans); color: var(--c-muted); overflow-wrap: anywhere; }
 
 #horizonDialog {
   width: min(740px, calc(100vw / var(--hud-dialog-scale, 1) - 36px));
@@ -2475,6 +2581,9 @@ html[data-theme="ivory"] .h-btn.primary:is(:hover, :focus-visible) {
   border-color: var(--iv-accent-strong); background: var(--iv-accent-strong); color: #FFFDF9;
   box-shadow: 0 6px 16px -2px var(--iv-accent-glow);
 }
+html[data-theme="ivory"] .h-btn.ok-flash {
+  border-color: var(--ok) !important; background: rgba(45, 147, 100, .12) !important; color: var(--ok) !important;
+}
 html[data-theme="ivory"] .h-btn.danger {
   border-color: rgba(207, 75, 75, .30); background: rgba(207, 75, 75, .08); color: var(--iv-danger);
 }
@@ -2672,6 +2781,37 @@ html[data-theme="ivory"] #chatPanel {
 }
 html[data-theme="ivory"] #chatPanel header { border-bottom-color: var(--iv-line-soft); background: #FFFDF9; }
 html[data-theme="ivory"] #chatPanel h2 { color: var(--c-bright); letter-spacing: 1px; }
+html[data-theme="ivory"] #chatHistoryTrigger {
+  border-radius: 12px; border-color: var(--line); background: #FFFDF9; color: var(--c-bright);
+}
+html[data-theme="ivory"] #chatHistoryTrigger:not(:disabled):is(:hover, :focus-visible, .open) {
+  border-color: var(--c); background: #FFFFFF; box-shadow: 0 0 0 3px var(--iv-accent-soft);
+}
+html[data-theme="ivory"] #chatHistoryPop {
+  clip-path: none; border-radius: 18px; border-color: var(--line);
+  background: #FFFDF9; box-shadow: var(--iv-shadow-dialog);
+}
+html[data-theme="ivory"] #chatHistoryPop::before,
+html[data-theme="ivory"] #chatHistoryPop::after { display: none; }
+html[data-theme="ivory"] #chatHistorySearchWrap {
+  border-bottom-color: var(--iv-line-soft); background: var(--iv-surface);
+}
+html[data-theme="ivory"] #chatHistorySearch { color: var(--c-bright); }
+html[data-theme="ivory"] #chatHistoryList { display: flex; flex-direction: column; gap: 2px; }
+html[data-theme="ivory"] .chatHistRow { border-radius: 11px; }
+html[data-theme="ivory"] .chatHistRow + .chatHistRow { border-top: 0; }
+html[data-theme="ivory"] .chatHistRow:hover { background: var(--iv-hover); }
+html[data-theme="ivory"] .chatHistRow.active { background: var(--iv-accent-soft); }
+html[data-theme="ivory"] .chatHistRow.active::before {
+  left: 4px; top: 8px; bottom: 8px; border-radius: 99px; box-shadow: none;
+}
+html[data-theme="ivory"] .chatHistItem .ch-title { color: var(--c2); }
+html[data-theme="ivory"] .chatHistRow:hover .ch-title { color: var(--c-bright); }
+html[data-theme="ivory"] .chatHistRow.active .ch-title { color: var(--iv-accent-strong); }
+html[data-theme="ivory"] .chatHistDel { border-radius: 8px; }
+html[data-theme="ivory"] .chatHistDel:is(:hover, :focus-visible) {
+  border-color: rgba(207, 75, 75, .36); background: rgba(207, 75, 75, .10); color: var(--iv-danger);
+}
 html[data-theme="ivory"] #chatLog article { color: var(--c-bright); }
 html[data-theme="ivory"] #chatLog .user {
   border-left: 0; border-radius: 18px 18px 6px 18px;

@@ -70,14 +70,18 @@ test('card question is opt-in and separate from the command draft and prior conv
   const { n, chat, requests, copied, bridge } = await mount(t);
   n.cmdIn.value = '原草稿';
   chat.askQuestion('问题一');
+  assert.equal(n.questionSend.previous.className, 'h-btn');
+  assert.equal(n.questionSend.previous.id, 'questionCopy');
   n.questionDraft.value = '修改后的问题';
   await n.questionSend.previous.onclick();
   assert.deepEqual(copied, ['修改后的问题']);
+  assert.equal(n.questionSend.previous.classList.contains('ok-flash'), true);
   n.questionCancel.onclick();
   assert.equal(n.questionDialog.open, false);
   assert.equal(n.cmdIn.value, '原草稿');
   chat.askQuestion('问题二');
   assert.equal(n.questionSend.textContent, '设置模型');
+  assert.equal(n.questionModel.hidden, false);
   n.questionSend.onclick();
   assert.equal(n.settingsDialog.open, true);
   n.aiUrl.value = 'https://example.org/v1';
@@ -87,7 +91,8 @@ test('card question is opt-in and separate from the command draft and prior conv
   assert.equal(n.settingsDialog.open, false);
   assert.equal(n.questionDialog.open, true);
   assert.equal(n.questionDraft.value, '问题二');
-  assert.match(n.questionModel.textContent, /example.org/);
+  assert.equal(n.questionModel.textContent, '');
+  assert.equal(n.questionModel.hidden, true);
   assert.equal(requests.length, 0);
   assert.equal(n.cmdIn.value, '原草稿');
   n.questionSend.onclick();
@@ -165,9 +170,53 @@ test('a pending model switch cannot submit a card question to the old service', 
   await switching;
   assert.equal(requests.length, 0);
   assert.equal(n.questionSend.disabled, false);
-  assert.match(n.questionModel.textContent, /b.example.org/);
+  assert.equal(n.questionModel.textContent, '');
+  assert.equal(n.questionModel.hidden, true);
   n.questionSend.onclick();
   await tick();
   assert.equal(requests[0].profileId, 'b');
   assert.equal(requests[0].baseUrl, models[1].baseUrl);
+});
+
+test('custom chat history popover switches, filters, and deletes conversations', async t => {
+  const models = [{ id: 'm1', name: 'JARVIS', model: 'deepseek-flash', baseUrl: 'https://api.deepseek.com' }];
+  const { n, chat } = await mount(t, true, models);
+  const oldConfirm = Object.getOwnPropertyDescriptor(globalThis, 'confirm');
+  t.after(() => {
+    if (oldConfirm) Object.defineProperty(globalThis, 'confirm', oldConfirm);
+    else delete globalThis.confirm;
+  });
+  Object.defineProperty(globalThis, 'confirm', { configurable: true, value: () => true });
+
+  chat.askQuestion('第一段历史对话');
+  n.questionSend.onclick();
+  await tick();
+  chat.askQuestion('第二段历史对话');
+  n.questionSend.onclick();
+  await tick();
+
+  assert.equal(n.chatHistoryTitle.textContent, '第二段历史对话');
+  assert.match(n.chatHistoryMeta.textContent, /1 轮/);
+  assert.equal(n.chatHistoryPop.hidden, true);
+
+  n.chatHistoryTrigger.onclick({ stopPropagation() {} });
+  assert.equal(n.chatHistoryPop.hidden, false);
+  assert.equal(n.chatHistoryTrigger['aria-expanded'], 'true');
+  assert.equal(n.chatHistoryList.children.length, 2);
+
+  // Switch to the first conversation via the popover item.
+  const olderRow = n.chatHistoryList.children[1];
+  olderRow.children[0].onclick();
+  assert.equal(n.chatHistoryPop.hidden, true);
+  assert.equal(n.chatHistoryTitle.textContent, '第一段历史对话');
+
+  // Reopen, filter, and delete the second conversation from the row action.
+  n.chatHistoryTrigger.onclick({ stopPropagation() {} });
+  n.chatHistorySearch.value = '第二段';
+  n.chatHistorySearch.oninput();
+  assert.equal(n.chatHistoryList.children.length, 1);
+  await n.chatHistoryList.children[0].children[1].onclick({ stopPropagation() {} });
+  await tick();
+  assert.equal(n.chatHistory.children.length, 1);
+  assert.equal(n.chatHistoryTitle.textContent, '第一段历史对话');
 });

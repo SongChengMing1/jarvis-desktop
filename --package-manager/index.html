@@ -206,7 +206,20 @@
         </button>
       </header>
       <div class="chatTools">
-        <select id="chatHistory" class="hud-select" aria-label="历史会话"></select>
+        <button type="button" id="chatHistoryTrigger" aria-haspopup="listbox" aria-expanded="false" aria-controls="chatHistoryPop">
+          <svg class="ch-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
+          <span id="chatHistoryTitle">新对话</span>
+          <span id="chatHistoryMeta" class="num"></span>
+          <svg class="ch-chev" viewBox="0 0 24 24" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+        </button>
+        <div id="chatHistoryPop" role="dialog" aria-label="历史会话" hidden>
+          <div id="chatHistorySearchWrap" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.65" y2="16.65"/></svg>
+            <input id="chatHistorySearch" type="search" autocomplete="off" spellcheck="false" placeholder="筛选历史对话…" aria-label="筛选历史对话">
+          </div>
+          <div id="chatHistoryList" role="listbox" aria-label="历史会话列表"></div>
+        </div>
+        <select id="chatHistory" class="sr-select" aria-hidden="true" tabindex="-1"></select>
       </div>
       <div id="chatLog" role="log" aria-label="会话消息"></div>
       <footer>
@@ -223,7 +236,7 @@
     </header>
     <textarea id="questionDraft" aria-label="编辑问题" aria-describedby="questionModel" rows="4" autofocus></textarea>
     <footer>
-      <span id="questionModel" role="status"></span>
+      <span id="questionModel" role="status" hidden></span>
       <button type="button" class="h-btn primary" id="questionSend">发送到新对话</button>
     </footer>
   </dialog>
