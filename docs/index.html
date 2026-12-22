@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>JARVIS Desktop — Interactive Windows Desktop HUD</title>
+  <meta name="description" content="JARVIS Desktop is a lightweight, interactive Windows desktop HUD with system telemetry, developer workspace shortcuts, AI assistant, daily knowledge horizon, and encrypted Google Drive Cloud Vault.">
+  <link rel="icon" type="image/png" href="./design/jarvis-oauth-logo-120x120.png">
+  <style>
+    :root {
+      --bg: #040e1a;
+      --surface: #08182a;
+      --line: rgba(95, 244, 255, 0.22);
+      --accent: #5ff4ff;
+      --accent-soft: rgba(95, 244, 255, 0.1);
+      --text: #eafaff;
+      --muted: #9bc0d1;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      color: var(--text);
+      background:
+        radial-gradient(circle at 50% 0%, rgba(37, 200, 245, 0.18), transparent 46%),
+        var(--bg);
+      line-height: 1.65;
+    }
+    .wrap {
+      max-width: 860px;
+      margin: 0 auto;
+      padding: 48px 24px 64px;
+    }
+    .hero {
+      display: flex;
+      align-items: center;
+      gap: 24px;
+      padding: 28px;
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      background: var(--surface);
+    }
+    .hero img {
+      width: 96px;
+      height: 96px;
+      border-radius: 20px;
+      flex-shrink: 0;
+      border: 1px solid var(--line);
+    }
+    .hero h1 {
+      margin: 0 0 8px;
+      font-size: 28px;
+      letter-spacing: 0.02em;
+    }
+    .hero p {
+      margin: 0;
+      color: var(--muted);
+      font-size: 15px;
+    }
+    .nav {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-top: 20px;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      padding: 9px 16px;
+      border-radius: 10px;
+      border: 1px solid var(--line);
+      background: var(--accent-soft);
+      color: var(--accent);
+      text-decoration: none;
+      font-size: 14px;
+      font-weight: 500;
+    }
+    .btn:hover { background: rgba(95, 244, 255, 0.18); }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 16px;
+      margin-top: 28px;
+    }
+    .card {
+      padding: 20px;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      background: rgba(8, 24, 42, 0.8);
+    }
+    .card h2 {
+      margin: 0 0 8px;
+      font-size: 16px;
+      color: var(--accent);
+    }
+    .card p {
+      margin: 0;
+      font-size: 14px;
+      color: var(--muted);
+    }
+    .section {
+      margin-top: 28px;
+      padding: 22px 24px;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      background: rgba(8, 24, 42, 0.65);
+    }
+    .section h2 {
+      margin: 0 0 10px;
+      font-size: 18px;
+      color: var(--text);
+    }
+    .section p, .section li {
+      font-size: 14px;
+      color: var(--muted);
+    }
+    .section ul { margin: 8px 0 0; padding-left: 20px; }
+    footer {
+      margin-top: 40px;
+      padding-top: 20px;
+      border-top: 1px solid var(--line);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    footer a { color: var(--accent); text-decoration: none; }
+    footer a:hover { text-decoration: underline; }
+    @media (max-width: 600px) {
+      .hero { flex-direction: column; align-items: flex-start; }
+    }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <section class="hero">
+      <img src="./design/jarvis-oauth-logo-120x120.png" alt="JARVIS Desktop Logo" width="96" height="96">
+      <div>
+        <h1>JARVIS Desktop</h1>
+        <p>Windows 桌面交互式全息 HUD 指挥舱 · An interactive, low-overhead Windows desktop HUD built with Tauri 2, Rust, and TypeScript.</p>
+        <div class="nav">
+          <a class="btn" href="./privacy.html">隐私权政策 / Privacy Policy</a>
+          <a class="btn" href="./terms.html">服务条款 / Terms of Service</a>
+          <a class="btn" href="https://github.com/SongChengMing1/jarvis-desktop" rel="noopener">GitHub Repository</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="grid" aria-label="Core Features">
+      <article class="card">
+        <h2>桌面原生 HUD / Native Desktop HUD</h2>
+        <p>置底无边框桌面视图，全屏或前台窗口遮挡时自动休眠暂停渲染与轮询，支持冰蓝全息与暖米白双主题。</p>
+      </article>
+      <article class="card">
+        <h2>开发者工作台 / Developer Workspace</h2>
+        <p>实时系统遥测、VS Code 项目轨道、Windows Terminal / WSL 快速入口、AI 对话与每日认知视界。</p>
+      </article>
+      <article class="card">
+        <h2>云匣 / Google Drive Cloud Vault</h2>
+        <p>连接用户自己的 Google Drive 专属文件夹，支持云端文件管理、离线缓存 Markdown 笔记本与本地端到端加密密码本。</p>
+      </article>
+    </section>
+
+    <section class="section">
+      <h2>Google Drive Data Access Transparency / Google Drive 权限透明说明</h2>
+      <p>JARVIS Desktop is a local-first Windows desktop application with no third-party backend server. When you explicitly choose to connect Google Drive inside Cloud Vault:</p>
+      <ul>
+        <li><strong>Minimal Scope (<code>drive.file</code>)</strong>: Access is strictly limited to files and folders created or opened by JARVIS Desktop inside your dedicated <code>JARVIS_CloudVault</code> workspace. The app cannot list or read unrelated files in your Google Drive.</li>
+        <li><strong>Basic Profile (<code>userinfo.email</code>)</strong>: Used solely to display the currently connected Google account inside the desktop app.</li>
+        <li><strong>Local Encryption</strong>: OAuth tokens are encrypted locally via Windows DPAPI, and password vault entries are encrypted end-to-end on your device before syncing to Google Drive.</li>
+      </ul>
+    </section>
+
+    <footer>
+      <span>© 2026 JARVIS Desktop · SongChengMing1</span>
+      <span>
+        <a href="./privacy.html">隐私权政策 (Privacy Policy)</a> ·
+        <a href="./terms.html">服务条款 (Terms of Service)</a> ·
+        <a href="https://github.com/SongChengMing1/jarvis-desktop/issues" rel="noopener">支持与反馈 (Support)</a>
+      </span>
+    </footer>
+  </main>
+</body>
+</html>
