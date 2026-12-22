@@ -1,5 +1,6 @@
 use std::{
-    io,
+    fs, io,
+    path::PathBuf,
     ptr::null_mut,
     sync::{Arc, Mutex, atomic::AtomicU8},
 };
@@ -16,16 +17,21 @@ use winapi::{
         synchapi::CreateMutexW,
         winnt::HANDLE,
         winuser::{
-            FindWindowExW, GetShellWindow, GetWindowThreadProcessId, IsWindowVisible, SW_HIDE,
-            SW_SHOWNA, ShowWindowAsync,
+            FindWindowExW, FindWindowW, GetShellWindow, GetWindowThreadProcessId, IsWindowVisible,
+            PostMessageW, SW_HIDE, SW_SHOWNA, ShowWindowAsync,
         },
     },
 };
+
+use crate::diagnostics;
 
 mod fullscreen;
 mod layer;
 
 pub use fullscreen::FullscreenMonitor;
+
+const HUD_WINDOW_TITLE: &str = "J.A.R.V.I.S. Desktop";
+const ICONS_MARKER_NAME: &str = "desktop-icons-hidden.marker";
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -68,17 +74,20 @@ pub fn setup(app: &App, window: &WebviewWindow, visibility: Arc<AtomicU8>) -> ta
         if matches!(event, WindowEvent::ScaleFactorChanged { .. })
             && let Err(error) = fit_workspace(&hud, false)
         {
-            eprintln!("[desktop] 无法调整 HUD 尺寸：{error}");
+            diagnostics::log_warn("desktop", format!("无法调整 HUD 尺寸：{error}"));
         }
     });
 
     let settings = MenuItem::with_id(app, "settings", "设置", true, None::<&str>)?;
     let refit = MenuItem::with_id(app, "refit", "重新适配屏幕", true, None::<&str>)?;
+    let restore_icons =
+        MenuItem::with_id(app, "restore-icons", "恢复桌面图标", true, None::<&str>)?;
+    let open_logs = MenuItem::with_id(app, "open-logs", "打开日志目录", true, None::<&str>)?;
     let exit = MenuItem::with_id(app, "exit", "退出", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&settings, &refit, &exit])?;
+    let menu = Menu::with_items(app, &[&settings, &refit, &restore_icons, &open_logs, &exit])?;
     let mut tray = tauri::tray::TrayIconBuilder::new()
         .menu(&menu)
-        .tooltip("J.A.R.V.I.S. Desktop")
+        .tooltip(HUD_WINDOW_TITLE)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "settings" => {
                 if let Some(window) = app.get_webview_window("main") {
@@ -91,8 +100,18 @@ pub fn setup(app: &App, window: &WebviewWindow, visibility: Arc<AtomicU8>) -> ta
                 if let Some(window) = app.get_webview_window("main")
                     && let Err(error) = restore_hud(&window)
                 {
-                    eprintln!("[desktop] 无法重新适配 HUD 屏幕：{error}");
+                    diagnostics::log_warn("desktop", format!("无法重新适配 HUD 屏幕：{error}"));
                 }
+            }
+            "restore-icons" => {
+                app.state::<DesktopIconsState>().restore_now();
+            }
+            "open-logs" => {
+                tauri::async_runtime::spawn(async {
+                    if let Err(error) = diagnostics::open_logs_dir().await {
+                        diagnostics::log_warn("desktop", format!("托盘打开日志目录失败：{error}"));
+                    }
+                });
             }
             "exit" => app.exit(0),
             _ => {}
@@ -102,14 +121,28 @@ pub fn setup(app: &App, window: &WebviewWindow, visibility: Arc<AtomicU8>) -> ta
     }
     tray.build(app)?;
     let hud_display = window.clone();
+    let hud_wake = window.clone();
+    let session_handle = app.handle().clone();
     layer::install(
         window.hwnd()?.0.cast(),
         visibility,
-        Box::new(move || {
-            if let Err(error) = fit_workspace(&hud_display, false) {
-                eprintln!("[desktop] 无法响应显示变化：{error}");
-            }
-        }),
+        layer::LayerCallbacks {
+            on_display_change: Box::new(move || {
+                if let Err(error) = fit_workspace(&hud_display, false) {
+                    diagnostics::log_warn("desktop", format!("无法响应显示变化：{error}"));
+                }
+            }),
+            on_session_end: Box::new(move || {
+                diagnostics::log_info("desktop", "收到系统结束会话或关闭通知，立即恢复桌面图标");
+                session_handle.state::<DesktopIconsState>().restore_now();
+            }),
+            on_wake: Box::new(move || {
+                diagnostics::log_info("desktop", "收到二次启动唤醒信号，重新适配 HUD 窗口");
+                if let Err(error) = restore_hud(&hud_wake) {
+                    diagnostics::log_warn("desktop", format!("唤醒重新适配失败：{error}"));
+                }
+            }),
+        },
     )?;
     Ok(())
 }
@@ -124,13 +157,16 @@ fn fit_workspace(window: &WebviewWindow, force: bool) -> tauri::Result<()> {
         if changed {
             window.set_position(area.position)?;
             window.set_size(area.size)?;
-            println!(
-                "[desktop] 主屏工作区 {}×{}（物理 {}×{}），缩放 {:.0}%",
-                area.size.width,
-                area.size.height,
-                size.width,
-                size.height,
-                monitor.scale_factor() * 100.0,
+            diagnostics::log_info(
+                "desktop",
+                format!(
+                    "主屏工作区 {}×{}（物理 {}×{}），缩放 {:.0}%",
+                    area.size.width,
+                    area.size.height,
+                    size.width,
+                    size.height,
+                    monitor.scale_factor() * 100.0,
+                ),
             );
         }
         let info = DisplayInfo {
@@ -141,7 +177,7 @@ fn fit_workspace(window: &WebviewWindow, force: bool) -> tauri::Result<()> {
             scale_factor: monitor.scale_factor(),
         };
         if let Err(error) = window.emit("hud-display-changed", info) {
-            eprintln!("[desktop] 无法通知显示变化：{error}");
+            diagnostics::log_warn("desktop", format!("无法通知显示变化：{error}"));
         }
     }
     Ok(())
@@ -154,6 +190,67 @@ pub(crate) fn restore_hud_window(window: &WebviewWindow) -> tauri::Result<()> {
 fn restore_hud(window: &WebviewWindow) -> tauri::Result<()> {
     layer::refresh(window.hwnd()?.0.cast())?;
     fit_workspace(window, true)
+}
+
+pub(crate) fn notify_existing_instance() -> bool {
+    let title = wide(HUD_WINDOW_TITLE);
+    unsafe {
+        let hwnd = FindWindowW(null_mut(), title.as_ptr());
+        if hwnd.is_null() {
+            return false;
+        }
+        PostMessageW(hwnd, layer::WM_JARVIS_WAKE, 0, 0) != 0
+    }
+}
+
+fn icons_marker_path() -> Option<PathBuf> {
+    std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .map(|base| base.join("com.scm.jarvis-desktop").join(ICONS_MARKER_NAME))
+}
+
+fn write_icons_marker() {
+    if let Some(path) = icons_marker_path() {
+        if let Some(parent) = path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let _ = fs::write(&path, b"hidden");
+    }
+}
+
+fn clear_icons_marker() {
+    if let Some(path) = icons_marker_path() {
+        let _ = fs::remove_file(path);
+    }
+}
+
+/// Checks if a previous session left the hidden-icons marker without cleanly exiting.
+pub(crate) fn consume_unclean_icons_marker() -> bool {
+    let Some(path) = icons_marker_path() else {
+        return false;
+    };
+    if !path.exists() {
+        return false;
+    }
+    let _ = fs::remove_file(path);
+    true
+}
+
+/// Emergency desktop icon restore used by panic hook, unclean-exit recovery, and explicit user action.
+pub(crate) fn force_restore_desktop_icons() -> bool {
+    clear_icons_marker();
+    let Some(icons) = desktop_icons() else {
+        return false;
+    };
+    if unsafe { IsWindowVisible(icons) } != 0 {
+        return true;
+    }
+    unsafe { ShowWindowAsync(icons, SW_SHOWNA) != 0 }
+}
+
+#[tauri::command]
+pub(crate) fn restore_desktop_icons_now(icons: tauri::State<'_, DesktopIconsState>) -> bool {
+    icons.restore_now()
 }
 
 pub struct SingleInstance(HANDLE);
@@ -214,6 +311,7 @@ impl DesktopIconsState {
             }
             match HiddenIcons::try_hide() {
                 HideAttempt::Hidden(icons) => {
+                    write_icons_marker();
                     guard.hidden = Some(icons);
                     false
                 }
@@ -222,6 +320,7 @@ impl DesktopIconsState {
             }
         } else {
             drop(guard.hidden.take());
+            clear_icons_marker();
             false
         }
     }
@@ -236,12 +335,27 @@ impl DesktopIconsState {
         }
         match HiddenIcons::try_hide() {
             HideAttempt::Hidden(icons) => {
+                write_icons_marker();
                 guard.hidden = Some(icons);
                 false
             }
             HideAttempt::AlreadyHidden => false,
             HideAttempt::ExplorerNotReady => true,
         }
+    }
+
+    pub fn restore_now(&self) -> bool {
+        if let Ok(mut guard) = self.0.lock() {
+            guard.desired_hidden = false;
+            drop(guard.hidden.take());
+        }
+        let restored = force_restore_desktop_icons();
+        if restored {
+            diagnostics::log_info("desktop", "已确认恢复桌面图标显示");
+        } else {
+            diagnostics::log_warn("desktop", "请求恢复桌面图标时未找到 Explorer 列表窗口");
+        }
+        restored
     }
 
     pub fn restore_on_exit(&self) {
@@ -252,27 +366,28 @@ impl DesktopIconsState {
 impl HiddenIcons {
     fn try_hide() -> HideAttempt {
         let Some(icons) = desktop_icons() else {
-            eprintln!("[desktop] 找不到 Explorer 桌面图标列表");
+            diagnostics::log_warn("desktop", "找不到 Explorer 桌面图标列表");
             return HideAttempt::ExplorerNotReady;
         };
         if unsafe { IsWindowVisible(icons) } == 0 {
-            println!("[desktop] 桌面图标原本已隐藏");
+            diagnostics::log_info("desktop", "桌面图标原本已隐藏");
             return HideAttempt::AlreadyHidden;
         }
         if unsafe { ShowWindowAsync(icons, SW_HIDE) } == 0 {
-            eprintln!("[desktop] 无法隐藏桌面图标");
+            diagnostics::log_warn("desktop", "无法隐藏桌面图标");
             return HideAttempt::AlreadyHidden;
         }
-        println!("[desktop] 已请求隐藏桌面图标");
+        diagnostics::log_info("desktop", "已请求隐藏桌面图标");
         HideAttempt::Hidden(Self(icons))
     }
 }
 
 impl Drop for HiddenIcons {
     fn drop(&mut self) {
+        clear_icons_marker();
         // Explorer can restart during a session. Restore only the view we hid.
         if desktop_icons() == Some(self.0) && unsafe { ShowWindowAsync(self.0, SW_SHOWNA) } == 0 {
-            eprintln!("[desktop] 无法恢复桌面图标");
+            diagnostics::log_warn("desktop", "无法恢复桌面图标");
         }
     }
 }

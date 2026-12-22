@@ -289,19 +289,32 @@ export function formatPerfBadges(
   };
 }
 
+export interface PerfReportDiagnostics {
+  version?: string;
+  theme?: string;
+  configRecoveryBackup?: string | null;
+  previousUncleanExit?: boolean;
+}
+
 export function formatPerfReport(
   snapshot: PerfSnapshot,
   processMetrics: HudProcessMetrics | null,
   displayText: string,
   nativeWindows: boolean,
+  diagnostics?: PerfReportDiagnostics,
 ): string {
   const budget = assessPerfBudget(snapshot, processMetrics);
   const lines = [
     '## JARVIS Desktop HUD 性能诊断快照',
+  ];
+  if (diagnostics?.version) {
+    lines.push(`- 版本：${diagnostics.version}${diagnostics.theme ? ` · 主题 ${diagnostics.theme}` : ''}`);
+  }
+  lines.push(
     `- 状态：${VISIBILITY_LABELS[snapshot.visibility]} · ${MODE_LABELS[snapshot.mode]}`,
     `- 显示：${displayText}`,
     `- 渲染：${snapshot.mode === 'static' ? '静态节能 (0 FPS)' : snapshot.samples > 0 ? `${snapshot.fps.toFixed(1)} FPS | 均值 ${snapshot.avgDrawMs.toFixed(2)} ms | P95 ${snapshot.p95DrawMs.toFixed(2)} ms | 最大 ${snapshot.maxDrawMs.toFixed(2)} ms (${snapshot.samples} 帧)` : '尚无采样帧'}`,
-  ];
+  );
   if (nativeWindows && processMetrics) {
     const toMb = (bytes: number) => `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
     lines.push(
@@ -312,6 +325,12 @@ export function formatPerfReport(
     );
   } else {
     lines.push(`- 进程树：${nativeWindows ? '暂未获取' : '浏览器预览模式不可用'}`);
+  }
+  if (diagnostics?.configRecoveryBackup || diagnostics?.previousUncleanExit) {
+    const notes: string[] = [];
+    if (diagnostics.configRecoveryBackup) notes.push(`配置已自动修复备份 (${diagnostics.configRecoveryBackup})`);
+    if (diagnostics.previousUncleanExit) notes.push('检测到上次异常退出');
+    lines.push(`- 异常恢复：${notes.join('；')}`);
   }
   lines.push(`- 预算评估：${budget.summary}`);
   return lines.join('\n');

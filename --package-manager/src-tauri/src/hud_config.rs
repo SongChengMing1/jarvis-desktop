@@ -1,16 +1,17 @@
 use std::{
     fs::{self, File},
     io::{ErrorKind, Write},
-    path::Path,
+    path::{Path, PathBuf},
     sync::Mutex,
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use serde::{Deserialize, Serialize};
 
 #[cfg(target_os = "windows")]
-use std::path::PathBuf;
-#[cfg(target_os = "windows")]
 use tauri::{AppHandle, Manager};
+
+const MAX_CORRUPT_BACKUPS: usize = 3;
 
 static CONFIG_LOCK: Mutex<()> = Mutex::new(());
 
@@ -118,6 +119,11 @@ pub(crate) struct HudConfig {
     pub(crate) preferences: HudPreferences,
 }
 
+pub(crate) struct ConfigLoadOutcome {
+    pub(crate) config: HudConfig,
+    pub(crate) recovered_backup: Option<String>,
+}
+
 #[cfg(target_os = "windows")]
 pub(crate) fn config_path(app: &AppHandle) -> Result<PathBuf, String> {
     app.path()
@@ -129,9 +135,19 @@ pub(crate) fn config_path(app: &AppHandle) -> Result<PathBuf, String> {
 #[cfg(target_os = "windows")]
 #[tauri::command]
 pub(crate) async fn load_hud_config(app: AppHandle) -> Result<HudConfig, String> {
-    tauri::async_runtime::spawn_blocking(move || HudConfig::load(&config_path(&app)?))
-        .await
-        .map_err(|error| format!("无法读取 HUD 配置（{error}）"))?
+    let outcome = tauri::async_runtime::spawn_blocking(move || {
+        HudConfig::load_or_recover(&config_path(&app)?)
+    })
+    .await
+    .map_err(|error| format!("无法读取 HUD 配置（{error}）"))??;
+    if let Some(backup) = outcome.recovered_backup.as_deref() {
+        crate::diagnostics::record_config_recovery(backup);
+        crate::diagnostics::log_warn(
+            "config",
+            format!("检测到损坏的 hud.json，已备份为 {backup} 并恢复默认配置"),
+        );
+    }
+    Ok(outcome.config)
 }
 
 #[cfg(target_os = "windows")]
@@ -175,6 +191,86 @@ impl HudConfig {
     pub(crate) fn load(path: &Path) -> Result<Self, String> {
         let _lock = CONFIG_LOCK.lock().map_err(|error| error.to_string())?;
         Self::read(path)
+    }
+
+    pub(crate) fn load_or_recover(path: &Path) -> Result<ConfigLoadOutcome, String> {
+        let _lock = CONFIG_LOCK.lock().map_err(|error| error.to_string())?;
+        match fs::read(path) {
+            Ok(data) => match serde_json::from_slice::<Self>(&data) {
+                Ok(config) => Ok(ConfigLoadOutcome {
+                    config,
+                    recovered_backup: None,
+                }),
+                Err(_) => {
+                    let backup_name = Self::backup_corrupt_file(path)
+                        .map_err(|error| format!("无法备份损坏的 HUD 配置（{error}）"))?;
+                    let default_config = Self::default();
+                    default_config
+                        .write(path)
+                        .map_err(|error| format!("无法写入恢复后的 HUD 配置（{error}）"))?;
+                    Ok(ConfigLoadOutcome {
+                        config: default_config,
+                        recovered_backup: Some(backup_name),
+                    })
+                }
+            },
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(ConfigLoadOutcome {
+                config: Self::default(),
+                recovered_backup: None,
+            }),
+            Err(error) => Err(format!("无法读取 HUD 配置（{error}）")),
+        }
+    }
+
+    fn backup_corrupt_file(path: &Path) -> std::io::Result<String> {
+        let dir = path.parent().unwrap_or_else(|| Path::new("."));
+        let file_name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("hud.json");
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |duration| duration.as_millis());
+        let existing_prefix = format!("{file_name}.corrupt-{stamp}-");
+        let next_suffix = fs::read_dir(dir)
+            .ok()
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| {
+                let name = entry.file_name().into_string().ok()?;
+                let tail = name.strip_prefix(&existing_prefix)?.strip_suffix(".bak")?;
+                tail.parse::<u32>().ok()
+            })
+            .max()
+            .map_or(0, |max_suffix| max_suffix.saturating_add(1));
+        let backup_name = format!("{file_name}.corrupt-{stamp}-{next_suffix:02}.bak");
+        let candidate = dir.join(&backup_name);
+        fs::rename(path, &candidate)?;
+        Self::prune_corrupt_backups(dir, file_name);
+        Ok(backup_name)
+    }
+
+    fn prune_corrupt_backups(dir: &Path, file_name: &str) {
+        let prefix = format!("{file_name}.corrupt-");
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        let mut backups: Vec<PathBuf> = entries
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with(&prefix) && name.ends_with(".bak"))
+            })
+            .collect();
+        backups.sort();
+        while backups.len() > MAX_CORRUPT_BACKUPS {
+            let oldest = backups.remove(0);
+            let _ = fs::remove_file(oldest);
+        }
     }
 
     pub(crate) fn update<T>(
@@ -379,6 +475,48 @@ mod tests {
         assert_eq!(reloaded.projects.len(), 1);
         assert_eq!(reloaded.preferences, updated);
         assert_eq!(reloaded.preferences.trending_model_id, "model-123");
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn recovers_corrupt_config_with_backup_and_retention() {
+        let stamp = SystemTime::UNIX_EPOCH.elapsed().unwrap().as_nanos();
+        let directory =
+            std::env::temp_dir().join(format!("jarvis-recover-{}-{stamp}", std::process::id()));
+        let path = directory.join("hud.json");
+        fs::create_dir_all(&directory).unwrap();
+
+        let mut backups = Vec::new();
+        for idx in 0..5 {
+            let broken = format!("{{broken-{idx}");
+            fs::write(&path, broken.as_bytes()).unwrap();
+            let outcome = HudConfig::load_or_recover(&path).unwrap();
+            assert!(outcome.config.projects.is_empty());
+            assert_eq!(outcome.config.preferences, HudPreferences::default());
+            let backup_name = outcome.recovered_backup.expect("expected corrupt backup");
+            assert!(backup_name.starts_with("hud.json.corrupt-"));
+            assert!(backup_name.ends_with(".bak"));
+            backups.push(backup_name);
+        }
+
+        // Restored hud.json should now be valid JSON and load cleanly without recovery.
+        let clean = HudConfig::load_or_recover(&path).unwrap();
+        assert!(clean.recovered_backup.is_none());
+
+        // Backup retention keeps at most MAX_CORRUPT_BACKUPS files.
+        let remaining: Vec<_> = fs::read_dir(&directory)
+            .unwrap()
+            .flatten()
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_str()
+                    .is_some_and(|name| name.starts_with("hud.json.corrupt-"))
+            })
+            .collect();
+        assert_eq!(remaining.len(), MAX_CORRUPT_BACKUPS);
+        assert!(directory.join(backups.last().unwrap()).exists());
+
         fs::remove_dir_all(directory).unwrap();
     }
 }

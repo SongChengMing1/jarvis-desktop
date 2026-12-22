@@ -1,11 +1,12 @@
 {
   "name": "--package-manager",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.9.0-beta.1",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
+    "test": "node --test tests/*.test.mjs",
     "preview": "vite preview",
     "tauri": "tauri",
     "bundle:windows": "tauri build --target x86_64-pc-windows-msvc -- --locked"

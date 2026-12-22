@@ -1,4 +1,4 @@
-name: Windows test installer
+name: Windows Beta installer
 
 on:
   workflow_dispatch:
@@ -21,11 +21,48 @@ jobs:
         run: rustup default stable-x86_64-pc-windows-msvc
       - name: Install frontend dependencies
         run: npm ci
+      - name: Run frontend tests and build
+        run: |
+          npm test
+          npm run build
+      - name: Run Rust formatting and unit tests
+        working-directory: ./--package-manager/src-tauri
+        run: |
+          cargo fmt --check
+          cargo test --lib --locked
+      - name: Check built-in Google OAuth secrets
+        shell: pwsh
+        env:
+          JARVIS_GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.JARVIS_GOOGLE_OAUTH_CLIENT_ID }}
+          JARVIS_GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.JARVIS_GOOGLE_OAUTH_CLIENT_SECRET }}
+        run: |
+          if ($env:JARVIS_GOOGLE_OAUTH_CLIENT_ID -and $env:JARVIS_GOOGLE_OAUTH_CLIENT_SECRET) {
+            Write-Host "Built-in Google OAuth desktop client: configured"
+          } else {
+            Write-Warning "Built-in Google OAuth desktop client secrets are not set; users will need to import custom credentials."
+          }
       - name: Build NSIS installer
+        env:
+          JARVIS_GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.JARVIS_GOOGLE_OAUTH_CLIENT_ID }}
+          JARVIS_GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.JARVIS_GOOGLE_OAUTH_CLIENT_SECRET }}
         run: npm run bundle:windows
-      - name: Upload test installer
+      - name: Generate SHA-256 checksum
+        shell: pwsh
+        run: |
+          $dir = "./src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis"
+          $installers = Get-ChildItem -Path $dir -Filter "*-setup.exe"
+          if (-not $installers) { throw "NSIS installer not found" }
+          $lines = foreach ($file in $installers) {
+            $hash = (Get-FileHash -Path $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $($file.Name)"
+          }
+          $lines | Set-Content -Path "$dir/SHA256SUMS.txt" -Encoding utf8
+          Get-Content "$dir/SHA256SUMS.txt"
+      - name: Upload Beta installer
         uses: actions/upload-artifact@v7
         with:
           name: jarvis-desktop-windows-x64-nsis
-          path: ./--package-manager/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe
+          path: |
+            ./--package-manager/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe
+            ./--package-manager/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/SHA256SUMS.txt
           if-no-files-found: error

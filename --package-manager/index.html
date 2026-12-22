@@ -705,6 +705,9 @@
 
             <div class="sec-hd">
               <h3>运行状态</h3>
+              <div class="meta-pair num">
+                <span id="appVersionBadge">v0.9.0-beta.1</span>
+              </div>
             </div>
             <div class="diag-strip" id="perfTelemetryBar">
               <div class="diag-values num">
@@ -714,9 +717,14 @@
                 <span class="diag-dot" aria-hidden="true">·</span>
                 <span id="perfProcessBadge">采样中</span>
               </div>
-              <button type="button" class="icon-btn bordered lg" id="copyPerfReport" title="复制运行报告" aria-label="复制运行报告">
-                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-              </button>
+              <div class="diag-actions">
+                <button type="button" class="icon-btn bordered lg" id="openLogsDir" title="打开日志目录" aria-label="打开日志目录">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>
+                </button>
+                <button type="button" class="icon-btn bordered lg" id="copyPerfReport" title="复制运行报告" aria-label="复制运行报告">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                </button>
+              </div>
             </div>
             <span id="desktopSettingsStatus" class="inline-status" role="status"></span>
           </div>
@@ -806,12 +814,14 @@
               </button>
             </div>
 
-            <div class="sec-hd"><h3>连接凭据</h3></div>
-            <div>
+            <details id="cloudAdvancedCreds" class="cloudAdvancedCreds">
+              <summary class="cloudAdvancedSummary">
+                <span>高级设置 · 连接凭据</span>
+                <span id="cloudCredentialBadge" class="badge">未配置</span>
+              </summary>
               <div class="cloudCredBar">
                 <div class="lbl">
                   <span>自定义客户端</span>
-                  <span id="cloudCredentialBadge" class="badge">未配置</span>
                 </div>
                 <div class="right">
                   <label class="h-btn" for="cloudOauthFile">导入 JSON</label>
@@ -834,7 +844,7 @@
                   <button type="button" id="cloudSaveCustomOauth" class="h-btn primary">保存凭据</button>
                 </div>
               </div>
-            </div>
+            </details>
           </div>
         </section>
 

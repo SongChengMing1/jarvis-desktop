@@ -259,6 +259,9 @@ test('Minimalist HUD v3: omits bottom-right toasts, settings telemetry bar, and 
   assert.match(desktopForm, /id="perfFpsBadge"/);
   assert.match(desktopForm, /id="perfProcessBadge"/);
   assert.match(desktopForm, /id="copyPerfReport"/);
+  // Stage 14 version badge and open logs button live quietly in #desktopSettings.
+  assert.match(desktopForm, /id="appVersionBadge"/);
+  assert.match(desktopForm, /id="openLogsDir"/);
   // Stage 13 multi-theme selector lives only in #desktopSettings (dock remains uncluttered) and CSS omits backdrop-filter.
   assert.match(desktopForm, /id="themeModeCards"/);
   assert.match(desktopForm, /data-theme="jarvis"/);

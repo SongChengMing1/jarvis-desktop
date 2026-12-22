@@ -129,6 +129,7 @@ test('HTML, main.ts, and CSS respect 4-tab layout, minimalism, lazy loading, sca
   assert.match(html, /data-section="files"/);
   assert.match(html, /data-section="notes"/);
   assert.match(html, /data-section="vault"/);
+  assert.match(html, /id="cloudAdvancedCreds"/);
   assert.match(html, /id="cloudOauthDrawer"/);
 
   // Verify the Cloud Vault dialog has no bottom inspector bar or technical jargon chrome.

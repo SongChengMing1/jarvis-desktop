@@ -6,6 +6,14 @@ import {
   savePreviewAutostart,
   type AutostartStatus,
 } from './autostart';
+import {
+  createFrontendErrorReporter,
+  defaultDiagnostics,
+  formatVersionBadge,
+  installGlobalErrorHooks,
+  normalizeDiagnostics,
+  type AppDiagnostics,
+} from './diagnostics';
 import { setupTrending } from './trending';
 import { flashSettingsSync, registerSectionReset, setSectionDirty, setupSettings } from './settings';
 import { setupNews } from './news';
@@ -1326,6 +1334,17 @@ interface HudConfig {
   preferences?: Partial<HudPreferences>;
 }
 
+let appDiagnostics: AppDiagnostics = defaultDiagnostics(nativeWindows);
+const reportFrontendDiagnostic = createFrontendErrorReporter(payload => {
+  if (!nativeWindows) return;
+  void invoke('log_frontend_event', {
+    level: payload.level,
+    scope: payload.scope,
+    message: payload.message,
+  }).catch(() => {});
+});
+installGlobalErrorHooks(reportFrontendDiagnostic);
+
 let applyTrendingPreferences: ((prefs: Pick<HudPreferences, 'trendingPeriod' | 'trendingModelId'>) => void) | undefined;
 const hudReady = nativeWindows ? invoke<HudConfig>('load_hud_config').then(config => {
   savedProjects = config.projects;
@@ -1333,8 +1352,17 @@ const hudReady = nativeWindows ? invoke<HudConfig>('load_hud_config').then(confi
   syncProjectOrbit();
   applyHudPreferences(savedPreferences);
   applyTrendingPreferences?.(savedPreferences);
+  return invoke<AppDiagnostics>('get_app_diagnostics').then(raw => {
+    appDiagnostics = normalizeDiagnostics(raw, nativeWindows);
+    const versionBadge = document.getElementById('appVersionBadge');
+    if (versionBadge) versionBadge.textContent = formatVersionBadge(appDiagnostics.version);
+    if (appDiagnostics.configRecoveryBackup) {
+      flashCoreStatus('配置已自动恢复', 'warn');
+    }
+  }).catch(() => {});
 }).catch(error => {
   console.error('无法读取 HUD 配置', error);
+  reportFrontendDiagnostic('error', 'config', String(error));
   flashCoreStatus(typeof error === 'string' ? error : '无法读取配置', 'warn');
 }) : Promise.resolve();
 
@@ -1678,7 +1706,10 @@ function setupDesktopSettings() {
   const perfVisibilityBadge = document.getElementById('perfVisibilityBadge');
   const perfFpsBadge = document.getElementById('perfFpsBadge');
   const perfProcessBadge = document.getElementById('perfProcessBadge');
+  const appVersionBadge = document.getElementById('appVersionBadge');
+  const openLogsDirBtn = document.getElementById('openLogsDir') as HTMLButtonElement | null;
   const copyPerfReportBtn = document.getElementById('copyPerfReport') as HTMLButtonElement | null;
+  if (appVersionBadge) appVersionBadge.textContent = formatVersionBadge(appDiagnostics.version);
   let telemetryTimer: number | undefined;
   let telemetryPending = false;
   let telemetrySeq = 0;
@@ -1732,6 +1763,24 @@ function setupDesktopSettings() {
     }
   };
 
+  if (openLogsDirBtn) {
+    openLogsDirBtn.onclick = async () => {
+      if (!nativeWindows) {
+        statusEl.classList.remove('error');
+        statusEl.textContent = '浏览器预览模式无本地日志目录';
+        return;
+      }
+      try {
+        await invoke('open_logs_dir');
+        flashControl(openLogsDirBtn, 1100);
+        flashSettingsSync('✓ 已打开日志目录');
+      } catch (error) {
+        statusEl.classList.add('error');
+        statusEl.textContent = typeof error === 'string' ? error : '无法打开日志目录';
+      }
+    };
+  }
+
   if (copyPerfReportBtn) {
     copyPerfReportBtn.onclick = async () => {
       const snap = perfTracker.snapshot(currentVisibility, savedPreferences.performanceMode);
@@ -1742,7 +1791,12 @@ function setupDesktopSettings() {
         window.devicePixelRatio || 1,
         nativeWindows,
       );
-      const report = formatPerfReport(snap, latestProcessMetrics, displayText, nativeWindows);
+      const report = formatPerfReport(snap, latestProcessMetrics, displayText, nativeWindows, {
+        version: formatVersionBadge(appDiagnostics.version),
+        theme: savedPreferences.theme === 'ivory' ? '暖米白' : '冰蓝全息',
+        configRecoveryBackup: appDiagnostics.configRecoveryBackup,
+        previousUncleanExit: appDiagnostics.previousUncleanExit,
+      });
       try {
         await navigator.clipboard.writeText(report);
         flashControl(copyPerfReportBtn, 1100);

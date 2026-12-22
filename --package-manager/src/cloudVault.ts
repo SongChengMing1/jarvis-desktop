@@ -74,6 +74,7 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
   const topoVaultState = document.getElementById('cloudTopoVaultState');
   const jumpButtons = Array.from(dialog.querySelectorAll<HTMLButtonElement>('[data-jump-section]'));
 
+  const advancedCreds = document.getElementById('cloudAdvancedCreds') as HTMLDetailsElement | null;
   const credentialBadge = document.getElementById('cloudCredentialBadge');
   const toggleDrawerBtn = document.getElementById('cloudToggleOauthDrawer') as HTMLButtonElement | null;
   const oauthDrawer = document.getElementById('cloudOauthDrawer');
@@ -244,6 +245,16 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
     }
     if (cancelBtn) cancelBtn.disabled = !connecting;
 
+    if (advancedCreds) {
+      if (status.credentialSource === 'unconfigured') {
+        advancedCreds.open = true;
+      } else if (status.credentialSource === 'builtin' && !oauthDrawer?.hidden) {
+        // Keep drawer open if user explicitly opened it.
+      } else if (status.credentialSource === 'builtin') {
+        advancedCreds.open = false;
+      }
+    }
+
     if (status.credentialSource === 'unconfigured' && oauthDrawer) {
       oauthDrawer.hidden = false;
     }
@@ -271,6 +282,7 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
   const handleConnect = async () => {
     if (busy || connecting) return;
     if (status.credentialSource === 'unconfigured') {
+      if (advancedCreds) advancedCreds.open = true;
       if (oauthDrawer) oauthDrawer.hidden = false;
       setNotice('请先导入 credentials.json 或填写 Client ID / Secret。', 'warn');
       return;

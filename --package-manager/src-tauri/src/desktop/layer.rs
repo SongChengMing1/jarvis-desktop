@@ -20,8 +20,8 @@ use winapi::{
             GW_HWNDPREV, GWL_EXSTYLE, GetShellWindow, GetWindow, GetWindowLongW, HWND_BOTTOM,
             HWND_TOP, IsIconic, IsWindowVisible, KillTimer, SPI_SETWORKAREA, SW_SHOWNOACTIVATE,
             SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetTimer,
-            SetWindowPos, ShowWindow, WINDOWPOS, WM_DISPLAYCHANGE, WM_NCDESTROY, WM_SETTINGCHANGE,
-            WM_TIMER, WM_WINDOWPOSCHANGING, WS_EX_TOPMOST,
+            SetWindowPos, ShowWindow, WINDOWPOS, WM_APP, WM_CLOSE, WM_DISPLAYCHANGE, WM_ENDSESSION,
+            WM_NCDESTROY, WM_SETTINGCHANGE, WM_TIMER, WM_WINDOWPOSCHANGING, WS_EX_TOPMOST,
         },
     },
 };
@@ -33,23 +33,30 @@ const PAUSED_LAYER_SKIP_TICKS: u8 = 3;
 const DISPLAY_REFIT_TIMER: usize = 0x4a57;
 const DISPLAY_REFIT_DEBOUNCE_MS: u32 = 120;
 const MINIMIZED_POSITION: i32 = -32000;
+pub(super) const WM_JARVIS_WAKE: UINT = WM_APP + 0x4a;
+
+pub(super) struct LayerCallbacks {
+    pub(super) on_display_change: Box<dyn Fn()>,
+    pub(super) on_session_end: Box<dyn Fn()>,
+    pub(super) on_wake: Box<dyn Fn()>,
+}
 
 struct SubclassState {
     visibility: Arc<AtomicU8>,
     paused_ticks: Cell<u8>,
-    on_display_change: Box<dyn Fn()>,
+    callbacks: LayerCallbacks,
 }
 
 pub(super) fn install(
     hwnd: HWND,
     visibility: Arc<AtomicU8>,
-    on_display_change: Box<dyn Fn()>,
+    callbacks: LayerCallbacks,
 ) -> io::Result<()> {
     // Tauri setup runs on the thread that owns this window.
     let state = Box::into_raw(Box::new(SubclassState {
         visibility,
         paused_ticks: Cell::new(0),
-        on_display_change,
+        callbacks,
     }));
     unsafe {
         if SetWindowSubclass(hwnd, Some(window_proc), SUBCLASS_ID, state as usize) == 0 {
@@ -122,9 +129,28 @@ unsafe extern "system" fn window_proc(
                 KillTimer(hwnd, DISPLAY_REFIT_TIMER);
                 if data != 0 {
                     let state = &*(data as *const SubclassState);
-                    (state.on_display_change)();
+                    (state.callbacks.on_display_change)();
                 }
                 return 0;
+            }
+            msg if msg == WM_JARVIS_WAKE => {
+                if data != 0 {
+                    let state = &*(data as *const SubclassState);
+                    (state.callbacks.on_wake)();
+                }
+                return 0;
+            }
+            WM_ENDSESSION if wparam != 0 => {
+                if data != 0 {
+                    let state = &*(data as *const SubclassState);
+                    (state.callbacks.on_session_end)();
+                }
+            }
+            WM_CLOSE => {
+                if data != 0 {
+                    let state = &*(data as *const SubclassState);
+                    (state.callbacks.on_session_end)();
+                }
             }
             WM_TIMER if wparam == LAYER_TIMER => {
                 // Explorer can reorder its desktop without sending the HUD a message.

@@ -1201,6 +1201,27 @@ body:has(#newsDialog[open]) #news ul { animation-play-state: paused; }
 .cloudTopoCard .arrow { font: 14px var(--mono); color: var(--c); opacity: .65; transition: transform .16s var(--ease), opacity .16s; }
 .cloudTopoCard:hover .arrow { opacity: 1; transform: translate3d(3px, 0, 0); }
 
+.cloudAdvancedCreds {
+  margin-top: 6px;
+}
+.cloudAdvancedSummary {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 9px 14px;
+  border: 1px solid rgba(95, 244, 255, .14);
+  background: rgba(95, 244, 255, .02);
+  color: var(--c2);
+  font: 500 12.5px var(--sans);
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+  transition: border-color .16s var(--ease), color .16s var(--ease);
+}
+.cloudAdvancedSummary::-webkit-details-marker { display: none; }
+.cloudAdvancedSummary:hover { border-color: rgba(95, 244, 255, .32); color: #eefdff; }
+.cloudAdvancedCreds[open] > .cloudAdvancedSummary {
+  border-bottom: 0;
+  color: #eefdff;
+}
 .cloudCredBar {
   display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
   padding: 12px 16px;
@@ -2175,6 +2196,7 @@ body:has(#newsDialog[open]) #news ul { animation-play-state: paused; }
   padding: 10px 4px; font: 12.5px var(--mono); color: var(--c2);
 }
 .diag-values { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.diag-actions { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
 .diag-values .live { color: var(--ok); }
 .diag-values .cost { color: var(--warn); }
 .diag-dot { color: rgba(146, 214, 232, .38); }
@@ -2984,7 +3006,13 @@ html[data-theme="ivory"] .cloudTopoCard:hover { border-color: var(--iv-accent-li
 html[data-theme="ivory"] .cloudTopoCard .ico { border-radius: 11px; border-color: transparent; background: var(--iv-accent-soft); }
 html[data-theme="ivory"] .cloudTopoCard.vault .ico { background: rgba(212, 126, 26, .12); }
 html[data-theme="ivory"] .cloudTopoCard strong { color: var(--c-bright); }
-html[data-theme="ivory"] .cloudCredBar { border-radius: 16px; border-color: var(--line); background: #FFFDF9; }
+html[data-theme="ivory"] .cloudAdvancedSummary {
+  border-radius: 14px; border-color: var(--line); background: #FFFDF9; color: var(--c2);
+}
+html[data-theme="ivory"] .cloudAdvancedSummary:hover,
+html[data-theme="ivory"] .cloudAdvancedCreds[open] > .cloudAdvancedSummary { color: var(--c-bright); }
+html[data-theme="ivory"] .cloudAdvancedCreds[open] > .cloudAdvancedSummary { border-radius: 14px 14px 0 0; }
+html[data-theme="ivory"] .cloudCredBar { border-radius: 0 0 16px 16px; border-color: var(--line); background: #FFFDF9; }
 html[data-theme="ivory"] .cloudCredBar .lbl { color: var(--c-bright); }
 html[data-theme="ivory"] .cloudOauthDrawer {
   border-radius: 0 0 16px 16px; border-color: var(--line); background: var(--iv-surface);
