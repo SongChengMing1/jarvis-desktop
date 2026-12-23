@@ -61,11 +61,12 @@ test('preferences normalize defaults, ignore legacy v1 fields, and preserve tren
   assert.equal(sameTrendingPreferences(base, { ...base, trendingModelId: 'm2' }), false);
 });
 
-test('unified settings navigation enforces inline unsaved banner across 4 streamlined sections', async t => {
+test('unified settings navigation enforces inline unsaved banner across 5 streamlined sections', async t => {
   const sections = [
     ['models', 'aiForm'],
     ['feeds', 'feedSettings'],
     ['trending', 'trendingSettings'],
+    ['cloud', 'cloudConnectPane'],
     ['desktop', 'desktopSettings'],
   ];
   const nodes = {
@@ -114,15 +115,15 @@ test('unified settings navigation enforces inline unsaved banner across 4 stream
   assert.equal(prepared, 1);
   assert.equal(nodes.desktopSettings.hidden, false);
   assert.equal(nodes.trendingSettings.hidden, true);
-  assert.equal(nav[3].attrs['aria-pressed'], 'true');
+  assert.equal(nav[4].attrs['aria-pressed'], 'true');
 
   settings.setSectionDirty('desktop', true);
-  assert.equal(nav[3].dataset.dirty, 'true');
+  assert.equal(nav[4].dataset.dirty, 'true');
 
   // Switching tab while dirty opens inline banner instead of losing changes.
   nav[2].onclick();
   assert.equal(nodes.settingsUnsaved.hidden, false);
-  assert.match(nodes.settingsUnsavedText.textContent, /桌面与窗口/);
+  assert.match(nodes.settingsUnsavedText.textContent, /桌面入口/);
   assert.match(nodes.settingsUnsavedText.textContent, /GitHub 热榜/);
   assert.equal(nodes.desktopSettings.hidden, false);
   assert.equal(nodes.trendingSettings.hidden, true);
@@ -136,7 +137,7 @@ test('unified settings navigation enforces inline unsaved banner across 4 stream
   nav[2].onclick();
   nodes.settingsDiscardChanges.onclick();
   assert.equal(resetDesktop, 1);
-  assert.equal(nav[3].dataset.dirty, 'false');
+  assert.equal(nav[4].dataset.dirty, 'false');
   assert.equal(nodes.desktopSettings.hidden, true);
   assert.equal(nodes.trendingSettings.hidden, false);
 
@@ -200,7 +201,7 @@ test('Trove Warm Ivory single-workbench markup purges removed legacy modules and
   }
 
   // Zero gray helper paragraphs in settings panes and zero backdrop-filter in CSS.
-  for (const id of ['aiForm', 'feedSettings', 'trendingSettings', 'desktopSettings']) {
+  for (const id of ['aiForm', 'feedSettings', 'trendingSettings', 'cloudConnectPane', 'desktopSettings']) {
     const block = html.match(new RegExp(`id="${id}"[\\s\\S]*?(?=</(?:form|section)>)`))?.[0] ?? '';
     assert.ok(block.length > 0, `expected settings pane #${id}`);
     assert.doesNotMatch(block, /<p\b|<small\b/, `#${id} should not contain inline gray helper text`);

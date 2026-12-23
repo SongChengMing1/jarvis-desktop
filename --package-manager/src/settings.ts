@@ -1,13 +1,14 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 
-export type SettingsSection = 'models' | 'feeds' | 'trending' | 'desktop';
+export type SettingsSection = 'models' | 'feeds' | 'trending' | 'cloud' | 'desktop';
 
 const SECTION_LABELS: Record<SettingsSection, string> = {
   models: 'AI 模型',
   feeds: '每日新闻',
   trending: 'GitHub 热榜',
-  desktop: '桌面与窗口',
+  cloud: '云端连接',
+  desktop: '桌面入口',
 };
 
 const dirtySections = new Set<SettingsSection>();

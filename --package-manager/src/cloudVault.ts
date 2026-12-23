@@ -23,6 +23,7 @@ export interface CloudVaultOptions {
   standalone?: boolean;
   getModels?: () => Settings[];
   onOpenAiSettings?: () => void;
+  onOpenCloudSettings?: () => void;
   onStatusChange?: (status: CloudStatus, vaultUnlocked?: boolean) => void;
   onToast?: (message: string, title?: string) => void;
   onClose?: () => void;
@@ -30,6 +31,7 @@ export interface CloudVaultOptions {
 
 export interface CloudVaultController {
   open(section?: CloudSection): void;
+  ensureLoaded(): void;
   onVisibilityChange(visibility: HudVisibility): void;
 }
 
@@ -38,23 +40,15 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
   if (!dialog) {
     return {
       open() {},
+      ensureLoaded() {},
       onVisibilityChange() {},
     };
   }
 
-  const closeBtn = document.getElementById('closeCloudVault') as HTMLButtonElement | null;
   const cloudShell = dialog.querySelector<HTMLElement>('.cloudShell');
-  const headerAccountBtn = document.getElementById('cloudHeaderAccount') as HTMLButtonElement | null;
-  const headerAccountText = document.getElementById('cloudHeaderAccountText');
-
   const navButtons = Array.from(dialog.querySelectorAll<HTMLButtonElement>('#cloudNav button[data-section]'));
-  const railConnDot = document.getElementById('cloudRailConnDot');
-  const railFilesCount = document.getElementById('cloudRailFilesCount');
-  const railNotesCount = document.getElementById('cloudRailNotesCount');
-  const railVaultDot = document.getElementById('cloudRailVaultDot');
 
   const panes: Record<CloudSection, HTMLElement | null> = {
-    connect: document.getElementById('cloudConnectPane'),
     files: document.getElementById('cloudFilesPane'),
     notes: document.getElementById('cloudNotesPane'),
     vault: document.getElementById('cloudSecretsPane'),
@@ -71,11 +65,6 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
   const disconnectBtn = document.getElementById('cloudDisconnectBtn') as HTMLButtonElement | null;
   const authStatusEl = document.getElementById('cloudAuthStatus');
 
-  const topoFilesCount = document.getElementById('cloudTopoFilesCount');
-  const topoNotesCount = document.getElementById('cloudTopoNotesCount');
-  const topoVaultState = document.getElementById('cloudTopoVaultState');
-  const jumpButtons = Array.from(dialog.querySelectorAll<HTMLButtonElement>('[data-jump-section]'));
-
   const advancedCreds = document.getElementById('cloudAdvancedCreds') as HTMLDetailsElement | null;
   const credentialBadge = document.getElementById('cloudCredentialBadge');
   const toggleDrawerBtn = document.getElementById('cloudToggleOauthDrawer') as HTMLButtonElement | null;
@@ -87,7 +76,7 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
   const clearCustomBtn = document.getElementById('cloudClearCustomOauth') as HTMLButtonElement | null;
   const customStatusEl = document.getElementById('cloudCustomOauthStatus');
 
-  let currentSection: CloudSection = 'connect';
+  let currentSection: CloudSection = 'files';
   let status: CloudStatus = defaultCloudStatus(!options.nativeWindows);
   let loaded = false;
   let busy = false;
@@ -116,6 +105,15 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
     customStatusEl.dataset.tone = tone;
   };
 
+  const syncDrawerToggleLabel = () => {
+    if (!toggleDrawerBtn || !oauthDrawer) return;
+    toggleDrawerBtn.textContent = oauthDrawer.hidden ? '手动填写 ▾' : '收起填写 ▴';
+  };
+
+  const openCloudSettings = () => {
+    options.onOpenCloudSettings?.();
+  };
+
   const switchSection = (section: CloudSection) => {
     currentSection = section;
     if (section !== 'notes') cloudShell?.classList.remove('focus-wide');
@@ -132,25 +130,12 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
     }
   };
 
-  const updateCounts = (kind: 'files' | 'notes', count: number | null) => {
-    if (kind === 'files') {
-      const text = count === null ? '' : String(count);
-      if (railFilesCount) railFilesCount.textContent = text;
-      if (topoFilesCount) topoFilesCount.textContent = count === null ? '—' : `${count} 项`;
-    } else {
-      const text = count === null ? '' : String(count);
-      if (railNotesCount) railNotesCount.textContent = text;
-      if (topoNotesCount) topoNotesCount.textContent = count === null ? '—' : `${count} 篇`;
-    }
-  };
-
   const filesController = panes.files
     ? initCloudFiles({
         container: panes.files,
         nativeWindows: options.nativeWindows,
         isConnected: () => status.connected,
-        onNavigateConnect: () => switchSection('connect'),
-        onCountChange: count => updateCounts('files', count),
+        onNavigateConnect: openCloudSettings,
         onToast: options.onToast,
       })
     : null;
@@ -167,7 +152,6 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
             }
           : undefined,
         onToggleFocusWide: () => Boolean(cloudShell?.classList.toggle('focus-wide')),
-        onCountChange: count => updateCounts('notes', count),
         onToast: options.onToast,
       })
     : null;
@@ -177,11 +161,9 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
         container: panes.vault,
         nativeWindows: options.nativeWindows,
         isConnected: () => status.connected,
-        onNavigateConnect: () => switchSection('connect'),
+        onNavigateConnect: openCloudSettings,
         onLockStateChange(unlocked) {
           vaultUnlocked = unlocked;
-          if (railVaultDot) railVaultDot.className = unlocked ? 'nav-dot warn' : 'nav-dot off';
-          if (topoVaultState) topoVaultState.textContent = unlocked ? '已解锁' : '未解锁';
           options.onStatusChange?.(status, vaultUnlocked);
         },
         onToast: options.onToast,
@@ -190,15 +172,6 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
 
   const renderStatus = () => {
     const connected = status.connected;
-    if (headerAccountBtn) headerAccountBtn.classList.toggle('offline', !connected);
-    if (headerAccountText) {
-      headerAccountText.textContent = connected
-        ? (status.accountEmail || 'Google Drive')
-        : '未连接';
-    }
-    if (railConnDot) railConnDot.className = connected ? 'nav-dot ok' : 'nav-dot off';
-    if (railVaultDot) railVaultDot.className = vaultUnlocked ? 'nav-dot warn' : 'nav-dot off';
-    if (topoVaultState) topoVaultState.textContent = vaultUnlocked ? '已解锁' : '未解锁';
 
     if (heroConnected) heroConnected.hidden = !connected || connecting;
     if (heroOffline) heroOffline.hidden = connected || connecting;
@@ -218,9 +191,8 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
       }
     }
 
-    const canConnect = status.credentialSource !== 'unconfigured' && !busy && !connecting;
     if (connectBtn) {
-      connectBtn.disabled = !canConnect;
+      connectBtn.disabled = busy || connecting;
       connectBtn.textContent = status.credentialSource === 'unconfigured'
         ? '请先配置连接凭据'
         : options.nativeWindows
@@ -234,32 +206,19 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
     }
     if (saveCustomBtn) {
       saveCustomBtn.disabled = busy || connecting;
-      setBtnSpin(saveCustomBtn, busyOp === 'save_custom', '保存中…', '保存自定义凭据');
+      setBtnSpin(saveCustomBtn, busyOp === 'save_custom', '保存中…', '保存凭据');
     }
     if (verifyBtn) {
       verifyBtn.disabled = busy || connecting;
-      setBtnSpin(verifyBtn, busyOp === 'verify', '校验中…', '校验空间');
+      setBtnSpin(verifyBtn, busyOp === 'verify', '校验中…', '校验');
     }
     if (disconnectBtn) {
       disconnectBtn.disabled = busy || connecting;
-      setBtnSpin(disconnectBtn, busyOp === 'disconnect', '断开中…', '断开连接');
+      setBtnSpin(disconnectBtn, busyOp === 'disconnect', '断开中…', '断开');
     }
     if (cancelBtn) cancelBtn.disabled = !connecting;
 
-    if (advancedCreds) {
-      if (status.credentialSource === 'unconfigured') {
-        advancedCreds.open = true;
-      } else if (status.credentialSource === 'builtin' && !oauthDrawer?.hidden) {
-        // Keep drawer open if user explicitly opened it.
-      } else if (status.credentialSource === 'builtin') {
-        advancedCreds.open = false;
-      }
-    }
-
-    if (status.credentialSource === 'unconfigured' && oauthDrawer) {
-      oauthDrawer.hidden = false;
-    }
-
+    syncDrawerToggleLabel();
     options.onStatusChange?.(status, vaultUnlocked);
   };
 
@@ -368,7 +327,6 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
         : disconnectPreviewCloudDrive();
       status = next;
       setNotice('已断开连接', 'warn');
-      updateCounts('files', null);
       secretsController?.lockNow();
       filesController?.refresh();
       notesController?.refresh();
@@ -439,24 +397,16 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
       if (sec) switchSection(sec);
     });
   }
-  for (const btn of jumpButtons) {
-    btn.addEventListener('click', () => {
-      const sec = btn.dataset.jumpSection as CloudSection | undefined;
-      if (sec) switchSection(sec);
-    });
-  }
 
-  headerAccountBtn?.addEventListener('click', () => switchSection('connect'));
-  closeBtn?.addEventListener('click', () => {
-    if (options.onClose) options.onClose();
-    else dialog.close();
-  });
   connectBtn?.addEventListener('click', () => void handleConnect());
   cancelBtn?.addEventListener('click', handleCancelAuth);
   verifyBtn?.addEventListener('click', () => void handleVerify());
   disconnectBtn?.addEventListener('click', () => void handleDisconnect());
   toggleDrawerBtn?.addEventListener('click', () => {
-    if (oauthDrawer) oauthDrawer.hidden = !oauthDrawer.hidden;
+    if (oauthDrawer) {
+      oauthDrawer.hidden = !oauthDrawer.hidden;
+      syncDrawerToggleLabel();
+    }
   });
   saveCustomBtn?.addEventListener('click', () => {
     void saveCustomInput({
@@ -505,6 +455,13 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
         if (currentSection === 'files') filesController?.refresh();
         else if (currentSection === 'notes') notesController?.refresh();
         else if (currentSection === 'vault') secretsController?.refresh();
+      }
+    },
+    ensureLoaded() {
+      if (!loaded) {
+        void refreshStatus();
+      } else {
+        renderStatus();
       }
     },
     onVisibilityChange(_visibility: HudVisibility) {

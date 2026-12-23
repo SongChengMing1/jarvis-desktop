@@ -1,4 +1,4 @@
-export type CloudSection = 'connect' | 'files' | 'notes' | 'vault';
+export type CloudSection = 'files' | 'notes' | 'vault';
 
 export type OAuthCredentialSource = 'builtin' | 'custom' | 'unconfigured';
 

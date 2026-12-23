@@ -415,6 +415,16 @@ export function buildVaultAiContext(
   return { existingTags, noteCatalog, neighborNotes };
 }
 
+export function resolveSelectedTargetFolder(
+  nodes: readonly Pick<CloudNoteNode, 'id' | 'parentId' | 'isFolder'>[],
+  selectedNodeId: string | null,
+): string | null {
+  if (!selectedNodeId) return null;
+  const node = nodes.find(n => n.id === selectedNodeId);
+  if (!node) return null;
+  return node.isFolder ? node.id : node.parentId;
+}
+
 export type TabOpenMode = 'preview' | 'pin';
 
 export interface TabBarState {

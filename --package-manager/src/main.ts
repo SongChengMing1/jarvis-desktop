@@ -554,13 +554,14 @@ async function bootNativeMain() {
     settings: document.getElementById('settingsDialog'),
   };
 
-  let cloudControllerPromise: Promise<{ open: (sec?: 'connect' | 'files' | 'notes' | 'vault') => void }> | null = null;
+  let cloudControllerPromise: Promise<{ open: (sec?: 'files' | 'notes' | 'vault') => void; ensureLoaded: () => void }> | null = null;
   const ensureCloud = () => {
     cloudControllerPromise ??= import('./cloudVault').then(({ initCloudVault }) => initCloudVault({
       nativeWindows: true,
       standalone: true,
       getModels: () => chat.getModels(),
       onOpenAiSettings: () => switchTab('settings', 'models'),
+      onOpenCloudSettings: () => switchTab('settings', 'cloud'),
       onStatusChange: status => {
         const dot = document.getElementById('cloudNavDot');
         if (dot) dot.dataset.state = status.connected ? 'connected' : 'disconnected';
@@ -569,6 +570,12 @@ async function bootNativeMain() {
     }));
     return cloudControllerPromise;
   };
+
+  panels.settings?.addEventListener('settings-section-changed', event => {
+    if ((event as CustomEvent<SettingsSection>).detail === 'cloud') {
+      void ensureCloud().then(ctrl => ctrl.ensureLoaded());
+    }
+  });
 
   const switchTab = (tab: WorkbenchTab, section?: SettingsSection) => {
     activeTab = tab;
@@ -885,13 +892,14 @@ async function bootPreviewSimulator() {
     }
   };
 
-  let cloudControllerPromise: Promise<{ open: () => void }> | null = null;
+  let cloudControllerPromise: Promise<{ open: (sec?: 'files' | 'notes' | 'vault') => void; ensureLoaded: () => void }> | null = null;
   const ensureCloud = () => {
     cloudControllerPromise ??= import('./cloudVault').then(({ initCloudVault }) => initCloudVault({
       nativeWindows: false,
       standalone: true,
       getModels: () => chat.getModels(),
       onOpenAiSettings: () => switchTab('settings', 'models'),
+      onOpenCloudSettings: () => switchTab('settings', 'cloud'),
       onStatusChange: status => {
         const dot = document.getElementById('cloudNavDot');
         if (dot) dot.dataset.state = status.connected ? 'connected' : 'disconnected';
@@ -900,6 +908,12 @@ async function bootPreviewSimulator() {
     }));
     return cloudControllerPromise;
   };
+
+  panels.settings?.addEventListener('settings-section-changed', event => {
+    if ((event as CustomEvent<SettingsSection>).detail === 'cloud') {
+      void ensureCloud().then(ctrl => ctrl.ensureLoaded());
+    }
+  });
 
   const switchTab = (tab: WorkbenchTab, section?: SettingsSection) => {
     activeTab = tab;

@@ -18,6 +18,7 @@ import {
   buildVaultIndex,
   noteTitleFromName,
   parseFrontmatter,
+  resolveSelectedTargetFolder,
   resolveTabOpen,
   rewriteWikilinksOnRename,
   searchVault,
@@ -266,7 +267,18 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
   let history: string[] = [];
   let histIdx = -1;
 
+  let selectedNodeId: string | null = null;
   let selectedFolderId: string | null = null;
+  const setSelectedNode = (nodeId: string | null) => {
+    selectedNodeId = nodeId;
+    selectedFolderId = resolveSelectedTargetFolder(nodes, nodeId);
+  };
+  const syncSelectionWithNodes = () => {
+    if (selectedNodeId && !nodes.some(n => n.id === selectedNodeId)) {
+      selectedNodeId = null;
+    }
+    selectedFolderId = resolveSelectedTargetFolder(nodes, selectedNodeId);
+  };
   let collapsedDirs = new Set<string>(Array.isArray(savedUi.collapsedDirs) ? savedUi.collapsedDirs : []);
   let railCollapsed = Boolean(savedUi.railCollapsed);
   const DEFAULT_RAIL_WIDTH = 224;
@@ -1444,8 +1456,10 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
           if (node.isFolder && !isCollapsed) row.classList.add('is-open');
           if (depth === 0 && !node.isFolder) row.classList.add('is-root-note');
           row.dataset.nodeId = node.id;
-          if (node.isFolder && selectedFolderId === node.id) row.classList.add('selected-dir');
-          if (!node.isFolder && activeNote?.id === node.id) row.classList.add('active');
+          const isSelected = selectedNodeId === node.id;
+          if (isSelected) row.classList.add('is-selected');
+          if (node.isFolder && isSelected) row.classList.add('selected-dir');
+          if (!node.isFolder && isSelected) row.classList.add('active');
 
           const main = document.createElement('div');
           main.className = 'cnTreeMain';
@@ -1486,12 +1500,15 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
               if (mode === 'pin') return;
               if (collapsedDirs.has(node.id)) collapsedDirs.delete(node.id);
               else collapsedDirs.add(node.id);
-              selectedFolderId = selectedFolderId === node.id ? null : node.id;
+              setSelectedNode(node.id);
               persistUi();
               renderRail();
             } else if (mode === 'pin' && activeNote?.id === node.id) {
+              setSelectedNode(node.id);
               pinTab(node.id);
+              renderRail();
             } else {
+              setSelectedNode(node.id);
               void openNote(node, true, '', mode);
             }
           };
@@ -2281,6 +2298,7 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
         Object.assign(contentsMap, store.contents);
       }
       rebuildIndex();
+      syncSelectionWithNodes();
 
       if (activeNote) {
         const fresh = nodes.find(n => n.id === activeNote?.id);
@@ -2343,6 +2361,7 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
         activeConflictRemote = null;
       }
       contentsMap[activeNote.id] = content;
+      setSelectedNode(activeNote.id);
       const nextTabState = resolveTabOpen({ openTabs, previewTabId }, activeNote.id, mode);
       openTabs = nextTabState.openTabs;
       previewTabId = nextTabState.previewTabId;
@@ -2634,6 +2653,7 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
     } finally {
       busyNodeId = null;
       busyNodeAction = null;
+      syncSelectionWithNodes();
       renderAll();
     }
   };
@@ -2642,16 +2662,21 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
     const clean = name.trim().replace(/\.md$/i, '');
     if (!clean) return;
     const initial = initialContent ?? `---\ntags: []\n---\n\n`;
+    const targetParentId = resolveSelectedTargetFolder(nodes, selectedNodeId);
     try {
       if (nativeWindows) {
         const created = await invoke<CloudNoteNode>('cloud_notes_save_local', {
           noteId: null,
           name: clean,
-          parentId: selectedFolderId,
+          parentId: targetParentId,
           content: initial,
         });
         nodes.push(created);
         contentsMap[created.id] = initial;
+        if (targetParentId) {
+          collapsedDirs.delete(targetParentId);
+          persistUi();
+        }
         await openNote(created);
       } else {
         const store = loadPreviewNotes();
@@ -2660,7 +2685,7 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
           id,
           remoteId: null,
           name: `${clean}.md`,
-          parentId: selectedFolderId,
+          parentId: targetParentId,
           isFolder: false,
           syncState: 'offline_draft',
           remoteModifiedTime: null,
@@ -2672,6 +2697,10 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
         savePreviewNotes(store);
         nodes = store.nodes;
         contentsMap[id] = initial;
+        if (targetParentId) {
+          collapsedDirs.delete(targetParentId);
+          persistUi();
+        }
         await openNote(created);
       }
       if (!initialContent && viewMode === 'preview') setViewMode('edit');
@@ -2685,13 +2714,16 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
     if (!clean || creatingFolder) return;
     creatingFolder = true;
     renderRailBusyChrome();
+    const targetParentId = resolveSelectedTargetFolder(nodes, selectedNodeId);
     try {
+      let createdDirId: string | null = null;
       if (nativeWindows) {
         const dir = await invoke<CloudNoteNode>('cloud_notes_create_folder', {
-          parentId: selectedFolderId,
+          parentId: targetParentId,
           name: clean,
         });
         nodes.push(dir);
+        createdDirId = dir.id;
       } else {
         const store = loadPreviewNotes();
         const id = `pn-dir-${Date.now()}`;
@@ -2699,7 +2731,7 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
           id,
           remoteId: isConnected() ? id : null,
           name: clean,
-          parentId: selectedFolderId,
+          parentId: targetParentId,
           isFolder: true,
           syncState: isConnected() ? 'synced' : 'offline_draft',
           remoteModifiedTime: isConnected() ? new Date().toISOString() : null,
@@ -2708,7 +2740,13 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
         });
         savePreviewNotes(store);
         nodes = store.nodes;
+        createdDirId = id;
       }
+      if (targetParentId) {
+        collapsedDirs.delete(targetParentId);
+        persistUi();
+      }
+      if (createdDirId) setSelectedNode(createdDirId);
     } catch (err) {
       onToast?.(String(err), '笔记本');
     } finally {
@@ -2723,17 +2761,22 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
       previewMdInput.click();
       return;
     }
+    const targetParentId = resolveSelectedTargetFolder(nodes, selectedNodeId);
     uploadingLabel = '正在上传文档…';
     renderRailBusyChrome();
     try {
       const uploaded = await invoke<CloudNoteNode[]>('cloud_notes_upload_md_files', {
-        parentId: selectedFolderId,
+        parentId: targetParentId,
       });
       if (!uploaded.length) return;
       for (const node of uploaded) {
         const idx = nodes.findIndex(n => n.id === node.id);
         if (idx >= 0) nodes[idx] = node;
         else nodes.push(node);
+      }
+      if (targetParentId) {
+        collapsedDirs.delete(targetParentId);
+        persistUi();
       }
       await openNote(uploaded[0]);
       onToast?.(`已导入 ${uploaded.length} 篇 Markdown 笔记`, '笔记本');
@@ -2751,11 +2794,12 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
       previewFolderInput.click();
       return;
     }
+    const targetParentId = resolveSelectedTargetFolder(nodes, selectedNodeId);
     uploadingLabel = '正在上传文件夹…';
     renderRailBusyChrome();
     try {
       const uploaded = await invoke<CloudNoteNode[]>('cloud_notes_upload_folder', {
-        parentId: selectedFolderId,
+        parentId: targetParentId,
       });
       if (!uploaded.length) return;
       for (const node of uploaded) {
@@ -2765,13 +2809,13 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
       }
       const folders = uploaded.filter(n => n.isFolder);
       const notes = uploaded.filter(n => !n.isFolder);
-      if (folders[0]) {
-        collapsedDirs.delete(folders[0].id);
-        persistUi();
-      }
+      if (targetParentId) collapsedDirs.delete(targetParentId);
+      if (folders[0]) collapsedDirs.delete(folders[0].id);
+      if (targetParentId || folders[0]) persistUi();
       if (notes[0]) {
         await openNote(notes[0]);
       } else {
+        if (folders[0]) setSelectedNode(folders[0].id);
         renderAll();
       }
       void hydrateNativeCacheIndex();
@@ -2793,6 +2837,7 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
   const handleImportFolderFiles = async (files: FileList) => {
     const all = Array.from(files);
     if (!all.length || uploadingLabel) return;
+    const targetParentId = resolveSelectedTargetFolder(nodes, selectedNodeId);
     uploadingLabel = '正在上传文件夹…';
     renderRailBusyChrome();
     try {
@@ -2807,7 +2852,7 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
       let rootFolderId: string | null = null;
 
       const ensureFolder = (segments: string[]): string | null => {
-        let parentId = selectedFolderId;
+        let parentId = targetParentId;
         let pathKey = '';
         for (const seg of segments) {
           if (!seg || seg.startsWith('.') || seg.toLowerCase() === 'node_modules') return null;
@@ -2881,12 +2926,14 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
       }
       savePreviewNotes(store);
       nodes = store.nodes;
-      if (rootFolderId) {
-        collapsedDirs.delete(rootFolderId);
-        persistUi();
-      }
+      if (targetParentId) collapsedDirs.delete(targetParentId);
+      if (rootFolderId) collapsedDirs.delete(rootFolderId);
+      if (targetParentId || rootFolderId) persistUi();
       if (firstNote) await openNote(firstNote);
-      else renderAll();
+      else {
+        if (rootFolderId) setSelectedNode(rootFolderId);
+        renderAll();
+      }
       onToast?.(
         noteCount
           ? `已导入「${rootFolderName || '文件夹'}」（${folderCount} 个目录，${noteCount} 篇笔记）`
@@ -2902,6 +2949,7 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
   const handleImportFiles = async (files: FileList) => {
     const list = Array.from(files).filter(f => /\.(md|markdown)$/i.test(f.name) || f.type === 'text/markdown');
     if (!list.length || uploadingLabel) return;
+    const targetParentId = resolveSelectedTargetFolder(nodes, selectedNodeId);
     uploadingLabel = '正在导入笔记…';
     renderRailBusyChrome();
     try {
@@ -2912,7 +2960,7 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
           const created = await invoke<CloudNoteNode>('cloud_notes_save_local', {
             noteId: null,
             name: file.name,
-            parentId: selectedFolderId,
+            parentId: targetParentId,
             content,
           });
           nodes.push(created);
@@ -2926,7 +2974,7 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
             id,
             remoteId: isConnected() ? id : null,
             name: safeName,
-            parentId: selectedFolderId,
+            parentId: targetParentId,
             isFolder: false,
             syncState: isConnected() ? 'synced' : 'offline_draft',
             remoteModifiedTime: isConnected() ? new Date().toISOString() : null,
@@ -2940,6 +2988,10 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
           contentsMap[id] = content;
           first ??= node;
         }
+      }
+      if (targetParentId) {
+        collapsedDirs.delete(targetParentId);
+        persistUi();
       }
       if (first) await openNote(first);
       onToast?.(`已导入 ${list.length} 篇 Markdown 笔记`, '笔记本');
@@ -2980,6 +3032,8 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
       for (const id of idsToRemove) delete contentsMap[id];
       openTabs = openTabs.filter(id => !idsToRemove.has(id));
       if (previewTabId && idsToRemove.has(previewTabId)) previewTabId = null;
+      if (selectedNodeId && idsToRemove.has(selectedNodeId)) setSelectedNode(null);
+      else syncSelectionWithNodes();
       busyNodeId = null;
       busyNodeAction = null;
       if (activeNote && idsToRemove.has(activeNote.id)) {
@@ -3363,6 +3417,16 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
   });
   newDirBtn.addEventListener('click', () => {
     promptInline('输入目录名称', '', '新建', name => void handleCreateFolder(name));
+  });
+
+  railBody.addEventListener('click', e => {
+    if (suppressNextTreeClick || railMode !== 'tree') return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('.cnTreeRow')) return;
+    if (selectedNodeId !== null || selectedFolderId !== null) {
+      setSelectedNode(null);
+      renderRail();
+    }
   });
 
   railBody.addEventListener('dragover', e => {

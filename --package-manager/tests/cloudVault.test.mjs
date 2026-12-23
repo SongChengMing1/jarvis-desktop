@@ -120,28 +120,45 @@ test('preview storage simulates custom OAuth, connect, disconnect, and clear', (
   assert.equal(formatCloudDockState(disconnected).state, 'disconnected');
 });
 
-test('HTML, main.ts, and CSS respect single-workbench rail tab, 4-tab layout, minimalism, lazy loading, and zero backdrop-filter rules', () => {
+test('HTML, main.ts, and CSS respect single-workbench rail tab, 3-tab Cloud Vault, Settings cloud connect, minimalism, lazy loading, and zero backdrop-filter rules', () => {
   const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
   assert.doesNotMatch(html, /id="openCloudVault"/);
   assert.match(html, /data-tab="cloud"/);
   assert.match(html, /id="cloudNavDot"/);
   assert.match(html, /id="cloudVaultDialog"/);
-  assert.match(html, /data-section="connect"/);
   assert.match(html, /data-section="files"/);
   assert.match(html, /data-section="notes"/);
   assert.match(html, /data-section="vault"/);
+  assert.match(html, /data-section="cloud"[^>]*aria-controls="cloudConnectPane"/);
   assert.match(html, /id="cloudAdvancedCreds"/);
   assert.match(html, /id="cloudOauthDrawer"/);
 
-  // Verify the Cloud Vault panel has no bottom inspector bar or technical jargon chrome.
+  // Verify the Cloud Vault dialog has no top email bar, no connect sub-tab, no numeric prefixes, no count pills/dots, and no jargon chrome.
   const dialogStart = html.indexOf('id="cloudVaultDialog"');
   const dialogEnd = html.indexOf('</dialog>', dialogStart);
   const dialogHtml = html.slice(dialogStart, dialogEnd);
+  assert.doesNotMatch(dialogHtml, /cloudHeaderAccount|wb-subbar|data-section="connect"|nav-idx|nav-pill|nav-dot|cloudRail/);
   assert.doesNotMatch(dialogHtml, /cloudInspector|TELEMETRY|drive\.file|DPAPI|Argon2id|AES-256-GCM/);
+
+  // Verify Cloud Connection moved into Settings and advanced credentials default closed.
+  const settingsStart = html.indexOf('id="settingsDialog"');
+  const settingsEnd = html.indexOf('</dialog>', settingsStart);
+  const settingsHtml = html.slice(settingsStart, settingsEnd);
+  assert.match(settingsHtml, /id="cloudConnectPane"/);
+  assert.doesNotMatch(settingsHtml, /nav-idx/);
+  assert.doesNotMatch(settingsHtml, /<details[^>]*id="cloudAdvancedCreds"[^>]*\bopen\b/);
+  assert.match(settingsHtml, /id="cloudOauthDrawer"[^>]*\bhidden\b/);
 
   const mainTs = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
   assert.doesNotMatch(mainTs, /^import .*cloudVault/m);
   assert.match(mainTs, /import\('\.\/cloudVault'\)/);
+
+  const cloudVaultTs = readFileSync(new URL('../src/cloudVault.ts', import.meta.url), 'utf8');
+  const renderStatusStart = cloudVaultTs.indexOf('const renderStatus = () => {');
+  const renderStatusEnd = cloudVaultTs.indexOf('const refreshStatus =', renderStatusStart);
+  assert.ok(renderStatusStart >= 0 && renderStatusEnd > renderStatusStart);
+  const renderStatusBlock = cloudVaultTs.slice(renderStatusStart, renderStatusEnd);
+  assert.doesNotMatch(renderStatusBlock, /advancedCreds\.open\s*=\s*true|oauthDrawer\.hidden\s*=\s*false/);
 
   const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
   const workbenchCss = readFileSync(new URL('../src/workbench.css', import.meta.url), 'utf8');

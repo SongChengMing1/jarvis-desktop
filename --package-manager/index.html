@@ -315,124 +315,31 @@
         </dialog>
 
         <!-- VIEW 4: CLOUD VAULT -->
-        <dialog class="hudDialog wb-panel" id="cloudVaultDialog" data-panel="cloud" aria-labelledby="cloudVaultTitle" hidden>
-          <header class="wb-subbar">
-            <h2 id="cloudVaultTitle" class="sr-only"><span class="beacon"></span>云匣</h2>
-            <button type="button" id="cloudHeaderAccount" class="cloudHdAccount offline" title="前往云端连接">
-              <i class="dot" aria-hidden="true"></i>
-              <span id="cloudHeaderAccountText">未连接</span>
-            </button>
-            <button type="button" id="closeCloudVault" hidden aria-hidden="true"></button>
-          </header>
+        <dialog class="hudDialog wb-panel" id="cloudVaultDialog" data-panel="cloud" aria-label="云匣" hidden>
           <div class="cloudShell">
             <nav id="cloudNav" aria-label="云匣子模块">
-              <button type="button" data-section="connect" aria-controls="cloudConnectPane" aria-pressed="true">
-                <span class="nav-idx">01</span><span>云端连接</span><i class="nav-dot off" id="cloudRailConnDot" aria-hidden="true"></i>
+              <button type="button" data-section="files" aria-controls="cloudFilesPane" aria-pressed="true" title="云端文件">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>
+                <span>云端文件</span>
               </button>
-              <button type="button" data-section="files" aria-controls="cloudFilesPane" aria-pressed="false">
-                <span class="nav-idx">02</span><span>云端文件</span><span class="nav-pill num" id="cloudRailFilesCount"></span>
+              <button type="button" data-section="notes" aria-controls="cloudNotesPane" aria-pressed="false" title="笔记本">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20"/><path d="M8 7h6"/><path d="M8 11h4"/></svg>
+                <span>笔记本</span>
               </button>
-              <button type="button" data-section="notes" aria-controls="cloudNotesPane" aria-pressed="false">
-                <span class="nav-idx">03</span><span>笔记本</span><span class="nav-pill num" id="cloudRailNotesCount"></span>
-              </button>
-              <button type="button" data-section="vault" aria-controls="cloudSecretsPane" aria-pressed="false">
-                <span class="nav-idx">04</span><span>密码本</span><i class="nav-dot off" id="cloudRailVaultDot" aria-hidden="true"></i>
+              <button type="button" data-section="vault" aria-controls="cloudSecretsPane" aria-pressed="false" title="密码本">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+                <span>密码本</span>
               </button>
             </nav>
             <div id="cloudMain">
-              <section id="cloudConnectPane" class="cloudView">
-                <div class="cloudConnPage">
-                  <div class="sec-hd"><h3>Google Drive</h3></div>
-
-                  <div id="cloudHeroConnected" class="cloudConnHero" hidden>
-                    <div class="cloudConnId">
-                      <div class="cloudConnAvatar">G</div>
-                      <h4 id="cloudAccountEmail">Google Drive</h4>
-                    </div>
-                    <div class="cloudConnActs">
-                      <button type="button" id="cloudVerifyBtn" class="h-btn">校验</button>
-                      <button type="button" id="cloudDisconnectBtn" class="h-btn danger">断开</button>
-                    </div>
-                  </div>
-
-                  <div id="cloudHeroOffline" class="cloudConnHero offline">
-                    <div class="cloudConnId">
-                      <div class="cloudConnAvatar">◈</div>
-                      <h4>尚未连接 Google Drive</h4>
-                    </div>
-                    <div class="cloudConnActs">
-                      <button type="button" id="cloudConnectBtn" class="h-btn primary">连接 Google Drive</button>
-                    </div>
-                  </div>
-
-                  <div id="cloudHeroConnecting" class="cloudConnHero offline" hidden>
-                    <div class="cloudConnId">
-                      <div class="cloudConnAvatar"><svg class="cvSpinner" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3.2-6.9"/></svg></div>
-                      <h4>正在等待浏览器完成授权…</h4>
-                    </div>
-                    <div class="cloudConnActs">
-                      <button type="button" id="cloudCancelAuthBtn" class="h-btn danger">取消</button>
-                    </div>
-                  </div>
-
-                  <p id="cloudAuthStatus" class="cloudInlineStatus" role="status"></p>
-
-                  <div class="sec-hd"><h3>云端空间</h3></div>
-                  <div class="cloudTopoGrid">
-                    <button type="button" class="cloudTopoCard" data-jump-section="files">
-                      <div class="top"><span class="ico">▤</span><span class="count num" id="cloudTopoFilesCount">—</span></div>
-                      <div class="foot"><strong>云端文件</strong><span class="arrow">→</span></div>
-                    </button>
-                    <button type="button" class="cloudTopoCard" data-jump-section="notes">
-                      <div class="top"><span class="ico">✎</span><span class="count num" id="cloudTopoNotesCount">—</span></div>
-                      <div class="foot"><strong>笔记本</strong><span class="arrow">→</span></div>
-                    </button>
-                    <button type="button" class="cloudTopoCard vault" data-jump-section="vault">
-                      <div class="top"><span class="ico">◈</span><span class="count" id="cloudTopoVaultState">未解锁</span></div>
-                      <div class="foot"><strong>密码本</strong><span class="arrow">→</span></div>
-                    </button>
-                  </div>
-
-                  <details id="cloudAdvancedCreds" class="cloudAdvancedCreds">
-                    <summary class="cloudAdvancedSummary">
-                      <span>高级设置 · 连接凭据</span>
-                      <span id="cloudCredentialBadge" class="badge">未配置</span>
-                    </summary>
-                    <div class="cloudCredBar">
-                      <div class="lbl"><span>自定义客户端</span></div>
-                      <div class="right">
-                        <label class="h-btn" for="cloudOauthFile">导入 JSON</label>
-                        <input id="cloudOauthFile" type="file" accept=".json,application/json" hidden>
-                        <button type="button" id="cloudToggleOauthDrawer" class="h-btn">手动填写 ▾</button>
-                      </div>
-                    </div>
-                    <div id="cloudOauthDrawer" class="cloudOauthDrawer" hidden>
-                      <label class="field">
-                        <span class="fl">Client ID</span>
-                        <input id="cloudClientId" class="hud-input" placeholder="xxx.apps.googleusercontent.com" spellcheck="false" autocomplete="off">
-                      </label>
-                      <label class="field">
-                        <span class="fl">Client Secret</span>
-                        <input id="cloudClientSecret" class="hud-input" type="password" placeholder="GOCSPX-..." spellcheck="false" autocomplete="new-password">
-                      </label>
-                      <div class="cloudOauthDrawerFoot">
-                        <span id="cloudCustomOauthStatus" class="cloudInlineStatus" role="status"></span>
-                        <button type="button" id="cloudClearCustomOauth" class="h-btn danger" hidden>恢复默认</button>
-                        <button type="button" id="cloudSaveCustomOauth" class="h-btn primary">保存凭据</button>
-                      </div>
-                    </div>
-                  </details>
-                </div>
-              </section>
-
-              <section id="cloudFilesPane" class="cloudView" hidden></section>
+              <section id="cloudFilesPane" class="cloudView"></section>
               <section id="cloudNotesPane" class="cloudView" hidden></section>
               <section id="cloudSecretsPane" class="cloudView" hidden></section>
             </div>
           </div>
         </dialog>
 
-        <!-- VIEW 5: SETTINGS (4 SECTIONS) -->
+        <!-- VIEW 5: SETTINGS (5 SECTIONS) -->
         <dialog class="hudDialog wb-panel" id="settingsDialog" data-panel="settings" aria-labelledby="settingsTitle" hidden>
           <header class="wb-subbar">
             <h2 id="settingsTitle" class="sr-only"><span class="beacon"></span>设置</h2>
@@ -441,10 +348,26 @@
           </header>
           <div class="settingsShell">
             <nav id="settingsNav" aria-label="设置分类">
-              <button type="button" data-section="models" aria-controls="aiForm" aria-pressed="true"><span class="nav-idx">01</span><span>AI 模型</span></button>
-              <button type="button" data-section="feeds" aria-controls="feedSettings" aria-pressed="false"><span class="nav-idx">02</span><span>每日新闻</span></button>
-              <button type="button" data-section="trending" aria-controls="trendingSettings" aria-pressed="false"><span class="nav-idx">03</span><span>GitHub 热榜</span></button>
-              <button type="button" data-section="desktop" aria-controls="desktopSettings" aria-pressed="false"><span class="nav-idx">04</span><span>快捷入口与桌面</span></button>
+              <button type="button" data-section="models" aria-controls="aiForm" aria-pressed="true" title="AI 模型">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/></svg>
+                <span>AI 模型</span>
+              </button>
+              <button type="button" data-section="feeds" aria-controls="feedSettings" aria-pressed="false" title="每日新闻">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 22h16a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v16a2 2 0 0 1-2 2Zm0 0a2 2 0 0 1-2-2v-9c0-1.1.9-2 2-2h2"/><path d="M10 6h8M10 10h8M10 14h4"/></svg>
+                <span>每日新闻</span>
+              </button>
+              <button type="button" data-section="trending" aria-controls="trendingSettings" aria-pressed="false" title="GitHub 热榜">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg>
+                <span>热榜</span>
+              </button>
+              <button type="button" data-section="cloud" aria-controls="cloudConnectPane" aria-pressed="false" title="云端连接">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>
+                <span>云端连接</span>
+              </button>
+              <button type="button" data-section="desktop" aria-controls="desktopSettings" aria-pressed="false" title="快捷入口与桌面">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="18" x2="12" y2="21"/></svg>
+                <span>桌面入口</span>
+              </button>
             </nav>
             <div id="settingsMain">
               <div id="settingsUnsaved" role="alert" hidden>
@@ -455,7 +378,7 @@
                 </div>
               </div>
 
-              <!-- 01 AI 模型 -->
+              <!-- AI 模型 -->
               <form id="aiForm" autocomplete="off">
                 <fieldset id="aiFields">
                   <div class="sec-hd"><h3>模型配置</h3></div>
@@ -560,7 +483,77 @@
                 <button type="submit" id="saveTrendingSettings" hidden>保存趋势设置</button>
               </form>
 
-              <!-- 04 快捷入口与桌面 -->
+              <!-- 云端连接 -->
+              <section id="cloudConnectPane" hidden>
+                <div class="settingsBody cloudConnPage">
+                  <div class="sec-hd"><h3>Google Drive</h3></div>
+
+                  <div id="cloudHeroConnected" class="cloudConnHero" hidden>
+                    <div class="cloudConnId">
+                      <div class="cloudConnAvatar">G</div>
+                      <h4 id="cloudAccountEmail">Google Drive</h4>
+                    </div>
+                    <div class="cloudConnActs">
+                      <button type="button" id="cloudVerifyBtn" class="h-btn">校验</button>
+                      <button type="button" id="cloudDisconnectBtn" class="h-btn danger">断开</button>
+                    </div>
+                  </div>
+
+                  <div id="cloudHeroOffline" class="cloudConnHero offline">
+                    <div class="cloudConnId">
+                      <div class="cloudConnAvatar">◈</div>
+                      <h4>尚未连接 Google Drive</h4>
+                    </div>
+                    <div class="cloudConnActs">
+                      <button type="button" id="cloudConnectBtn" class="h-btn primary">连接 Google Drive</button>
+                    </div>
+                  </div>
+
+                  <div id="cloudHeroConnecting" class="cloudConnHero offline" hidden>
+                    <div class="cloudConnId">
+                      <div class="cloudConnAvatar"><svg class="cvSpinner" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3.2-6.9"/></svg></div>
+                      <h4>正在等待浏览器完成授权…</h4>
+                    </div>
+                    <div class="cloudConnActs">
+                      <button type="button" id="cloudCancelAuthBtn" class="h-btn danger">取消</button>
+                    </div>
+                  </div>
+
+                  <div id="cloudAuthStatus" class="cloudInlineStatus" role="status"></div>
+
+                  <details id="cloudAdvancedCreds" class="cloudAdvancedCreds">
+                    <summary class="cloudAdvancedSummary">
+                      <span>高级设置 · 连接凭据</span>
+                      <span id="cloudCredentialBadge" class="badge">未配置</span>
+                    </summary>
+                    <div class="cloudCredBar">
+                      <div class="lbl"><span>自定义客户端</span></div>
+                      <div class="right">
+                        <label class="h-btn" for="cloudOauthFile">导入 JSON</label>
+                        <input id="cloudOauthFile" type="file" accept=".json,application/json" hidden>
+                        <button type="button" id="cloudToggleOauthDrawer" class="h-btn">手动填写 ▾</button>
+                      </div>
+                    </div>
+                    <div id="cloudOauthDrawer" class="cloudOauthDrawer" hidden>
+                      <label class="field">
+                        <span class="fl">Client ID</span>
+                        <input id="cloudClientId" class="hud-input" placeholder="xxx.apps.googleusercontent.com" spellcheck="false" autocomplete="off">
+                      </label>
+                      <label class="field">
+                        <span class="fl">Client Secret</span>
+                        <input id="cloudClientSecret" class="hud-input" type="password" placeholder="GOCSPX-..." spellcheck="false" autocomplete="new-password">
+                      </label>
+                      <div class="cloudOauthDrawerFoot">
+                        <span id="cloudCustomOauthStatus" class="cloudInlineStatus" role="status"></span>
+                        <button type="button" id="cloudClearCustomOauth" class="h-btn danger" hidden>恢复默认</button>
+                        <button type="button" id="cloudSaveCustomOauth" class="h-btn primary">保存凭据</button>
+                      </div>
+                    </div>
+                  </details>
+                </div>
+              </section>
+
+              <!-- 快捷入口与桌面 -->
               <form id="desktopSettings" autocomplete="off" hidden>
                 <div class="settingsBody">
                   <div class="sec-hd"><h3>快捷唤出与入口</h3></div>

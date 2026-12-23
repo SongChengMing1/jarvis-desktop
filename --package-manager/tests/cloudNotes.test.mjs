@@ -9,6 +9,7 @@ import {
   extractWikilinks,
   noteTitleFromName,
   parseFrontmatter,
+  resolveSelectedTargetFolder,
   resolveTabOpen,
   rewriteWikilinksOnRename,
   searchVault,
@@ -215,4 +216,18 @@ test('resolveTabOpen implements VS Code preview tab replacement and double-click
   // Single-clicking pinned n2 does not unpin it or erase n4
   st = resolveTabOpen(st, 'n2', 'preview');
   assert.deepEqual(st, { openTabs: ['n2', 'n4'], previewTabId: 'n4' });
+});
+
+test('resolveSelectedTargetFolder targets highlighted folder, file parent folder, or root on blank click', () => {
+  const { nodes } = sampleVault();
+  // Folder highlighted -> target that folder
+  assert.equal(resolveSelectedTargetFolder(nodes, 'd1'), 'd1');
+  // File inside folder highlighted -> target its parent folder
+  assert.equal(resolveSelectedTargetFolder(nodes, 'n1'), 'd1');
+  // Root-level file highlighted -> target root (null)
+  assert.equal(resolveSelectedTargetFolder(nodes, 'n3'), null);
+  // Blank click (no selected node) -> target root (null)
+  assert.equal(resolveSelectedTargetFolder(nodes, null), null);
+  // Deleted/missing node -> safely fall back to root (null)
+  assert.equal(resolveSelectedTargetFolder(nodes, 'missing-id'), null);
 });
