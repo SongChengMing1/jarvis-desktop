@@ -101,13 +101,36 @@ const svgExample = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 240
   </g>
 </svg>`;
 
-export function setupChat(native: boolean, thinking: (busy: boolean) => void, toast: (message: string) => void) {
+export interface ReplyStreamPayload {
+  model: string;
+  text: string;
+  complete: boolean;
+  busy: boolean;
+}
+
+export interface ChatHostOptions {
+  standaloneHistory?: boolean;
+  standaloneSettings?: boolean;
+  onDockLayoutChange?: () => void;
+  onToggleModelMenu?: () => void;
+  onReplyUpdate?: (payload: ReplyStreamPayload) => void;
+  onReplyClose?: () => void;
+  onOpenHistory?: () => void;
+  onCloseHistory?: () => void;
+  onOpenSettings?: () => void;
+}
+
+const ACTIVE_CHAT_KEY = 'jarvis.activeChatId';
+
+export function setupChat(
+  native: boolean,
+  thinking: (busy: boolean) => void,
+  toast: (message: string) => void,
+  hostOptions: ChatHostOptions = {},
+) {
   const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
   const input = el<HTMLInputElement>('cmdIn');
   const dialog = el<HTMLDialogElement>('settingsDialog');
-  const editor = el<HTMLDialogElement>('questionDialog');
-  const draft = el<HTMLTextAreaElement>('questionDraft');
-  const confirmQuestion = el<HTMLButtonElement>('questionSend');
   const fields = el<HTMLFieldSetElement>('aiFields');
   const form = el<HTMLFormElement>('aiForm');
   const profiles = el<HTMLSelectElement>('aiProfiles');
@@ -142,9 +165,17 @@ export function setupChat(native: boolean, thinking: (busy: boolean) => void, to
   let current: Conversation;
   let active = 0;
   let ready = false;
-  let panelOpen = false;
+  let panelOpen = Boolean(hostOptions.standaloneHistory);
   let historyPopOpen = false;
   let configuring = false;
+
+  const notifyDockLayout = () => hostOptions.onDockLayoutChange?.();
+  const broadcastChatSync = (activeId: string) => {
+    try { localStorage.setItem(ACTIVE_CHAT_KEY, activeId); } catch {}
+    if (native) {
+      void invoke('broadcast_event', { event: 'jarvis:chat-updated', payload: { activeId } }).catch(() => {});
+    }
+  };
 
   function feedback(message: string, error = false) {
     status.textContent = message;
@@ -207,7 +238,7 @@ export function setupChat(native: boolean, thinking: (busy: boolean) => void, to
     if (pillLabel) pillLabel.textContent = label;
     if (pill) {
       pill.disabled = !!active;
-      pill.title = saved ? `${saved.model} · ${saved.baseUrl}` : label;
+      pill.title = '快速切换 AI 模型';
     }
     if (!pop) return;
     pop.replaceChildren();
@@ -230,6 +261,7 @@ export function setupChat(native: boolean, thinking: (busy: boolean) => void, to
       item.onclick = () => {
         pop.classList.remove('open');
         pill?.setAttribute('aria-expanded', 'false');
+        notifyDockLayout();
         if (config.id === saved?.id) return;
         quickModel.value = config.id;
         void quickModel.onchange?.(new Event('change'));
@@ -337,16 +369,24 @@ export function setupChat(native: boolean, thinking: (busy: boolean) => void, to
   if (dockPill && dockPop) {
     dockPill.onclick = event => {
       event.stopPropagation();
+      if (hostOptions.onToggleModelMenu) {
+        hostOptions.onToggleModelMenu();
+        return;
+      }
       const open = !dockPop.classList.contains('open');
       dockPop.classList.toggle('open', open);
       dockPill.setAttribute('aria-expanded', String(open));
+      notifyDockLayout();
     };
     if (typeof document.addEventListener === 'function') {
       document.addEventListener('click', event => {
         const target = event.target as HTMLElement | null;
         if (!target || typeof target.closest !== 'function' || !target.closest('#dockModelPill, #dockModelPop')) {
-          dockPop.classList.remove('open');
-          dockPill.setAttribute('aria-expanded', 'false');
+          if (dockPop.classList.contains('open')) {
+            dockPop.classList.remove('open');
+            dockPill.setAttribute('aria-expanded', 'false');
+            notifyDockLayout();
+          }
         }
       });
     }
@@ -366,7 +406,6 @@ export function setupChat(native: boolean, thinking: (busy: boolean) => void, to
     renderEngineCards();
     if (!reply.classList.contains('show')) el('replyModel').textContent = label;
     input.placeholder = native && !saved ? '先设置 AI 服务，再开始对话…' : `对 ${label} 说点什么…`;
-    if (editor.open) updateQuestion();
     if (ready && saved && oldAddress !== saved.baseUrl) {
       selectChat(chats.find(c => c.baseUrl === saved.baseUrl), true);
     }
@@ -375,7 +414,6 @@ export function setupChat(native: boolean, thinking: (busy: boolean) => void, to
 
   function setConfiguring(value: boolean) {
     configuring = value;
-    if (editor.open) updateQuestion();
   }
 
   quickModel.onchange = async () => {
@@ -432,7 +470,7 @@ export function setupChat(native: boolean, thinking: (busy: boolean) => void, to
           : await invoke<Settings[]>('clear_ai_settings', { id: profiles.value });
         setSectionDirty('models', false);
         updateConfigs(items);
-        dialog.close();
+        if (!hostOptions.standaloneSettings && dialog?.open) dialog.close();
         toast(action === 'save' ? 'AI 设置已保存' : '已删除选中的模型配置');
       }
     } catch (error) {
@@ -639,6 +677,7 @@ export function setupChat(native: boolean, thinking: (busy: boolean) => void, to
       chats = chats.filter(c => c.id !== id);
       if (current.id === id) selectChat(chats[0]);
       else refreshHistory();
+      broadcastChatSync(current.id);
     } catch { toast('删除记录失败'); }
   }
 
@@ -647,29 +686,56 @@ export function setupChat(native: boolean, thinking: (busy: boolean) => void, to
     if (!keepDraft) input.value = '';
     reply.classList.remove('show');
     answer.textContent = '';
+    hostOptions.onReplyClose?.();
+    notifyDockLayout();
     renderHistory();
     refreshHistory();
+    if (ready) broadcastChatSync(current.id);
   }
 
   function expand(open: boolean) {
+    if (open && hostOptions.onOpenHistory) {
+      hostOptions.onOpenHistory();
+      return;
+    }
+    if (!open && hostOptions.onCloseHistory) {
+      hostOptions.onCloseHistory();
+      return;
+    }
     panelOpen = open;
     if (!open) setHistoryPop(false);
+    panel.hidden = !open;
     panel.inert = !open;
     panel.classList.toggle('open', open);
-    el('toggleChat').setAttribute('aria-expanded', String(open));
-    el('toggleChat').title = open ? '收起对话记录抽屉' : '展开对话记录抽屉';
-    for (const id of ['sys', 'news', 'gh']) el(id).inert = open;
+    el('toggleChat')?.setAttribute('aria-expanded', String(open));
+    el('toggleChat')?.classList.toggle('active', open);
     if (open) {
       reply.classList.remove('show');
       if (current.turns.length) void loadMarkdown();
       if (historyDirty) renderHistory();
       log.scrollTop = log.scrollHeight;
     } else if (active) reply.classList.add('show');
-    input.focus();
+    notifyDockLayout();
+    input?.focus();
   }
-  el('toggleChat').onclick = () => expand(!panelOpen);
+  el('toggleChat').onclick = () => {
+    if (hostOptions.onOpenHistory) hostOptions.onOpenHistory();
+    else expand(!panelOpen);
+  };
   el('hideChat').onclick = () => expand(false);
-  el('replyX').onclick = () => reply.classList.remove('show');
+  el('replyX').onclick = () => {
+    reply.classList.remove('show');
+    notifyDockLayout();
+  };
+  const replyOpenFull = el('replyOpenFull');
+  if (replyOpenFull) {
+    replyOpenFull.onclick = () => {
+      reply.classList.remove('show');
+      notifyDockLayout();
+      if (hostOptions.onOpenHistory) hostOptions.onOpenHistory();
+      else expand(true);
+    };
+  }
   create.onclick = () => { setHistoryPop(false); selectChat(); input.focus(); };
   history.onchange = () => selectChat(chats.find(c => c.id === history.value), true);
   if (historyTrigger && historyPop) {
@@ -730,7 +796,6 @@ export function setupChat(native: boolean, thinking: (busy: boolean) => void, to
     active = id;
     if (id) setHistoryPop(false);
     thinking(!!id);
-    if (editor.open) updateQuestion();
     quickModel.disabled = !saved || !!id;
     const dockBtn = el<HTMLButtonElement>('dockModelPill');
     if (dockBtn) dockBtn.disabled = !!id;
@@ -743,54 +808,21 @@ export function setupChat(native: boolean, thinking: (busy: boolean) => void, to
     el('chatStatus').textContent = id ? '正在生成…' : !native ? '仅模拟' : db ? '本地历史' : '仅本次会话';
   }
 
-  function updateQuestion() {
-    const needsModel = native && !saved;
-    const note = !ready || configuring ? '正在加载模型…'
-      : active ? '请等待当前回复结束'
-      : !native ? '浏览器预览 · 仅模拟回复'
-      : needsModel ? '未配置模型，可先复制问题'
-      : '';
-    const modelEl = el('questionModel');
-    modelEl.textContent = note;
-    modelEl.hidden = !note;
-    confirmQuestion.textContent = needsModel ? '设置模型' : '发送到新对话';
-    confirmQuestion.disabled = !ready || configuring || !!active || (!needsModel && !draft.value.trim());
-  }
-
-  function askQuestion(question: string, onSend?: () => void) {
-    draft.value = question;
-    updateQuestion();
-    confirmQuestion.onclick = () => {
-      if (!editor.open || !ready || active || configuring || dialog.open) return;
-      if (native && !saved) { openSettings(); return; }
-      const text = draft.value.trim();
-      if (!text) return;
-      editor.close();
-      onSend?.();
-      // Keep the command bar draft out of both the request and the new chat history.
-      selectChat(undefined, true);
-      expand(true);
-      void submit(false, text);
-    };
-    editor.showModal();
-  }
-  const copyQuestion = copyButton('复制问题', () => draft.value, 'h-btn');
-  copyQuestion.id = 'questionCopy';
-  confirmQuestion.before(copyQuestion);
-  el('questionCancel').onclick = () => editor.close();
-  draft.oninput = updateQuestion;
-
   let stop: () => void;
-  async function submit(retry = false, cardQuestion?: string) {
-    if (!ready || dialog.open || editor.open || configuring) return;
+  async function submit(retry = false) {
+    if (!ready || (!hostOptions.standaloneSettings && dialog?.open) || configuring) return;
     if (active) {
-      if (!retry && !cardQuestion) stop();
+      if (!retry) stop();
       return;
     }
     const previous = current.turns[current.turns.length - 1];
-    const question = retry ? previous?.question : cardQuestion ?? input.value.trim();
+    const question = retry ? previous?.question : input.value.trim();
     if (!question) return;
-    if (native && !saved) { openSettings(); return; }
+    if (native && !saved) {
+      if (hostOptions.onOpenSettings) hostOptions.onOpenSettings();
+      else openSettings();
+      return;
+    }
     if (native && current.baseUrl && current.baseUrl !== saved.baseUrl) {
       toast('此会话使用其他服务。请切回原地址，或新建对话。');
       expand(true);
@@ -800,20 +832,23 @@ export function setupChat(native: boolean, thinking: (busy: boolean) => void, to
     const modelName = saved?.model || '浏览器预览';
     const messages = context(current, question, retry);
     el('replyModel').textContent = modelName;
-    // Keep the last completed DOM node for rollback. Re-highlighting an entire
-    // long conversation just to retry its last turn would stall the HUD.
     const original = retry ? log.lastElementChild : null;
     if (retry) {
       original.remove();
     } else {
-      if (!cardQuestion) input.value = '';
+      input.value = '';
       if (!current.turns.length) log.replaceChildren();
       log.querySelector('.regenerate')?.remove();
       addMessage('你', question, 'user');
     }
     const target = addMessage(modelName, '等待回复…');
     answer.textContent = target.textContent;
-    reply.classList.toggle('show', !panelOpen);
+    if (hostOptions.onReplyUpdate) {
+      hostOptions.onReplyUpdate({ model: modelName, text: '等待回复…', complete: false, busy: true });
+    } else {
+      reply.classList.toggle('show', !panelOpen);
+      notifyDockLayout();
+    }
     log.scrollTop = log.scrollHeight;
     busy(id);
     const seq = String(++mdRenderSeq);
@@ -822,21 +857,25 @@ export function setupChat(native: boolean, thinking: (busy: boolean) => void, to
     let partial = '';
     let timer = 0;
     function display(text: string, complete: boolean) {
+      if (hostOptions.onReplyUpdate) {
+        hostOptions.onReplyUpdate({ model: modelName, text, complete, busy: !complete });
+      }
       const follow = log.scrollHeight - log.scrollTop - log.clientHeight < 60;
       const followQuick = answer.scrollHeight - answer.scrollTop - answer.clientHeight < 60;
       if (complete) {
         showAnswer(target, text, true);
-        showAnswer(answer, text, true);
+        if (!hostOptions.onReplyUpdate) showAnswer(answer, text, true);
       } else if (markdownModule) {
         const markdown = markdownModule.renderMarkdown(text, false);
         target.replaceChildren(markdown);
-        answer.replaceChildren(markdown.cloneNode(true));
+        if (!hostOptions.onReplyUpdate) answer.replaceChildren(markdown.cloneNode(true));
       } else {
         target.replaceChildren(plainMarkdownFallback(text));
-        answer.replaceChildren(plainMarkdownFallback(text));
+        if (!hostOptions.onReplyUpdate) answer.replaceChildren(plainMarkdownFallback(text));
       }
       if (follow) log.scrollTop = log.scrollHeight;
       if (followQuick) answer.scrollTop = answer.scrollHeight;
+      if (!hostOptions.onReplyUpdate) notifyDockLayout();
     }
     function receive(delta: string) {
       if (active !== id) return;
@@ -853,22 +892,20 @@ export function setupChat(native: boolean, thinking: (busy: boolean) => void, to
         log.append(original);
         log.scrollTop = log.scrollHeight;
         el('replyModel').textContent = previous.model;
-        showAnswer(answer, previous.answer, true);
+        if (hostOptions.onReplyUpdate) {
+          hostOptions.onReplyUpdate({ model: previous.model, text: previous.answer, complete: true, busy: false });
+        } else {
+          showAnswer(answer, previous.answer, true);
+        }
         toast(message + '，已保留原回复');
       } else {
-        target.textContent = answer.textContent = partial ? `${partial}\n\n〔${message}〕` : message;
-        if (cardQuestion) {
-          const edit = document.createElement('button');
-          edit.type = 'button';
-          edit.textContent = '重新编辑问题';
-          edit.onclick = () => askQuestion(cardQuestion);
-          const actions = document.createElement('div');
-          actions.className = 'answerActions';
-          actions.append(edit);
-          target.append(actions);
-        } else if (!input.value) input.value = question;
+        const errText = partial ? `${partial}\n\n〔${message}〕` : message;
+        target.textContent = answer.textContent = errText;
+        hostOptions.onReplyUpdate?.({ model: modelName, text: errText, complete: true, busy: false });
+        if (!input.value) input.value = question;
       }
       busy(0);
+      if (!hostOptions.onReplyUpdate) notifyDockLayout();
     }
     stop = () => {
       if (native) void invoke('stop_chat', { id }).catch(() => toast('无法通知后台停止请求'));
@@ -909,6 +946,7 @@ export function setupChat(native: boolean, thinking: (busy: boolean) => void, to
         try { await historyRequest(db, 'readwrite', store => store.put(current)); }
         catch { toast('对话未能保存到本地'); }
       }
+      broadcastChatSync(current.id);
     } catch (error) {
       if (active === id) fail(String(error));
     }
@@ -929,18 +967,43 @@ export function setupChat(native: boolean, thinking: (busy: boolean) => void, to
       e.preventDefault();
       input.focus();
     } else if (e.key === 'Escape') {
-      el('dockModelPop')?.classList.remove('open');
-      el('dockModelPill')?.setAttribute('aria-expanded', 'false');
+      const pop = el('dockModelPop');
+      if (pop?.classList.contains('open')) {
+        pop.classList.remove('open');
+        el('dockModelPill')?.setAttribute('aria-expanded', 'false');
+        notifyDockLayout();
+        return;
+      }
       if (historyPopOpen) {
         setHistoryPop(false);
         historyTrigger?.focus();
         return;
       }
-      if (panelOpen) expand(false);
-      else reply.classList.remove('show');
+      if (panelOpen && !hostOptions.standaloneHistory) expand(false);
+      else if (reply.classList.contains('show')) {
+        reply.classList.remove('show');
+        notifyDockLayout();
+      }
       input.blur();
     }
   });
+
+  async function reloadHistory(preferredId?: string) {
+    if (!db) return;
+    try {
+      chats = await historyRequest(db, 'readonly', store => store.getAll());
+      chats.sort((a, b) => b.updated - a.updated);
+      const targetId = preferredId || (() => {
+        try { return localStorage.getItem(ACTIVE_CHAT_KEY) || ''; } catch { return ''; }
+      })();
+      const next = chats.find(c => c.id === targetId) ?? chats.find(c => c.baseUrl === saved?.baseUrl) ?? chats[0];
+      current = next ?? { id: crypto.randomUUID(), updated: 0, turns: [], baseUrl: '' };
+      if (current.turns.length && panelOpen) void loadMarkdown();
+      renderHistory();
+      refreshHistory();
+      remove.disabled = !!active || !current.turns.length;
+    } catch {}
+  }
 
   async function init() {
     create.disabled = history.disabled = remove.disabled = send.disabled = true;
@@ -955,11 +1018,30 @@ export function setupChat(native: boolean, thinking: (busy: boolean) => void, to
       } catch { toast('无法读取本地对话记录'); }
     }
     updateConfigs(configs);
-    selectChat(chats.find(c => c.baseUrl === saved?.baseUrl), true);
+    const preferredId = (() => {
+      try { return localStorage.getItem(ACTIVE_CHAT_KEY) || ''; } catch { return ''; }
+    })();
+    const initial = chats.find(c => c.id === preferredId) ?? chats.find(c => c.baseUrl === saved?.baseUrl);
+    selectChat(initial, true);
+    if (hostOptions.standaloneHistory && current.turns.length) {
+      void loadMarkdown();
+      renderHistory();
+    }
     ready = true;
     busy(0);
     send.disabled = false;
   }
   void init();
-  return { getModels: () => configs, askQuestion };
+  return {
+    getModels: () => configs,
+    syncExternalModels(items: Settings[]) { updateConfigs(items); },
+    reloadHistory,
+    setHistoryOpen(open: boolean) {
+      panelOpen = open;
+      if (open) {
+        if (current?.turns.length) void loadMarkdown();
+        renderHistory();
+      }
+    },
+  };
 }

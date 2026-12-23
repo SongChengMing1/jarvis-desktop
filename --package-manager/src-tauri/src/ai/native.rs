@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
     sync::atomic::{AtomicU32, Ordering},
 };
-use tauri::{AppHandle, Manager, ipc::Channel};
+use tauri::{AppHandle, Emitter, Manager, ipc::Channel};
 use windows::{
     Win32::{
         Foundation::{HLOCAL, LocalFree},
@@ -112,7 +112,9 @@ pub(crate) async fn save_ai_settings(
     let profile = resolve(&profiles, settings, key)?;
     profiles.retain(|p| p.settings.id != profile.settings.id);
     profiles.insert(0, profile);
-    write(&file, profiles)
+    let saved = write(&file, profiles)?;
+    let _ = app.emit("jarvis:models-updated", &saved);
+    Ok(saved)
 }
 
 #[tauri::command]
@@ -125,7 +127,9 @@ pub(crate) async fn clear_ai_settings(app: AppHandle, id: String) -> Result<Vec<
         .position(|p| p.settings.id == id)
         .ok_or("找不到模型配置")?;
     profiles.remove(index);
-    write(&file, profiles)
+    let saved = write(&file, profiles)?;
+    let _ = app.emit("jarvis:models-updated", &saved);
+    Ok(saved)
 }
 
 fn request(
@@ -201,39 +205,6 @@ fn selected_profile(app: &AppHandle, settings: Settings) -> Result<Profile, Stri
                 && p.settings.protocol == settings.protocol
         })
         .ok_or_else(|| "模型已变更，请重新选择".into())
-}
-
-#[tauri::command]
-pub(crate) async fn horizon_ai(
-    app: AppHandle,
-    settings: Settings,
-    prompt: String,
-) -> Result<String, String> {
-    if prompt.is_empty() || prompt.len() > 64000 {
-        return Err("推荐请求大小无效".into());
-    }
-    let profile = selected_profile(&app, settings)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let start = std::time::Instant::now();
-        let mut total = 0;
-        request(
-            profile,
-            vec![Message {
-                role: Role::User,
-                content: prompt,
-            }],
-            || start.elapsed().as_secs() > 90,
-            |chunk| {
-                total += chunk.len();
-                if total > 64000 {
-                    return Err("推荐结果过长".into());
-                }
-                Ok(())
-            },
-        )
-    })
-    .await
-    .map_err(|_| "推荐服务失败")?
 }
 
 async fn translate_batch(

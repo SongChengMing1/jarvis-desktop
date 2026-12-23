@@ -57,7 +57,18 @@ function age(time: number) {
   return new Date(time).toLocaleDateString('zh-CN');
 }
 
-export function setupNews(native: boolean, models: () => Settings[], toast: (text: string) => void) {
+export interface NewsOptions {
+  standalone?: boolean;
+  onClose?: () => void;
+  onOpenSettings?: () => void;
+}
+
+export function setupNews(
+  native: boolean,
+  models: () => Settings[],
+  toast: (text: string) => void,
+  hostOptions: NewsOptions = {},
+) {
   const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
   const dialog = el<HTMLDialogElement>('settingsDialog');
   const list = el('newsList');
@@ -206,6 +217,9 @@ export function setupNews(native: boolean, models: () => Settings[], toast: (tex
       feedback('已加入列表，保存后开始更新。');
     } catch { feedback('请使用有效的 HTTPS RSS 或 Atom 地址。', true); }
   };
+  const isExpandedOpen = () =>
+    Boolean(hostOptions.standalone || newsDialog?.open || newsDialog?.classList.contains('preview-open'));
+
   el('saveFeeds').onclick = () => {
     if (name.value.trim() || url.value.trim()) return feedback('请先添加订阅或清空输入框。', true);
     const model = ai.checked ? models().find(m => m.id === selector.value) : null;
@@ -218,7 +232,10 @@ export function setupNews(native: boolean, models: () => Settings[], toast: (tex
     setSectionDirty('feeds', false);
     pruneCache();
     saveCache();
-    dialog.close();
+    if (native) {
+      void invoke('broadcast_event', { event: 'jarvis:news-options-updated', payload: {} }).catch(() => {});
+    }
+    if (!hostOptions.standalone && dialog?.open) dialog.close();
     toast('新闻设置已保存');
     render();
     if (native) void update();
@@ -273,9 +290,9 @@ export function setupNews(native: boolean, models: () => Settings[], toast: (tex
     el('newsBeacon')?.classList.toggle('busy', pending || translating);
     refresh.disabled = pending || !sources.length || !native;
     refreshExpanded.disabled = refresh.disabled;
-    const emptyText = !sources.length ? '在「设置 → 新闻资讯」开启新闻源' : pending ? '正在读取订阅…' :
+    const emptyText = !sources.length ? '在「设置 → 每日新闻」开启新闻源' : pending ? '正在读取订阅…' :
       failures === sources.length ? '订阅暂不可用，请检查新闻源或网络' : '暂无符合条件的新闻';
-    if (newsDialog.open) {
+    if (isExpandedOpen()) {
       el('newsCount').textContent = `${items.length} 条`;
       const remaining = untranslatedTitles(stories, cached).length;
       const expandedStatus = el('expandedStatus');
@@ -337,7 +354,7 @@ export function setupNews(native: boolean, models: () => Settings[], toast: (tex
     const current = options;
     const key = modelKey(current.model);
     const last = read<{ key: string; time: number } | null>(batchKey, null);
-    if (!newsDialog.open && last?.key === key && Date.now() - last.time < period) return;
+    if (!isExpandedOpen() && last?.key === key && Date.now() - last.time < period) return;
     const titles = untranslatedTitles(currentStories(), currentTranslations());
     if (!titles.length) return;
     translating = true;
@@ -355,7 +372,7 @@ export function setupNews(native: boolean, models: () => Settings[], toast: (tex
         localStorage.setItem(translationKey, JSON.stringify({ key, entries: [...translations] }));
         localStorage.setItem(batchKey, JSON.stringify({ key, time: Date.now() }));
         if (result.size < batch.length) aiError = '部分标题未返回中文译文';
-        if (!newsDialog.open || !running || pending) break;
+        if (!isExpandedOpen() || !running || pending) break;
         render();
       }
     } catch (error) {
@@ -407,23 +424,44 @@ export function setupNews(native: boolean, models: () => Settings[], toast: (tex
     void translateTitles();
   }
 
-  refresh.onclick = refreshExpanded.onclick = () => void update(true);
-  el('expandNews').onclick = () => {
-    newsDialog.showModal();
+  function openView() {
+    if (!hostOptions.standalone && !newsDialog.open && !newsDialog.classList.contains('preview-open')) {
+      newsDialog.showModal();
+    }
     expanded.scrollTop = 0;
     render();
     expanded.focus();
     aiError = '';
     void translateTitles();
-  };
+  }
+
+  function reloadOptions() {
+    const fresh = read<Options | null>(optionsKey, null);
+    if (fresh) {
+      options = fresh;
+      aiError = '';
+      pruneCache();
+      render();
+      if (native && running) void update(true);
+    }
+  }
+
+  refresh.onclick = refreshExpanded.onclick = () => void update(true);
+  el('expandNews').onclick = openView;
   retry.onclick = () => {
     aiError = '';
     void translateTitles();
   };
-  el('closeNews').onclick = () => newsDialog.close();
-  el('newsOptions').onclick = () => openSettings('feeds');
+  el('closeNews').onclick = () => {
+    if (hostOptions.onClose) hostOptions.onClose();
+    else newsDialog.close();
+  };
+  el('newsOptions').onclick = () => {
+    if (hostOptions.onOpenSettings) hostOptions.onOpenSettings();
+    else openSettings('feeds');
+  };
   render();
-  return (visible: boolean) => {
+  const sync = (visible: boolean) => {
     if (!native || visible === running) return;
     running = visible;
     clearInterval(timer);
@@ -439,4 +477,5 @@ export function setupNews(native: boolean, models: () => Settings[], toast: (tex
     tick();
     timer = window.setInterval(tick, 60000);
   };
+  return Object.assign(sync, { openView, reloadOptions, refresh: () => void update(true) });
 }

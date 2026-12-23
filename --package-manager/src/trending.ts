@@ -29,11 +29,17 @@ function save(key: string, value: unknown) {
   catch { return false; }
 }
 
+export interface TrendingHostOptions {
+  standalone?: boolean;
+  onClose?: () => void;
+}
+
 export function setupTrending(
   native: boolean,
   models: () => Settings[],
   toast: (text: string) => void,
   prefsBridge?: TrendingPreferencesBridge,
+  hostOptions: TrendingHostOptions = {},
 ) {
   const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
   const dialog = el<HTMLDialogElement>('trendDialog');
@@ -181,6 +187,9 @@ export function setupTrending(
     return rows.filter(r => !language.value || r.language === language.value);
   }
 
+  const isExpandedOpen = () =>
+    Boolean(hostOptions.standalone || dialog?.open || dialog?.classList.contains('preview-open'));
+
   function render() {
     const snapshot = snapshots.get(current);
     const rows = snapshot?.repos ?? [];
@@ -201,10 +210,10 @@ export function setupTrending(
     language.replaceChildren(new Option('榜内全部语言', ''), ...languages.map(l => new Option(l, l)));
     if (languages.includes(previous)) language.value = previous;
     const visible = filtered();
-    if (native && dialog.open && !models().length) message.textContent = '请先在设置中配置 AI 模型';
+    if (native && isExpandedOpen() && !models().length) message.textContent = '请先在设置中配置 AI 模型';
     const empty = busy ? '正在加载 GitHub 趋势…' : error || '暂无仓库';
     renderList('repos', rows.slice(0, 5), empty);
-    if (dialog.open) renderList('trendList', visible, empty);
+    if (isExpandedOpen()) renderList('trendList', visible, empty);
     el('trendCount').textContent = '榜内 ' + visible.length + ' / ' + rows.length + ' 个仓库';
     translate.disabled = !native || !selectedModel() || translating || !visible.length;
     model.disabled = translating || !native;
@@ -279,15 +288,23 @@ export function setupTrending(
       };
     }
   }
-  el('trendExpand').onclick = () => {
+  function openView() {
     const previous = model.value || defaultModelId || load('trending.model.v1', '');
     populateModelSelect(model, '选择翻译模型', previous);
     period.value = current;
     if (!translating) message.textContent = '';
-    dialog.showModal();
+    if (!hostOptions.standalone && !dialog.open && !dialog.classList.contains('preview-open')) {
+      dialog.showModal();
+    }
     render();
+    void update();
+  }
+
+  el('trendExpand').onclick = openView;
+  el('trendClose').onclick = () => {
+    if (hostOptions.onClose) hostOptions.onClose();
+    else dialog.close();
   };
-  el('trendClose').onclick = () => dialog.close();
   period.onchange = () => {
     current = period.value as Period;
     language.value = '';
@@ -389,16 +406,24 @@ export function setupTrending(
       const periodChanged = prefs.trendingPeriod !== defaultPeriod;
       defaultPeriod = prefs.trendingPeriod;
       defaultModelId = prefs.trendingModelId || defaultModelId;
-      if (periodChanged && !dialog.open) {
+      if (periodChanged && !isExpandedOpen()) {
         current = defaultPeriod;
         period.value = current;
         language.value = '';
       }
-      if (dialog.open) populateModelSelect(model, '选择翻译模型', model.value || defaultModelId);
+      if (isExpandedOpen()) populateModelSelect(model, '选择翻译模型', model.value || defaultModelId);
       if (running) {
         render();
         void update();
       }
+    },
+    openView,
+    refreshModels() {
+      populateModelSelect(model, '选择翻译模型', model.value || defaultModelId);
+      if (defaultModelSelect) {
+        populateModelSelect(defaultModelSelect, '不预设翻译模型', defaultModelSelect.value || defaultModelId);
+      }
+      render();
     },
   };
 }

@@ -1,4 +1,4 @@
-export const APP_FALLBACK_VERSION = '0.9.0-beta.1';
+export const APP_FALLBACK_VERSION = '2.0.0-alpha.1';
 
 export interface AppDiagnostics {
   version: string;

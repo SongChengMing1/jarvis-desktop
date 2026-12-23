@@ -2,21 +2,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
-  ECO_FPS,
-  effectiveVisibility,
-  targetFrameIntervalMs,
-} from '../src/hudPerf.ts';
-import {
   defaultPreferences,
   normalizePreferences,
-  sameDesktopPreferences,
   sameTrendingPreferences,
 } from '../src/preferences.ts';
-import {
-  applyDocumentTheme,
-  getThemePalette,
-  normalizeHudTheme,
-} from '../src/theme.ts';
 
 function mockNode(id = '', dataset = {}, attrs = {}) {
   return Object.assign(new EventTarget(), {
@@ -38,97 +27,41 @@ function mockNode(id = '', dataset = {}, attrs = {}) {
   });
 }
 
-test('preferences normalize defaults, partial configs, and legacy trending model id', () => {
+test('preferences normalize defaults, ignore legacy v1 fields, and preserve trending model id', () => {
   const base = defaultPreferences();
   assert.deepEqual(base, {
-    theme: 'jarvis',
-    performanceMode: 'standard',
-    uiScaleMode: 'auto',
-    autoOcclusionPause: true,
-    hideDesktopIcons: true,
-    orbitRotation: true,
-    backgroundEffects: true,
     trendingPeriod: 'daily',
     trendingModelId: '',
   });
 
-  const partial = normalizePreferences({ theme: 'ivory', performanceMode: 'eco', trendingPeriod: 'weekly' }, 'legacy-model-1');
-  assert.equal(partial.theme, 'ivory');
-  assert.equal(partial.performanceMode, 'eco');
-  assert.equal(partial.uiScaleMode, 'auto');
-  assert.equal(partial.autoOcclusionPause, true);
-  assert.equal(partial.hideDesktopIcons, true);
-  assert.equal(partial.orbitRotation, true);
-  assert.equal(partial.backgroundEffects, true);
-  assert.equal(partial.trendingPeriod, 'weekly');
-  assert.equal(partial.trendingModelId, 'legacy-model-1');
+  const migrated = normalizePreferences({
+    theme: 'jarvis',
+    performanceMode: 'eco',
+    hideDesktopIcons: true,
+    orbitRotation: true,
+    trendingPeriod: 'weekly',
+  }, 'legacy-model-1');
+  assert.deepEqual(migrated, {
+    trendingPeriod: 'weekly',
+    trendingModelId: 'legacy-model-1',
+  });
 
   const invalid = normalizePreferences({
-    theme: 'neon-pink',
-    performanceMode: 'turbo',
-    uiScaleMode: 'giant',
-    autoOcclusionPause: 'no',
     trendingPeriod: 'yearly',
     trendingModelId: '  custom-id  ',
   }, 'legacy-ignored');
-  assert.equal(invalid.theme, 'jarvis');
-  assert.equal(invalid.performanceMode, 'standard');
-  assert.equal(invalid.uiScaleMode, 'auto');
-  assert.equal(invalid.autoOcclusionPause, true);
   assert.equal(invalid.trendingPeriod, 'daily');
   assert.equal(invalid.trendingModelId, 'custom-id');
 
-  assert.equal(sameDesktopPreferences(base, { ...base, trendingPeriod: 'monthly' }), true);
-  assert.equal(sameDesktopPreferences(base, { ...base, theme: 'ivory' }), false);
-  assert.equal(sameDesktopPreferences(base, { ...base, orbitRotation: false }), false);
-  assert.equal(sameDesktopPreferences(base, { ...base, uiScaleMode: 'comfortable' }), false);
-  assert.equal(sameTrendingPreferences(base, { ...base, orbitRotation: false }), true);
+  assert.equal(sameTrendingPreferences(base, { ...base }), true);
   assert.equal(sameTrendingPreferences(base, { ...base, trendingModelId: 'm2' }), false);
 });
 
-test('theme registry normalizes ids, supplies distinct palettes, and syncs document data-theme', t => {
-  assert.equal(normalizeHudTheme('ivory'), 'ivory');
-  assert.equal(normalizeHudTheme('jarvis'), 'jarvis');
-  assert.equal(normalizeHudTheme('unknown'), 'jarvis');
-
-  const jarvis = getThemePalette('jarvis');
-  const ivory = getThemePalette('ivory');
-  assert.equal(jarvis.hasScanStrip, true);
-  assert.equal(ivory.hasScanStrip, false);
-  assert.equal(ivory.clock.secArc, '#C47239');
-  assert.equal(ivory.clock.handShape, 'dot');
-  assert.equal(ivory.gauge.arc, '#C47239');
-
-  const docMock = { documentElement: { dataset: {} } };
-  const oldDoc = Object.getOwnPropertyDescriptor(globalThis, 'document');
-  t.after(() => {
-    if (oldDoc) Object.defineProperty(globalThis, 'document', oldDoc);
-    else delete globalThis.document;
-  });
-  Object.defineProperty(globalThis, 'document', { configurable: true, value: docMock });
-  applyDocumentTheme('ivory');
-  assert.equal(docMock.documentElement.dataset.theme, 'ivory');
-  applyDocumentTheme('jarvis');
-  assert.equal(docMock.documentElement.dataset.theme, 'jarvis');
-});
-
-test('performance modes control eco 15fps, static 0fps, and occlusion override', () => {
-  assert.equal(Math.round(1000 / targetFrameIntervalMs('active', 'eco')), ECO_FPS);
-  assert.equal(targetFrameIntervalMs('active', 'static'), Infinity);
-  assert.equal(targetFrameIntervalMs('throttled', 'eco'), targetFrameIntervalMs('throttled', 'standard'));
-
-  assert.equal(effectiveVisibility(false, 'paused', true), 'paused');
-  assert.equal(effectiveVisibility(false, 'paused', false), 'active');
-  assert.equal(effectiveVisibility(false, 'throttled', false), 'active');
-  assert.equal(effectiveVisibility(true, 'active', false), 'paused');
-});
-
-test('unified settings navigation enforces inline unsaved banner on switch and close', async t => {
+test('unified settings navigation enforces inline unsaved banner across 4 streamlined sections', async t => {
   const sections = [
     ['models', 'aiForm'],
     ['feeds', 'feedSettings'],
     ['trending', 'trendingSettings'],
-    ['horizon', 'horizonSettings'],
     ['desktop', 'desktopSettings'],
   ];
   const nodes = {
@@ -162,6 +95,7 @@ test('unified settings navigation enforces inline unsaved banner on switch and c
   }
 
   const settings = await import(`../src/settings.ts?case=${Date.now()}`);
+  settings.configureSettingsHost({ standalone: false });
   settings.setupSettings(false, () => {});
 
   let prepared = 0;
@@ -176,16 +110,16 @@ test('unified settings navigation enforces inline unsaved banner on switch and c
   assert.equal(prepared, 1);
   assert.equal(nodes.desktopSettings.hidden, false);
   assert.equal(nodes.trendingSettings.hidden, true);
-  assert.equal(nav[4].attrs['aria-pressed'], 'true');
+  assert.equal(nav[3].attrs['aria-pressed'], 'true');
 
   settings.setSectionDirty('desktop', true);
-  assert.equal(nav[4].dataset.dirty, 'true');
+  assert.equal(nav[3].dataset.dirty, 'true');
 
   // Switching tab while dirty opens inline banner instead of losing changes.
   nav[2].onclick();
   assert.equal(nodes.settingsUnsaved.hidden, false);
-  assert.match(nodes.settingsUnsavedText.textContent, /桌面与性能/);
-  assert.match(nodes.settingsUnsavedText.textContent, /GitHub 趋势/);
+  assert.match(nodes.settingsUnsavedText.textContent, /桌面与窗口/);
+  assert.match(nodes.settingsUnsavedText.textContent, /GitHub 热榜/);
   assert.equal(nodes.desktopSettings.hidden, false);
   assert.equal(nodes.trendingSettings.hidden, true);
 
@@ -198,7 +132,7 @@ test('unified settings navigation enforces inline unsaved banner on switch and c
   nav[2].onclick();
   nodes.settingsDiscardChanges.onclick();
   assert.equal(resetDesktop, 1);
-  assert.equal(nav[4].dataset.dirty, 'false');
+  assert.equal(nav[3].dataset.dirty, 'false');
   assert.equal(nodes.desktopSettings.hidden, true);
   assert.equal(nodes.trendingSettings.hidden, false);
 
@@ -215,74 +149,64 @@ test('unified settings navigation enforces inline unsaved banner on switch and c
   assert.equal(modelsNotified, 1);
 });
 
-test('markup keeps GitHub panel header minimal and omits default language filter in settings', () => {
+test('v2 Warm Ivory modular overlay markup purges removed legacy modules and keeps zero backdrop-filter', async t => {
   const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-  const ghHeader = html.match(/<section class="panel" id="gh">([\s\S]*?)<div id="repos">/)?.[1] ?? '';
-  assert.doesNotMatch(ghHeader, /trendOptions|openSettings|设置/);
-  const trendingForm = html.match(/<form id="trendingSettings"[\s\S]*?<\/form>/)?.[0] ?? '';
-  assert.match(trendingForm, /id="trendDefaultPeriod"/);
-  assert.match(trendingForm, /id="trendDefaultModel"/);
-  assert.equal([...trendingForm.matchAll(/<select\b/g)].length, 2);
-  assert.doesNotMatch(trendingForm, /Language|langFilter/i);
-});
+  const overlayCss = readFileSync(new URL('../src/overlay.css', import.meta.url), 'utf8');
+  const baseCss = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
 
-test('Minimalist HUD v3: omits bottom-right toasts, settings telemetry bar, and engineering jargon', async t => {
-  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-  // Settings panes omit verbose inline <p> / <small> helper blocks, bottom telemetry bar, and info-i icons.
+  // Warm Ivory is the sole default theme.
+  assert.match(html, /<html[^>]+data-theme="ivory"/);
+
+  // All 3 independent vertical edge pills exist; Cloud Vault button is removed from bottom dock.
+  assert.match(html, /id="pillNews"[^>]*data-module="news"/);
+  assert.match(html, /id="pillTrending"[^>]*data-module="trending"/);
+  assert.match(html, /id="pillCloud"[^>]*data-module="cloud"/);
+  const cmdDock = html.match(/<div id="cmd">[\s\S]*?<\/div>/)?.[0] ?? '';
+  assert.match(cmdDock, /id="toggleChat"/);
+  assert.match(cmdDock, /id="openSettings"/);
+  assert.doesNotMatch(cmdDock, /openCloudVault|云匣/i);
+
+  // Removed legacy modules are completely purged from markup.
+  for (const legacyId of [
+    'id="bg"',
+    'id="clock"',
+    'id="sys"',
+    'id="horizon"',
+    'id="term"',
+    'id="core"',
+    'id="orbit"',
+    'id="projectActions"',
+    'id="projectDialog"',
+    'id="wslDialog"',
+    'id="horizonDialog"',
+    'id="horizonSettings"',
+    'id="themeModeCards"',
+    'id="prefHideIcons"',
+    'id="prefPerfMode"',
+  ]) {
+    assert.equal(html.includes(legacyId), false, `legacy element ${legacyId} should be removed`);
+  }
+
+  // Zero gray helper paragraphs in settings panes and zero backdrop-filter in CSS.
   for (const id of ['aiForm', 'feedSettings', 'trendingSettings', 'desktopSettings']) {
     const block = html.match(new RegExp(`id="${id}"[\\s\\S]*?(?=</(?:form|section)>)`))?.[0] ?? '';
     assert.ok(block.length > 0, `expected settings pane #${id}`);
-    assert.doesNotMatch(block, /<p\b|<small\b/, `#${id} should not contain inline gray <p>/<small> helper text`);
+    assert.doesNotMatch(block, /<p\b|<small\b/, `#${id} should not contain inline gray helper text`);
   }
-  assert.doesNotMatch(html, /id="toasts"/);
-  assert.doesNotMatch(html, /id="settingsInspector"|id="settingsInspectorText"/);
-  assert.doesNotMatch(html, /class="info-i"|data-tip=|nav-foot/);
-  assert.doesNotMatch(html, /DPAPI|hud\.json|MK-VII|CONTROL DECK|id="tag"/);
-  assert.match(html, /id="settingsLiveSync"/);
-  // Desktop expand buttons use the four-corner expand SVG icon.
-  assert.match(html, /id="horizonExpand"[\s\S]*?M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5/);
-  assert.match(html, /id="expandNews"[\s\S]*?M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5/);
-  assert.match(html, /id="trendExpand"[\s\S]*?M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5/);
-  // Stage 09 adaptive display controls live in #desktopSettings without inline helper paragraphs.
-  const desktopForm = html.match(/id="desktopSettings"[\s\S]*?(?=<\/form>)/)?.[0] ?? '';
-  assert.match(desktopForm, /id="uiScaleBlade"/);
-  assert.match(desktopForm, /id="prefUiScale"/);
-  assert.match(desktopForm, /id="displayTelemetryBadge"/);
-  assert.match(desktopForm, /id="stageScaleBadge"/);
-  // Stage 10 autostart toggle lives in #desktopSettings without inline helper paragraphs.
-  assert.match(desktopForm, /id="autostartCard"/);
-  assert.match(desktopForm, /id="prefAutostart"/);
-  assert.match(desktopForm, /id="autostartStateBadge"/);
-  // Stage 11 live performance telemetry strip lives in #desktopSettings without badge clutter.
-  assert.match(desktopForm, /id="perfTelemetryBar"/);
-  assert.match(desktopForm, /id="perfVisibilityBadge"/);
-  assert.match(desktopForm, /id="perfFpsBadge"/);
-  assert.match(desktopForm, /id="perfProcessBadge"/);
-  assert.match(desktopForm, /id="copyPerfReport"/);
-  // Stage 14 version badge and open logs button live quietly in #desktopSettings.
-  assert.match(desktopForm, /id="appVersionBadge"/);
-  assert.match(desktopForm, /id="openLogsDir"/);
-  // Stage 13 multi-theme selector lives only in #desktopSettings (dock remains uncluttered) and CSS omits backdrop-filter.
-  assert.match(desktopForm, /id="themeModeCards"/);
-  assert.match(desktopForm, /data-theme="jarvis"/);
-  assert.match(desktopForm, /data-theme="ivory"/);
-  assert.match(desktopForm, /id="prefTheme"/);
-  const cmdDock = html.match(/<div id="cmd">[\s\S]*?<\/div>/)?.[0] ?? '';
-  assert.doesNotMatch(cmdDock, /theme|主题/i);
-  const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
-  assert.doesNotMatch(css, /backdrop-filter\s*:/i);
-  assert.match(css, /html\[data-theme="ivory"\]/);
-  // Command dock keeps gear SVG on settings button, quick model pill, and omits slash command palette.
-  assert.match(html, /id="openSettings"[\s\S]*?<svg[\s\S]*?M19\.4 15/);
-  assert.match(html, /id="dockModelPill"/);
-  assert.doesNotMatch(html, /id="slashBtn"|id="palette"/);
-  // Clock omits 30Hz toggle and week number; orbit actions omit orbit-running toggle.
-  const clockSection = html.match(/<section class="panel" id="clock">[\s\S]*?<\/section>/)?.[0] ?? '';
-  assert.doesNotMatch(clockSection, /perfPill|第 \d+ 周/);
-  const orbitActions = html.match(/<div id="projectActions">[\s\S]*?<\/div>/)?.[0] ?? '';
-  assert.doesNotMatch(orbitActions, /轨道运行/);
+  assert.doesNotMatch(baseCss, /backdrop-filter\s*:/i);
+  assert.doesNotMatch(overlayCss, /backdrop-filter\s*:/i);
+  assert.match(overlayCss, /\[hidden\]\s*\{\s*display:\s*none\s*!important;\s*\}/);
 
-  // Header live-sync pill flashes cleanly without bottom inspector bar.
+  // Regression guardrails for standalone windows, ESC handling, header alignment, and popover visibility.
+  assert.match(overlayCss, /html\[data-view="dock-models"\] #dockRoot #dockModelPop/);
+  assert.match(overlayCss, /\.period-pills\s*\{/);
+  assert.match(overlayCss, /\.fg-window > header h2[\s\S]*?margin:\s*0 auto 0 0 !important;/);
+  assert.match(overlayCss, /#chatPanel\s*\{[\s\S]*?visibility:\s*visible !important;/);
+  assert.match(overlayCss, /\.pill-name\s*\{[\s\S]*?white-space:\s*nowrap;/);
+  const mainTs = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
+  assert.doesNotMatch(mainTs, /\[role="menu"\]:not\(\[hidden\]\)/);
+
+  // Header live-sync pill flashes cleanly.
   const dialog = mockNode('settingsDialog');
   const liveSync = Object.assign(mockNode('settingsLiveSync'), {
     classes: new Set(),

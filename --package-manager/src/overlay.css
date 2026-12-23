@@ -1,0 +1,649 @@
+/* =========================================================
+   JARVIS DESKTOP v2 · WARM IVORY MODULAR OVERLAY LAYER
+   Transparent multi-window desktop widgets · Solid paper surfaces
+   Wallpaper-resilient contrast · Vertical left/right edge pills
+   ========================================================= */
+
+:root {
+  --ov-top: #FFFDF9;
+  --ov-base: #FAF6EF;
+  --ov-rail: #F3EDE3;
+  --ov-surface: #F5EFE6;
+  --ov-hover: #EFE7DB;
+  --ov-ink: #241F1A;
+  --ov-body: #473F37;
+  --ov-muted: #70655A;
+  --ov-accent: #C47239;
+  --ov-accent-hover: #A95C27;
+  --ov-accent-soft: rgba(196, 114, 57, .12);
+  --ov-accent-line: rgba(196, 114, 57, .42);
+  --ov-on-accent: #FFFDF9;
+  --ov-ok: #2D8A5E;
+  --ov-line: rgba(108, 90, 70, .20);
+  --ov-line-soft: rgba(108, 90, 70, .10);
+  --ov-line-strong: rgba(108, 90, 70, .32);
+
+  /* Dual-contour shadows stay sharp over bright, dark, and scenic wallpapers */
+  --ov-shadow-pill: 0 0 0 1px rgba(255, 253, 249, .58), 0 8px 20px -4px rgba(32, 24, 16, .26), 0 2px 6px rgba(32, 24, 16, .14);
+  --ov-shadow-pill-active: 0 0 0 1px rgba(255, 253, 249, .38), 0 10px 24px -4px rgba(132, 64, 18, .38), 0 2px 8px rgba(32, 24, 16, .18);
+  --ov-shadow-dock: 0 0 0 1px rgba(255, 253, 249, .62), 0 12px 30px -6px rgba(30, 22, 14, .28), 0 3px 10px rgba(30, 22, 14, .14);
+  --ov-shadow-win: 0 0 0 1px rgba(255, 253, 249, .54), 0 18px 46px -10px rgba(26, 19, 12, .32), 0 4px 14px rgba(26, 19, 12, .14);
+}
+
+[hidden] { display: none !important; }
+.sr-only {
+  position: absolute; width: 1px; height: 1px; overflow: hidden;
+  clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+}
+
+html, body {
+  width: 100%; height: 100%; margin: 0; padding: 0;
+  overflow: hidden;
+  background: transparent !important;
+  color: var(--ov-body);
+}
+
+button { cursor: pointer; }
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+  outline: 2px solid var(--ov-accent);
+  outline-offset: 2px;
+}
+
+/* =========================================================
+   VIEW ISOLATION (Native Multi-Window Modes)
+   ========================================================= */
+html:not([data-view="preview"]) #previewBackdrop { display: none !important; }
+html:not([data-view="preview"]):not([data-view="pill"]) #edgePillsLayer { display: none !important; }
+html:not([data-view="preview"]):not([data-view="dock"]):not([data-view="dock-models"]):not([data-view="dock-reply"]) #dockRoot { display: none !important; }
+html:not([data-view="preview"]):not([data-view="chat"]) #chatPanel { display: none !important; }
+html:not([data-view="preview"]):not([data-view="news"]) #newsDialog { display: none !important; }
+html:not([data-view="preview"]):not([data-view="trending"]) #trendDialog { display: none !important; }
+html:not([data-view="preview"]):not([data-view="cloud"]) #cloudVaultDialog { display: none !important; }
+html:not([data-view="preview"]):not([data-view="settings"]) #settingsDialog { display: none !important; }
+
+/* Native standalone single-pill window shows only its assigned pill */
+html[data-view="pill"][data-pill="news"] .edge-pill:not(#pillNews),
+html[data-view="pill"][data-pill="trending"] .edge-pill:not(#pillTrending),
+html[data-view="pill"][data-pill="cloud"] .edge-pill:not(#pillCloud) {
+  display: none !important;
+}
+
+/* =========================================================
+   LEFT / RIGHT EDGE VERTICAL COLLAPSIBLE PILLS
+   ========================================================= */
+.edge-pill {
+  position: fixed;
+  z-index: 120;
+  width: 38px;
+  min-height: 98px;
+  padding: 10px 0;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px;
+  background: linear-gradient(180deg, var(--ov-top) 0%, var(--ov-base) 100%);
+  color: var(--ov-ink);
+  border: 1px solid rgba(98, 80, 60, .24);
+  box-shadow: var(--ov-shadow-pill);
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  transition:
+    top .2s var(--ease),
+    transform .18s var(--ease),
+    background .18s var(--ease),
+    border-color .18s var(--ease),
+    color .18s var(--ease),
+    box-shadow .18s var(--ease);
+}
+
+.edge-pill[data-side="right"] {
+  right: 0; left: auto;
+  border-right: 0;
+  border-radius: 14px 0 0 14px;
+}
+.edge-pill[data-side="left"] {
+  left: 0; right: auto;
+  border-left: 0;
+  border-radius: 0 14px 14px 0;
+}
+.edge-pill[data-side="right"]:hover:not(.dragging) {
+  transform: translate3d(-3px, 0, 0);
+  border-color: var(--ov-accent-line);
+}
+.edge-pill[data-side="left"]:hover:not(.dragging) {
+  transform: translate3d(3px, 0, 0);
+  border-color: var(--ov-accent-line);
+}
+
+/* Expanded active state: stays visible and highlighted in terracotta amber */
+.edge-pill.active {
+  background: linear-gradient(180deg, #CF7D43 0%, #B8642C 100%);
+  color: var(--ov-on-accent);
+  border-color: rgba(138, 68, 22, .55);
+  box-shadow: var(--ov-shadow-pill-active);
+}
+.edge-pill.active .pill-icon { color: var(--ov-on-accent); }
+.edge-pill.active .pill-dot { background: #FFFDF9; box-shadow: 0 0 0 2px rgba(255, 253, 249, .32); }
+
+.edge-pill.dragging {
+  transition: background .15s var(--ease), border-color .15s var(--ease);
+  z-index: 600;
+  cursor: grabbing;
+  box-shadow: 0 0 0 2px var(--ov-accent), 0 12px 24px rgba(32, 24, 16, .34);
+}
+
+/* Native standalone pill window positioning inside its dedicated 52px-wide transparent window */
+html[data-view="pill"] #edgePillsLayer {
+  position: fixed; inset: 0;
+  display: flex; align-items: center;
+}
+html[data-view="pill"] .edge-pill {
+  position: absolute;
+  top: 8px !important;
+  bottom: 8px;
+  min-height: 0;
+}
+html[data-view="pill"] .edge-pill[data-side="right"] { right: 0; left: auto; }
+html[data-view="pill"] .edge-pill[data-side="left"] { left: 0; right: auto; }
+
+.pill-icon {
+  width: 15px; height: 15px; flex: none;
+  color: var(--ov-accent);
+  transition: color .18s var(--ease);
+}
+.pill-icon svg {
+  width: 100%; height: 100%; fill: none; stroke: currentColor;
+  stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round;
+}
+.pill-name {
+  writing-mode: vertical-rl;
+  text-orientation: mixed;
+  white-space: nowrap;
+  flex: none;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 1.5px;
+  line-height: 1;
+}
+.pill-dot {
+  width: 5px; height: 5px; border-radius: 50%;
+  background: rgba(112, 101, 90, .34);
+}
+.pill-dot[data-state="connected"],
+.pill-dot.ok { background: var(--ov-ok); }
+
+#edgeGuide {
+  position: fixed; top: 14px; bottom: 60px; width: 4px;
+  border-radius: 4px; background: var(--ov-accent); opacity: 0; pointer-events: none;
+  z-index: 590; transition: opacity .15s var(--ease);
+}
+#edgeGuide.show { opacity: .75; }
+#edgeGuide[data-side="left"] { left: 2px; right: auto; }
+#edgeGuide[data-side="right"] { right: 2px; left: auto; }
+
+#pillMenu {
+  position: fixed; z-index: 950; min-width: 142px; padding: 5px;
+  background: var(--ov-top); border: 1px solid var(--ov-line-strong);
+  border-radius: 12px; box-shadow: var(--ov-shadow-win);
+  display: flex; flex-direction: column; gap: 2px;
+}
+#pillMenu button {
+  display: flex; align-items: center; gap: 8px; width: 100%;
+  padding: 7px 10px; border-radius: 8px; font-size: 12.5px; color: var(--ov-ink);
+  background: transparent; border: 0; text-align: left;
+  transition: background .14s var(--ease);
+}
+#pillMenu button:hover { background: var(--ov-hover); }
+#pillMenu button svg {
+  width: 14px; height: 14px; fill: none; stroke: var(--ov-muted);
+  stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
+}
+
+/* =========================================================
+   BOTTOM ALWAYS-EXPANDED CHAT DOCK (MODE A)
+   ========================================================= */
+#dockRoot {
+  position: fixed;
+  z-index: 160;
+  display: flex; flex-direction: column; justify-content: flex-end; align-items: stretch; gap: 10px;
+}
+
+html[data-view="dock"] #dockRoot {
+  inset: 0;
+  padding: 12px 14px 12px;
+}
+
+html[data-view="preview"] #dockRoot {
+  left: 50%; bottom: 60px;
+  transform: translateX(-50%);
+  width: min(710px, calc(100vw - 120px));
+}
+
+/* Mode A floating reply card above the input bar */
+#dockRoot #reply {
+  position: relative !important;
+  inset: auto !important;
+  width: 100% !important;
+  max-width: none !important;
+  transform: none !important;
+  margin: 0 !important;
+  display: none;
+  flex-direction: column;
+  background: linear-gradient(180deg, var(--ov-top) 0%, var(--ov-base) 100%) !important;
+  border: 1px solid rgba(98, 80, 60, .24) !important;
+  border-radius: 18px !important;
+  box-shadow: var(--ov-shadow-dock) !important;
+  overflow: hidden;
+  clip-path: none !important;
+}
+#dockRoot #reply.show {
+  display: flex !important;
+  opacity: 1 !important;
+  visibility: visible !important;
+  pointer-events: auto !important;
+  transform: none !important;
+  animation: ovRise .2s var(--ease);
+}
+@keyframes ovRise {
+  from { opacity: 0; transform: translate3d(0, 8px, 0) scale(.985); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+#dockRoot #reply .rh {
+  display: flex; align-items: center; gap: 8px;
+  padding: 9px 12px 9px 14px;
+  background: rgba(243, 237, 227, .75);
+  border-bottom: 1px solid var(--ov-line-soft);
+}
+#dockRoot #reply .rh .spacer { flex: 1; }
+#dockRoot #reply .rh b { font-size: 12.5px; color: var(--ov-ink); font-weight: 600; }
+#dockRoot #replyTxt {
+  padding: 13px 16px 14px;
+  max-height: 290px; overflow-y: auto;
+  font-size: 13.5px; line-height: 1.65; color: var(--ov-ink);
+  user-select: text;
+  scroll-padding: 12px;
+}
+
+#dockRoot #cmdWrap {
+  position: relative !important;
+  inset: auto !important;
+  width: 100% !important;
+  transform: none !important;
+  margin: 0 !important;
+}
+
+#dockRoot #cmd {
+  height: 54px;
+  padding: 0 10px 0 14px;
+  display: flex; align-items: center; gap: 8px;
+  background: linear-gradient(180deg, var(--ov-top) 0%, var(--ov-base) 100%) !important;
+  border: 1px solid rgba(98, 80, 60, .24) !important;
+  border-radius: 18px !important;
+  box-shadow: var(--ov-shadow-dock) !important;
+  clip-path: none !important;
+}
+#dockRoot #cmd.focus { border-color: var(--ov-accent) !important; }
+#dockRoot #cmd .core-glyph { color: var(--ov-accent); flex: none; }
+#dockRoot #cmdIn {
+  flex: 1; min-width: 0; height: 36px; border: 0; background: transparent;
+  font-size: 14px; color: var(--ov-ink); outline: none;
+}
+#dockRoot #cmdIn::placeholder { color: var(--ov-muted); }
+
+#dockRoot #dockModelPop {
+  position: absolute !important;
+  right: 118px !important; bottom: 62px !important; top: auto !important; left: auto !important;
+  width: 256px !important; max-height: 232px !important; overflow-y: auto;
+  padding: 6px !important;
+  background: var(--ov-top) !important;
+  border: 1px solid var(--ov-line-strong) !important;
+  border-radius: 14px !important;
+  box-shadow: var(--ov-shadow-win) !important;
+  z-index: 260;
+}
+#dockRoot #dockModelPop:not(.open) { display: none !important; }
+#dockRoot #dockModelPop.open {
+  display: flex !important;
+  flex-direction: column;
+  gap: 2px;
+  opacity: 1 !important;
+  visibility: visible !important;
+  pointer-events: auto !important;
+}
+
+#dockRoot .dock-pill.dock-icon.active {
+  background: var(--ov-accent-soft) !important;
+  color: var(--ov-accent-hover) !important;
+  border-color: var(--ov-accent-line) !important;
+}
+
+/* Dedicated zero-flicker model popover window (higher specificity & placed after #dockRoot rules) */
+html[data-view="dock-models"] #dockRoot {
+  position: fixed !important; inset: 0 !important; padding: 10px 10px 12px !important;
+  display: flex !important; flex-direction: column; justify-content: flex-end; align-items: stretch;
+}
+html[data-view="dock-models"] #dockRoot #reply,
+html[data-view="dock-models"] #dockRoot #cmd { display: none !important; }
+html[data-view="dock-models"] #dockRoot #cmdWrap {
+  position: relative !important; inset: auto !important; width: 100% !important; height: 100%;
+  display: flex !important; flex-direction: column; justify-content: flex-end;
+}
+html[data-view="dock-models"] #dockRoot #dockModelPop,
+html[data-view="dock-models"] #dockRoot #dockModelPop:not(.open) {
+  position: relative !important; inset: auto !important; right: auto !important; bottom: auto !important;
+  width: 100% !important; max-height: 100% !important;
+  display: flex !important; flex-direction: column; gap: 3px;
+  box-shadow: var(--ov-shadow-pill) !important;
+  opacity: 1 !important; visibility: visible !important; pointer-events: auto !important;
+}
+
+/* Dedicated zero-flicker Mode A reply bubble window */
+html[data-view="dock-reply"] #dockRoot {
+  position: fixed !important; inset: 0 !important; padding: 10px 14px 10px !important;
+  display: flex !important; flex-direction: column; justify-content: flex-end; align-items: stretch;
+}
+html[data-view="dock-reply"] #dockRoot #cmdWrap { display: none !important; }
+html[data-view="dock-reply"] #dockRoot #reply {
+  display: flex !important;
+  opacity: 1 !important;
+  visibility: visible !important;
+  pointer-events: auto !important;
+  transform: none !important;
+  max-height: 100%;
+}
+html[data-view="dock-reply"] #dockRoot #replyTxt {
+  max-height: calc(100vh - 76px);
+}
+
+/* =========================================================
+   STANDALONE FOREGROUND MODULE WINDOWS (MULTI-OPEN)
+   ========================================================= */
+.fg-window {
+  background: var(--ov-top) !important;
+  border: 1px solid rgba(98, 80, 60, .24) !important;
+  border-radius: 20px !important;
+  box-shadow: var(--ov-shadow-win) !important;
+  color: var(--ov-body);
+  overflow: hidden;
+  clip-path: none !important;
+}
+
+/* Native standalone foreground window fills its transparent Tauri window cleanly with shadow margin */
+html[data-view="news"] #newsDialog,
+html[data-view="trending"] #trendDialog,
+html[data-view="cloud"] #cloudVaultDialog,
+html[data-view="chat"] #chatPanel,
+html[data-view="settings"] #settingsDialog {
+  position: fixed !important;
+  inset: 10px !important;
+  width: auto !important;
+  height: auto !important;
+  max-width: none !important;
+  max-height: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  transform: none !important;
+  display: flex !important;
+  flex-direction: column !important;
+  z-index: 20 !important;
+}
+
+/* Preview mode: multi-open movable floating foreground windows */
+html[data-view="preview"] .fg-window {
+  position: fixed !important;
+  inset: auto !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  transform: none !important;
+  z-index: 300;
+  display: flex;
+  flex-direction: column;
+}
+html[data-view="preview"] dialog.fg-window:not([open]):not(.preview-open) {
+  display: none !important;
+}
+html[data-view="preview"] dialog.fg-window::backdrop {
+  background: transparent !important;
+  pointer-events: none !important;
+}
+
+html[data-view="preview"] #newsDialog { width: 680px; height: 540px; top: 68px; right: 64px; }
+html[data-view="preview"] #trendDialog { width: 740px; height: 550px; top: 96px; left: 164px; }
+html[data-view="preview"] #cloudVaultDialog { width: 920px; height: 610px; top: 72px; left: calc(50% - 460px); }
+html[data-view="preview"] #chatPanel { width: 780px; height: 530px; bottom: 132px; left: calc(50% - 390px); }
+html[data-view="preview"] #settingsDialog { width: 740px; height: 520px; top: 102px; left: calc(50% - 370px); }
+
+/* Unified Foreground Window Header (native drag region + warm ivory paper top) */
+.fg-window > header {
+  min-height: 52px;
+  padding: 0 14px 0 18px !important;
+  display: flex; align-items: center; gap: 10px;
+  background: linear-gradient(180deg, #FFFDF9 0%, #F7F1E7 100%) !important;
+  border-bottom: 1px solid var(--ov-line-soft) !important;
+  flex: none;
+  user-select: none;
+}
+html[data-view="preview"] .fg-window > header { cursor: grab; }
+html[data-view="preview"] .fg-window > header:active { cursor: grabbing; }
+.fg-window > header .spacer { flex: 1; }
+.fg-window > header h2 {
+  display: inline-flex; align-items: center; gap: 8px;
+  font-size: 14.5px; font-weight: 600; color: var(--ov-ink);
+  margin: 0 auto 0 0 !important;
+  flex: none;
+}
+/* News & Trending place filter/count pills right next to the title, then push status/actions right */
+#newsDialog > header h2,
+#trendDialog > header h2 {
+  margin: 0 !important;
+}
+#newsDialog > header #expandedStatus {
+  margin-left: auto;
+  margin-right: 4px;
+}
+#trendDialog > header #trendDetail {
+  margin-left: auto;
+  margin-right: 4px;
+}
+
+/* Warm Ivory Segmented Period Pills inside GitHub Trending Window */
+.period-pills {
+  display: inline-flex; align-items: center; gap: 2px;
+  padding: 3px; border-radius: 999px;
+  background: #EFE9DF;
+  border: 1px solid var(--ov-line-soft);
+  flex: none;
+}
+.period-pills button {
+  height: 26px; padding: 0 11px; border: 0; border-radius: 999px;
+  background: transparent; color: var(--ov-muted);
+  font: 500 12px/1 var(--sans); cursor: pointer;
+  transition: background .16s var(--ease), color .16s var(--ease), box-shadow .16s var(--ease);
+}
+.period-pills button:hover {
+  color: var(--ov-ink);
+  background: rgba(116, 98, 78, .07);
+}
+.period-pills button.active {
+  background: #FFFDF9;
+  color: var(--ov-ink);
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(72, 56, 38, .14);
+}
+
+/* Warm Ivory Expanded News List Typography & Badges */
+#expandedNews .tt {
+  display: block;
+  font-size: 14px; font-weight: 500; line-height: 1.5;
+  color: var(--ov-ink);
+}
+#expandedNews .newsItem:hover .tt { color: var(--ov-accent-hover); }
+#expandedNews .mt {
+  display: flex; align-items: center; gap: 8px; margin-top: 5px;
+  font-size: 12px; color: var(--ov-muted);
+}
+#expandedNews .mt em {
+  font-style: normal; padding: 1px 8px; border-radius: 999px;
+  background: var(--ov-accent-soft); color: var(--ov-accent-hover);
+  font-weight: 500;
+}
+
+/* Streamlined single-column desktop settings switch grid */
+#desktopSettings .switch-grid {
+  grid-template-columns: 1fr;
+}
+
+/* Foreground Chat Window refinement */
+#chatPanel {
+  transition: none !important;
+  opacity: 1 !important;
+  visibility: visible !important;
+  transform: none !important;
+  pointer-events: auto !important;
+}
+#chatPanel .chatTools {
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--ov-line-soft);
+  background: var(--ov-base);
+}
+#chatPanel #chatLog {
+  flex: 1; min-height: 0; overflow-y: auto;
+  padding: 16px 20px;
+  scroll-padding: 14px;
+}
+#chatPanel > footer {
+  padding: 10px 16px;
+  border-top: 1px solid var(--ov-line-soft);
+  background: var(--ov-base);
+  display: flex; align-items: center; gap: 10px;
+}
+
+/* News & Trending Window Content */
+#newsDialog #expandedNews,
+#trendDialog #trendList {
+  flex: 1; min-height: 0; overflow-y: auto;
+  scroll-padding: 12px;
+}
+
+/* Settings & Cloud Vault full-height bodies */
+#settingsDialog .settingsShell,
+#cloudVaultDialog .cloudShell {
+  flex: 1; min-height: 0;
+}
+
+/* Toast notification */
+#toast {
+  position: fixed; top: 18px; left: 50%; transform: translate(-50%, -8px);
+  z-index: 980; padding: 8px 16px; border-radius: 999px;
+  background: var(--ov-ink); color: var(--ov-top);
+  font-size: 12.5px; font-weight: 500;
+  opacity: 0; pointer-events: none;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, .24);
+  transition: opacity .18s var(--ease), transform .18s var(--ease);
+}
+#toast.show { opacity: 1; transform: translate(-50%, 0); }
+html[data-view="preview"] #toast { top: 56px; }
+
+/* =========================================================
+   BROWSER PREVIEW DESKTOP SIMULATOR (NON-NATIVE ONLY)
+   ========================================================= */
+#previewBackdrop {
+  position: fixed; inset: 0; z-index: 1;
+  transition: background .3s var(--ease);
+}
+#previewBackdrop[data-wp="morning"] {
+  background:
+    radial-gradient(ellipse 72% 62% at 24% 22%, rgba(255, 232, 200, .86), transparent 64%),
+    radial-gradient(ellipse 68% 64% at 82% 76%, rgba(164, 192, 178, .72), transparent 62%),
+    linear-gradient(135deg, #E8DFD1 0%, #D9CFC0 48%, #C3CFC6 100%);
+}
+#previewBackdrop[data-wp="dusk"] {
+  background:
+    radial-gradient(ellipse 60% 52% at 74% 28%, rgba(196, 122, 74, .34), transparent 60%),
+    radial-gradient(ellipse 70% 60% at 22% 80%, rgba(52, 86, 118, .48), transparent 62%),
+    linear-gradient(160deg, #171E29 0%, #242E3D 46%, #1C232B 100%);
+}
+#previewBackdrop[data-wp="forest"] {
+  background:
+    radial-gradient(ellipse 58% 58% at 62% 24%, rgba(242, 208, 138, .44), transparent 58%),
+    radial-gradient(ellipse 70% 66% at 20% 82%, rgba(36, 78, 62, .72), transparent 64%),
+    linear-gradient(145deg, #2D5246 0%, #486E5C 46%, #7E8E72 100%);
+}
+#previewBackdrop[data-wp="paper"] {
+  background:
+    radial-gradient(circle at 1px 1px, rgba(96, 86, 74, .11) 1px, transparent 0) 0 0 / 28px 28px,
+    linear-gradient(180deg, #F6F4F0 0%, #ECE8E1 100%);
+}
+
+#protoBar {
+  position: fixed; top: 12px; left: 50%; transform: translateX(-50%);
+  z-index: 900;
+  display: flex; align-items: center; gap: 5px;
+  padding: 5px 10px;
+  background: rgba(36, 31, 26, .86);
+  color: #F8F3EB;
+  border: 1px solid rgba(255, 253, 249, .18);
+  border-radius: 999px;
+  font-size: 12px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .24);
+}
+#protoBar .proto-tag {
+  padding: 2px 8px; border-radius: 999px;
+  background: rgba(196, 114, 57, .30); color: #FFD9BE;
+  font-weight: 600; font-size: 11px;
+}
+#protoBar .proto-sep { width: 1px; height: 14px; background: rgba(255, 255, 255, .20); margin: 0 2px; }
+#protoBar button {
+  padding: 3px 9px; border-radius: 999px; border: 0; background: transparent;
+  font-size: 12px; color: rgba(248, 243, 235, .82);
+  transition: background .15s var(--ease), color .15s var(--ease);
+}
+#protoBar button:hover { background: rgba(255, 255, 255, .14); color: #FFFDF9; }
+#protoBar button.active { background: var(--ov-accent); color: #FFFDF9; font-weight: 600; }
+
+#previewDesktopIcons {
+  position: fixed; top: 24px; left: 54px;
+  display: grid; grid-template-columns: 76px; grid-auto-rows: 84px; gap: 6px;
+  z-index: 10;
+}
+.desk-icon {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+  border-radius: 8px; padding: 6px 4px; background: transparent;
+  color: #FFFDF9; text-shadow: 0 1px 3px rgba(0, 0, 0, .58);
+  border: 1px solid transparent;
+  transition: background .15s var(--ease), border-color .15s var(--ease);
+}
+#previewBackdrop[data-wp="morning"] .desk-icon,
+#previewBackdrop[data-wp="paper"] .desk-icon {
+  color: var(--ov-ink);
+  text-shadow: 0 1px 2px rgba(255, 255, 255, .85);
+}
+.desk-icon:hover { background: rgba(255, 255, 255, .20); border-color: rgba(255, 255, 255, .28); }
+.desk-icon.selected { background: rgba(196, 114, 57, .26); border-color: rgba(196, 114, 57, .65); }
+.desk-icon .ico-box {
+  width: 38px; height: 38px; border-radius: 10px;
+  display: grid; place-items: center;
+  background: linear-gradient(180deg, rgba(255, 253, 249, .92), rgba(242, 235, 224, .88));
+  color: var(--ov-ink);
+  border: 1px solid rgba(108, 90, 70, .20);
+  box-shadow: 0 4px 10px rgba(24, 18, 12, .18);
+}
+.desk-icon svg {
+  width: 20px; height: 20px; fill: none; stroke: currentColor;
+  stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
+}
+.desk-icon span { font-size: 12px; line-height: 1.2; }
+
+#previewTaskbar {
+  position: fixed; left: 0; right: 0; bottom: 0; height: 44px; z-index: 800;
+  background: linear-gradient(180deg, #F6F2EC 0%, #ECE6DC 100%);
+  border-top: 1px solid rgba(108, 90, 70, .18);
+  display: flex; align-items: center; justify-content: center;
+}
+#previewTaskbar .tb-pill {
+  padding: 4px 12px; border-radius: 999px;
+  background: var(--ov-accent-soft); color: var(--ov-accent-hover);
+  font-size: 11.5px; font-weight: 600;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .001ms !important; transition-duration: .001ms !important; }
+}

@@ -1,13 +1,13 @@
+import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 
-export type SettingsSection = 'models' | 'feeds' | 'trending' | 'horizon' | 'desktop';
+export type SettingsSection = 'models' | 'feeds' | 'trending' | 'desktop';
 
 const SECTION_LABELS: Record<SettingsSection, string> = {
   models: 'AI 模型',
-  feeds: '新闻资讯',
-  trending: 'GitHub 趋势',
-  horizon: '认知视界',
-  desktop: '桌面与性能',
+  feeds: '每日新闻',
+  trending: 'GitHub 热榜',
+  desktop: '桌面与窗口',
 };
 
 const dirtySections = new Set<SettingsSection>();
@@ -15,6 +15,19 @@ const resetHandlers = new Map<SettingsSection, () => void>();
 let currentSection: SettingsSection = 'models';
 let pendingAction: { kind: 'switch'; target: SettingsSection } | { kind: 'close' } | null = null;
 let syncBadgeTimer: number | undefined;
+let closeHandler: (() => void) | null = null;
+let openHandler: ((section: SettingsSection) => void) | null = null;
+let standaloneWindowMode = false;
+
+export function configureSettingsHost(options: {
+  standalone?: boolean;
+  onOpen?: (section: SettingsSection) => void;
+  onClose?: () => void;
+}) {
+  standaloneWindowMode = !!options.standalone;
+  openHandler = options.onOpen ?? null;
+  closeHandler = options.onClose ?? null;
+}
 
 export function flashSettingsSync(message = '✓ 已同步') {
   if (typeof document === 'undefined' || typeof document.getElementById !== 'function') return;
@@ -30,8 +43,28 @@ export function flashSettingsSync(message = '✓ 已同步') {
 
 function getDialog() {
   return typeof document.getElementById === 'function'
-    ? document.getElementById('settingsDialog') as HTMLDialogElement | null
+    ? document.getElementById('settingsDialog') as (HTMLElement & { open?: boolean; showModal?: () => void; close?: () => void }) | null
     : null;
+}
+
+function isDialogOpen(dialog: ReturnType<typeof getDialog>): boolean {
+  if (!dialog) return false;
+  if (standaloneWindowMode) return !dialog.hidden;
+  if (typeof dialog.open === 'boolean') return dialog.open;
+  return !dialog.hidden;
+}
+
+function performClose(dialog: ReturnType<typeof getDialog>) {
+  if (closeHandler) {
+    closeHandler();
+    return;
+  }
+  if (dialog && typeof dialog.close === 'function') {
+    dialog.close();
+  } else if (dialog) {
+    dialog.hidden = true;
+    dialog.dispatchEvent(new Event('close'));
+  }
 }
 
 function navButtons() {
@@ -54,12 +87,14 @@ function hideUnsavedBanner() {
   if (banner) banner.hidden = true;
 }
 
-function showUnsavedBanner(sections: SettingsSection[], action: { kind: 'switch'; target: SettingsSection } | { kind: 'close' }) {
+function showUnsavedBanner(
+  sections: SettingsSection[],
+  action: { kind: 'switch'; target: SettingsSection } | { kind: 'close' },
+) {
   pendingAction = action;
   const banner = document.getElementById('settingsUnsaved');
   const text = document.getElementById('settingsUnsavedText');
   if (!banner || !text) {
-    // Fallback when running in minimal test DOMs without the banner element.
     discardPending();
     return;
   }
@@ -72,7 +107,7 @@ function showUnsavedBanner(sections: SettingsSection[], action: { kind: 'switch'
   keep?.focus();
 }
 
-function applySection(section: SettingsSection) {
+export function applySection(section: SettingsSection) {
   currentSection = section;
   hideUnsavedBanner();
   for (const button of navButtons()) {
@@ -109,7 +144,7 @@ function discardPending() {
     dirtySections.delete(section);
   }
   updateNavBadges();
-  getDialog()?.close();
+  performClose(getDialog());
 }
 
 export function setSectionDirty(section: SettingsSection, dirty: boolean) {
@@ -145,24 +180,32 @@ export function requestSectionChange(target: SettingsSection) {
 
 export function requestCloseSettings() {
   const dialog = getDialog();
-  if (!dialog?.open) return;
+  if (!isDialogOpen(dialog)) return;
   if (dirtySections.size > 0) {
     showUnsavedBanner([...dirtySections], { kind: 'close' });
     return;
   }
   hideUnsavedBanner();
-  dialog.close();
+  performClose(dialog);
 }
 
 export function openSettings(section: SettingsSection = 'models') {
+  if (openHandler) {
+    openHandler(section);
+    return;
+  }
   const dialog = getDialog();
-  if (!dialog) return;
-  if (!dialog.open) {
+  if (!dialog) {
+    void invoke('open_module_window', { module: 'settings', section }).catch(() => {});
+    return;
+  }
+  if (!isDialogOpen(dialog)) {
     dirtySections.clear();
     updateNavBadges();
     hideUnsavedBanner();
     dialog.dispatchEvent(new Event('prepare-settings'));
-    dialog.showModal();
+    if (typeof dialog.showModal === 'function') dialog.showModal();
+    else dialog.hidden = false;
     applySection(section);
     return;
   }
@@ -197,5 +240,21 @@ export function setupSettings(native: boolean, toast: (message: string) => void)
     hideUnsavedBanner();
   });
 
-  if (native) void listen('open-settings', () => openSettings()).catch(() => toast('托盘设置入口不可用'));
+  if (native) {
+    void listen<string>('jarvis:navigate-section', event => {
+      const target = event.payload as SettingsSection;
+      if (target && target in SECTION_LABELS) {
+        dirtySections.clear();
+        updateNavBadges();
+        dialog?.dispatchEvent(new Event('prepare-settings'));
+        applySection(target);
+      }
+    }).catch(() => toast('设置页签同步不可用'));
+    void listen('jarvis:window-shown', () => {
+      dirtySections.clear();
+      updateNavBadges();
+      hideUnsavedBanner();
+      dialog?.dispatchEvent(new Event('prepare-settings'));
+    }).catch(() => {});
+  }
 }

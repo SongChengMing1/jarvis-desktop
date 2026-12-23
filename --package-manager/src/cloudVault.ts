@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { Settings } from './chat';
-import type { HudVisibility } from './hudPerf';
+import type { HudVisibility } from './preferences';
 import { initCloudFiles } from './cloudFiles';
 import { initCloudNotes } from './cloudNotes';
 import { initCloudSecrets } from './cloudSecrets';
@@ -20,10 +20,12 @@ import {
 
 export interface CloudVaultOptions {
   nativeWindows: boolean;
+  standalone?: boolean;
   getModels?: () => Settings[];
   onOpenAiSettings?: () => void;
   onStatusChange?: (status: CloudStatus, vaultUnlocked?: boolean) => void;
   onToast?: (message: string, title?: string) => void;
+  onClose?: () => void;
 }
 
 export interface CloudVaultController {
@@ -161,7 +163,6 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
         getModels: options.getModels,
         onOpenAiSettings: options.onOpenAiSettings
           ? () => {
-              dialog.close();
               options.onOpenAiSettings?.();
             }
           : undefined,
@@ -446,7 +447,10 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
   }
 
   headerAccountBtn?.addEventListener('click', () => switchSection('connect'));
-  closeBtn?.addEventListener('click', () => dialog.close());
+  closeBtn?.addEventListener('click', () => {
+    if (options.onClose) options.onClose();
+    else dialog.close();
+  });
   connectBtn?.addEventListener('click', () => void handleConnect());
   cancelBtn?.addEventListener('click', handleCancelAuth);
   verifyBtn?.addEventListener('click', () => void handleVerify());
@@ -491,7 +495,9 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
   return {
     open(section?: CloudSection) {
       if (section) switchSection(section);
-      if (!dialog.open) dialog.showModal();
+      if (!options.standalone && !dialog.open && typeof dialog.showModal === 'function') {
+        dialog.showModal();
+      }
       if (!loaded) {
         void refreshStatus();
       } else {
