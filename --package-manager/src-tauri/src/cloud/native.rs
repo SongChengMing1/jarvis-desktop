@@ -668,7 +668,7 @@ pub(crate) fn pick_local_files(
         match filter {
             FilePickerFilter::Jcv => {
                 let spec = [COMDLG_FILTERSPEC {
-                    pszName: w!("JARVIS 加密密码库 (*.jcv)"),
+                    pszName: w!("Trove 加密密码库 (*.jcv)"),
                     pszSpec: w!("*.jcv"),
                 }];
                 let _ = dialog.SetFileTypes(&spec);
@@ -1017,7 +1017,7 @@ fn wait_for_oauth_callback(
                     Ok(code) => {
                         let html = oauth_callback_html(
                             true,
-                            "授权已收到，你可以关闭此标签页并返回 JARVIS 云匣。",
+                            "授权已收到，你可以关闭此标签页并返回 Trove 云匣。",
                         );
                         write_http_response(&mut stream, "200 OK", &html);
                         return Ok(code);

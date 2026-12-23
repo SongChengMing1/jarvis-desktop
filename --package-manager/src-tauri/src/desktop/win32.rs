@@ -1,0 +1,514 @@
+use std::{
+    io,
+    mem::size_of,
+    ptr::null_mut,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, RecvTimeoutError, Sender},
+    },
+    thread::{self, JoinHandle},
+    time::Duration,
+};
+
+use winapi::{
+    shared::{
+        minwindef::{DWORD, LPARAM, LRESULT, UINT, WPARAM},
+        windef::{HWND, POINT},
+    },
+    um::{
+        commctrl::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
+        dwmapi::DwmSetWindowAttribute,
+        errhandlingapi::GetLastError,
+        winuser::{
+            AppendMenuW, AttachThreadInput, BringWindowToTop, CreatePopupMenu, DestroyMenu,
+            GWL_EXSTYLE, GetCursorPos, GetForegroundWindow, GetWindowLongW,
+            GetWindowThreadProcessId, HWND_NOTOPMOST, HWND_TOPMOST, IsIconic, IsWindow,
+            IsWindowVisible, KillTimer, MF_SEPARATOR, MF_STRING, MOD_ALT, MOD_NOREPEAT,
+            PostMessageW, RegisterHotKey, SPI_SETWORKAREA, SW_HIDE, SW_RESTORE, SW_SHOW,
+            SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+            SWP_NOZORDER, SWP_SHOWWINDOW, SetActiveWindow, SetForegroundWindow, SetTimer,
+            SetWindowLongW, SetWindowPos, ShowWindow, TPM_LEFTALIGN, TPM_RETURNCMD,
+            TPM_RIGHTBUTTON, TPM_TOPALIGN, TrackPopupMenuEx, UnregisterHotKey, VK_SPACE, WM_APP,
+            WM_DISPLAYCHANGE, WM_ENDSESSION, WM_HOTKEY, WM_NCDESTROY, WM_NULL, WM_SETTINGCHANGE,
+            WM_TIMER, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+        },
+    },
+};
+use windows::Win32::System::Threading::GetCurrentThreadId;
+
+use crate::capsule::is_fullscreen_notification_state;
+
+const SUBCLASS_ID: usize = 1;
+const DISPLAY_REFIT_TIMER: usize = 0x5452;
+const DISPLAY_REFIT_DEBOUNCE_MS: u32 = 120;
+const DWMWA_WINDOW_CORNER_PREFERENCE: DWORD = 33;
+const DWMWCP_ROUND: u32 = 2;
+const ERROR_HOTKEY_ALREADY_REGISTERED: u32 = 1409;
+const FULLSCREEN_POLL_INTERVAL: Duration = Duration::from_millis(1000);
+
+pub(super) const HOTKEY_QUICK_CHAT_ID: i32 = 0x5443;
+pub(super) const WM_TROVE_WAKE: UINT = WM_APP + 0x54;
+
+#[link(name = "shell32")]
+unsafe extern "system" {
+    fn SHQueryUserNotificationState(pquns: *mut i32) -> i32;
+}
+
+#[derive(Default)]
+pub(super) struct MainWindowCallbacks {
+    pub(super) on_hotkey: Option<Box<dyn Fn()>>,
+    pub(super) on_display_change: Option<Box<dyn Fn()>>,
+    pub(super) on_session_end: Option<Box<dyn Fn()>>,
+    pub(super) on_wake: Option<Box<dyn Fn()>>,
+}
+
+struct SubclassState {
+    callbacks: MainWindowCallbacks,
+}
+
+/// Applies Windows 11 native DWM rounded corners (gracefully ignored on Windows 10).
+pub(super) fn apply_rounded_corners(hwnd: HWND) {
+    if hwnd.is_null() {
+        return;
+    }
+    let preference = DWMWCP_ROUND;
+    unsafe {
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            (&preference as *const u32).cast(),
+            size_of::<u32>() as DWORD,
+        );
+    }
+}
+
+/// Configures the lightweight side floating capsule as an always-on-top, non-activating
+/// tool window so it is 100% immune to Win+D and never steals focus from foreground apps.
+pub(super) fn configure_capsule_window_style(hwnd: HWND) {
+    if hwnd.is_null() {
+        return;
+    }
+    unsafe {
+        let ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+        let next_style =
+            (ex_style | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE) & !WS_EX_APPWINDOW;
+        if next_style != ex_style {
+            SetWindowLongW(hwnd, GWL_EXSTYLE, next_style as i32);
+        }
+        SetWindowPos(
+            hwnd,
+            HWND_TOPMOST,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+        );
+    }
+}
+
+/// Configures the quick-chat popover as a topmost tool window outside Alt+Tab / Taskbar.
+pub(super) fn configure_quick_chat_window_style(hwnd: HWND) {
+    if hwnd.is_null() {
+        return;
+    }
+    unsafe {
+        let ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+        let next_style = (ex_style | WS_EX_TOOLWINDOW) & !WS_EX_APPWINDOW;
+        if next_style != ex_style {
+            SetWindowLongW(hwnd, GWL_EXSTYLE, next_style as i32);
+        }
+        SetWindowPos(
+            hwnd,
+            HWND_TOPMOST,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+        );
+    }
+}
+
+/// Queries live Win32 state to determine whether a window is genuinely visible and unminimized.
+pub(super) fn is_window_effectively_shown(hwnd: HWND) -> bool {
+    if hwnd.is_null() {
+        return false;
+    }
+    unsafe { IsWindow(hwnd) != 0 && IsWindowVisible(hwnd) != 0 && IsIconic(hwnd) == 0 }
+}
+
+/// Returns true if the window is currently visible, unminimized, and holds foreground focus.
+pub(super) fn is_window_foreground(hwnd: HWND) -> bool {
+    if !is_window_effectively_shown(hwnd) {
+        return false;
+    }
+    unsafe { GetForegroundWindow() == hwnd }
+}
+
+/// Reliably restores and focuses a normal window (such as `main`) even after Win+D
+/// or switching between multiple third-party apps.
+pub(super) fn restore_and_focus_window(hwnd: HWND) {
+    if hwnd.is_null() {
+        return;
+    }
+    unsafe {
+        if IsWindow(hwnd) == 0 {
+            return;
+        }
+        if IsIconic(hwnd) != 0 {
+            ShowWindow(hwnd, SW_RESTORE);
+        } else {
+            ShowWindow(hwnd, SW_SHOW);
+        }
+        // Briefly lift above any Win+D Show-Desktop WorkerW layer, then return to normal Z-order.
+        SetWindowPos(
+            hwnd,
+            HWND_TOPMOST,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+        );
+        SetWindowPos(
+            hwnd,
+            HWND_NOTOPMOST,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+        );
+        focus_window_reliably(hwnd);
+    }
+}
+
+/// Reliably shows and focuses a topmost popover window (such as `quick-chat`).
+pub(super) fn show_topmost_and_focus(hwnd: HWND) {
+    if hwnd.is_null() {
+        return;
+    }
+    unsafe {
+        if IsWindow(hwnd) == 0 {
+            return;
+        }
+        ShowWindow(hwnd, SW_SHOW);
+        SetWindowPos(
+            hwnd,
+            HWND_TOPMOST,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+        );
+        focus_window_reliably(hwnd);
+    }
+}
+
+unsafe fn focus_window_reliably(hwnd: HWND) {
+    unsafe {
+        let foreground = GetForegroundWindow();
+        let fg_tid = if !foreground.is_null() {
+            GetWindowThreadProcessId(foreground, null_mut())
+        } else {
+            0
+        };
+        let cur_tid = GetCurrentThreadId();
+        let attached =
+            fg_tid != 0 && fg_tid != cur_tid && AttachThreadInput(fg_tid, cur_tid, 1) != 0;
+        BringWindowToTop(hwnd);
+        SetForegroundWindow(hwnd);
+        SetActiveWindow(hwnd);
+        if attached {
+            AttachThreadInput(fg_tid, cur_tid, 0);
+        }
+    }
+}
+
+/// Shows the side capsule without stealing foreground focus or altering Z-order away from topmost.
+pub(super) fn show_capsule_noactivate(hwnd: HWND) {
+    if hwnd.is_null() {
+        return;
+    }
+    unsafe {
+        if IsWindow(hwnd) == 0 {
+            return;
+        }
+        ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        SetWindowPos(
+            hwnd,
+            HWND_TOPMOST,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+        );
+    }
+}
+
+pub(super) fn hide_window(hwnd: HWND) {
+    if hwnd.is_null() {
+        return;
+    }
+    unsafe {
+        if IsWindow(hwnd) != 0 {
+            ShowWindow(hwnd, SW_HIDE);
+        }
+    }
+}
+
+pub(super) fn move_resize_window(
+    hwnd: HWND,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    keep_size: bool,
+) -> bool {
+    if hwnd.is_null() {
+        return false;
+    }
+    let flags = if keep_size {
+        SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
+    } else {
+        SWP_NOZORDER | SWP_NOACTIVATE
+    };
+    unsafe { SetWindowPos(hwnd, null_mut(), x, y, width, height, flags) != 0 }
+}
+
+pub(super) fn resize_window_keep_pos(hwnd: HWND, width: i32, height: i32) -> bool {
+    if hwnd.is_null() {
+        return false;
+    }
+    unsafe {
+        SetWindowPos(
+            hwnd,
+            null_mut(),
+            0,
+            0,
+            width,
+            height,
+            SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+        ) != 0
+    }
+}
+
+/// Registers or unregisters the global `Alt+Space` hotkey bound to `main_hwnd`.
+pub(super) fn set_quick_chat_hotkey(hwnd: HWND, enabled: bool) -> Result<bool, String> {
+    if hwnd.is_null() {
+        return Err("主窗口尚未初始化，无法设置全局快捷键".into());
+    }
+    unsafe {
+        let _ = UnregisterHotKey(hwnd, HOTKEY_QUICK_CHAT_ID);
+        if !enabled {
+            return Ok(false);
+        }
+        let modifiers = (MOD_ALT | MOD_NOREPEAT) as UINT;
+        let ok = RegisterHotKey(hwnd, HOTKEY_QUICK_CHAT_ID, modifiers, VK_SPACE as UINT);
+        if ok != 0 {
+            Ok(true)
+        } else {
+            let code = GetLastError();
+            if code == ERROR_HOTKEY_ALREADY_REGISTERED {
+                Err("快捷键 Alt+Space 已被其他程序占用，可在其他应用中释放或在此关闭热键".into())
+            } else {
+                Err(format!("无法注册全局快捷键 Alt+Space（错误码 {code}）"))
+            }
+        }
+    }
+}
+
+/// Installs a clean message subclass on `main` for global hotkeys, single-instance wake,
+/// display/work-area changes, and session shutdown. Never touches Z-order or Progman/WorkerW.
+pub(super) fn install_main_subclass(hwnd: HWND, callbacks: MainWindowCallbacks) -> io::Result<()> {
+    let state = Box::into_raw(Box::new(SubclassState { callbacks }));
+    unsafe {
+        if SetWindowSubclass(hwnd, Some(main_window_proc), SUBCLASS_ID, state as usize) == 0 {
+            drop(Box::from_raw(state));
+            return Err(io::Error::other("无法安装主窗口系统消息处理"));
+        }
+    }
+    Ok(())
+}
+
+unsafe extern "system" fn main_window_proc(
+    hwnd: HWND,
+    message: UINT,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    subclass_id: usize,
+    data: usize,
+) -> LRESULT {
+    unsafe {
+        match message {
+            WM_HOTKEY if wparam as i32 == HOTKEY_QUICK_CHAT_ID => {
+                if data != 0 {
+                    let state = &*(data as *const SubclassState);
+                    if let Some(cb) = state.callbacks.on_hotkey.as_ref() {
+                        cb();
+                    }
+                }
+                return 0;
+            }
+            msg if msg == WM_TROVE_WAKE => {
+                if data != 0 {
+                    let state = &*(data as *const SubclassState);
+                    if let Some(cb) = state.callbacks.on_wake.as_ref() {
+                        cb();
+                    }
+                }
+                return 0;
+            }
+            WM_DISPLAYCHANGE => {
+                if data != 0
+                    && (*(data as *const SubclassState))
+                        .callbacks
+                        .on_display_change
+                        .is_some()
+                {
+                    SetTimer(hwnd, DISPLAY_REFIT_TIMER, DISPLAY_REFIT_DEBOUNCE_MS, None);
+                }
+            }
+            WM_SETTINGCHANGE if wparam == SPI_SETWORKAREA as WPARAM || wparam == 0 => {
+                if data != 0
+                    && (*(data as *const SubclassState))
+                        .callbacks
+                        .on_display_change
+                        .is_some()
+                {
+                    SetTimer(hwnd, DISPLAY_REFIT_TIMER, DISPLAY_REFIT_DEBOUNCE_MS, None);
+                }
+            }
+            WM_TIMER if wparam == DISPLAY_REFIT_TIMER => {
+                KillTimer(hwnd, DISPLAY_REFIT_TIMER);
+                if data != 0 {
+                    let state = &*(data as *const SubclassState);
+                    if let Some(cb) = state.callbacks.on_display_change.as_ref() {
+                        cb();
+                    }
+                }
+                return 0;
+            }
+            WM_ENDSESSION if wparam != 0 => {
+                if data != 0 {
+                    let state = &*(data as *const SubclassState);
+                    if let Some(cb) = state.callbacks.on_session_end.as_ref() {
+                        cb();
+                    }
+                }
+            }
+            WM_NCDESTROY => {
+                let _ = UnregisterHotKey(hwnd, HOTKEY_QUICK_CHAT_ID);
+                KillTimer(hwnd, DISPLAY_REFIT_TIMER);
+                RemoveWindowSubclass(hwnd, Some(main_window_proc), subclass_id);
+                if data != 0 {
+                    drop(Box::from_raw(data as *mut SubclassState));
+                }
+            }
+            _ => {}
+        }
+        DefSubclassProc(hwnd, message, wparam, lparam)
+    }
+}
+
+/// Shows an unclipped native Win32 context menu at the current screen cursor position
+/// and returns the chosen item ID (`0` if dismissed without selection).
+pub(super) fn show_native_popup_menu(owner: HWND, entries: &[(u32, Option<&str>)]) -> u32 {
+    if owner.is_null() {
+        return 0;
+    }
+    unsafe {
+        let menu = CreatePopupMenu();
+        if menu.is_null() {
+            return 0;
+        }
+        for &(id, label) in entries {
+            match label {
+                Some(text) => {
+                    let wide_label: Vec<u16> = text.encode_utf16().chain([0]).collect();
+                    AppendMenuW(menu, MF_STRING, id as usize, wide_label.as_ptr());
+                }
+                None => {
+                    AppendMenuW(menu, MF_SEPARATOR, 0, null_mut());
+                }
+            }
+        }
+        let mut pt = POINT { x: 0, y: 0 };
+        let _ = GetCursorPos(&mut pt);
+        // MSDN pattern: ensure menu dismisses reliably when clicking outside.
+        SetForegroundWindow(owner);
+        let chosen = TrackPopupMenuEx(
+            menu,
+            TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RIGHTBUTTON,
+            pt.x,
+            pt.y,
+            owner,
+            null_mut(),
+        );
+        PostMessageW(owner, WM_NULL, 0, 0);
+        DestroyMenu(menu);
+        if chosen > 0 { chosen as u32 } else { 0 }
+    }
+}
+
+/// Checks official Windows `SHQueryUserNotificationState` to detect fullscreen games,
+/// fullscreen videos, or presentation mode without Z-order scanning.
+pub(super) fn is_fullscreen_app_active() -> bool {
+    let mut state: i32 = 0;
+    let hr = unsafe { SHQueryUserNotificationState(&mut state) };
+    hr >= 0 && is_fullscreen_notification_state(state)
+}
+
+/// Lightweight low-frequency watcher that hides the side capsule automatically during
+/// fullscreen games, videos, or presentations and restores it when leaving fullscreen.
+pub(super) struct FullscreenWatcher {
+    stop: Sender<()>,
+    worker: Option<JoinHandle<()>>,
+}
+
+impl FullscreenWatcher {
+    pub(super) fn start(
+        capsule_enabled: Arc<AtomicBool>,
+        on_change: impl Fn(bool) + Send + 'static,
+    ) -> io::Result<Self> {
+        let (stop, stopped) = mpsc::channel();
+        let worker = thread::Builder::new()
+            .name("trove-fullscreen-watch".into())
+            .spawn(move || {
+                let mut was_fullscreen = false;
+                loop {
+                    let fullscreen = if capsule_enabled.load(Ordering::Relaxed) {
+                        is_fullscreen_app_active()
+                    } else {
+                        false
+                    };
+                    if fullscreen != was_fullscreen {
+                        was_fullscreen = fullscreen;
+                        on_change(fullscreen);
+                    }
+                    if stopped.recv_timeout(FULLSCREEN_POLL_INTERVAL)
+                        != Err(RecvTimeoutError::Timeout)
+                    {
+                        break;
+                    }
+                }
+            })?;
+        Ok(Self {
+            stop,
+            worker: Some(worker),
+        })
+    }
+}
+
+impl Drop for FullscreenWatcher {
+    fn drop(&mut self) {
+        let _ = self.stop.send(());
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}

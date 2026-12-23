@@ -11,11 +11,15 @@ use serde::{Deserialize, Serialize};
 #[cfg(target_os = "windows")]
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::edge_pills::EdgePillsLayout;
+use crate::capsule::CapsuleConfig;
 
 const MAX_CORRUPT_BACKUPS: usize = 3;
 
 static CONFIG_LOCK: Mutex<()> = Mutex::new(());
+
+fn default_true() -> bool {
+    true
+}
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -26,11 +30,23 @@ pub(crate) enum TrendingPeriod {
     Monthly,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub(crate) struct HudPreferences {
     pub(crate) trending_period: TrendingPeriod,
     pub(crate) trending_model_id: String,
+    #[serde(default = "default_true")]
+    pub(crate) quick_chat_hotkey_enabled: bool,
+}
+
+impl Default for HudPreferences {
+    fn default() -> Self {
+        Self {
+            trending_period: TrendingPeriod::default(),
+            trending_model_id: String::new(),
+            quick_chat_hotkey_enabled: true,
+        }
+    }
 }
 
 impl HudPreferences {
@@ -44,7 +60,7 @@ impl HudPreferences {
 #[serde(default, rename_all = "camelCase")]
 pub(crate) struct HudConfig {
     pub(crate) preferences: HudPreferences,
-    pub(crate) edge_pills: EdgePillsLayout,
+    pub(crate) capsule: CapsuleConfig,
 }
 
 pub(crate) struct ConfigLoadOutcome {
@@ -95,15 +111,27 @@ pub(crate) async fn save_hud_preferences(
     })
     .await
     .map_err(|error| format!("无法保存偏好设置（{error}）"))??;
+    let _ = app.emit("trove:preferences-updated", &saved);
     let _ = app.emit("jarvis:preferences-updated", &saved);
     Ok(saved)
 }
 
 #[cfg(target_os = "windows")]
-pub(crate) fn persist_edge_pills(app: &AppHandle, layout: EdgePillsLayout) -> Result<(), String> {
-    let clean = layout.sanitized();
+pub(crate) fn persist_capsule_config(
+    app: &AppHandle,
+    capsule: CapsuleConfig,
+) -> Result<(), String> {
+    let clean = capsule.sanitized();
     HudConfig::update(&config_path(app)?, |config| {
-        config.edge_pills = clean;
+        config.capsule = clean;
+        Ok(())
+    })
+}
+
+#[cfg(target_os = "windows")]
+pub(crate) fn persist_quick_chat_hotkey(app: &AppHandle, enabled: bool) -> Result<(), String> {
+    HudConfig::update(&config_path(app)?, |config| {
+        config.preferences.quick_chat_hotkey_enabled = enabled;
         Ok(())
     })
 }
@@ -120,7 +148,7 @@ impl HudConfig {
             Ok(data) => match serde_json::from_slice::<Self>(&data) {
                 Ok(mut config) => {
                     config.preferences = config.preferences.sanitized();
-                    config.edge_pills = config.edge_pills.sanitized();
+                    config.capsule = config.capsule.sanitized();
                     Ok(ConfigLoadOutcome {
                         config,
                         recovered_backup: None,
@@ -217,7 +245,7 @@ impl HudConfig {
                 let mut config: Self = serde_json::from_slice(&data)
                     .map_err(|error| format!("无法解析应用配置（{error}）"))?;
                 config.preferences = config.preferences.sanitized();
-                config.edge_pills = config.edge_pills.sanitized();
+                config.capsule = config.capsule.sanitized();
                 Ok(config)
             }
             Err(error) if error.kind() == ErrorKind::NotFound => Ok(Self::default()),
@@ -243,14 +271,14 @@ impl HudConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::edge_pills::{EdgePillPlacement, EdgeSide};
+    use crate::capsule::EdgeSide;
     use std::time::SystemTime;
 
     #[test]
-    fn migrates_legacy_v1_config_gracefully_and_persists_edge_pills() {
+    fn migrates_legacy_v1_and_v2_config_gracefully_and_persists_capsule() {
         let stamp = SystemTime::UNIX_EPOCH.elapsed().unwrap().as_nanos();
         let directory =
-            std::env::temp_dir().join(format!("jarvis-prefs-v2-{}-{stamp}", std::process::id()));
+            std::env::temp_dir().join(format!("trove-prefs-v21-{}-{stamp}", std::process::id()));
         let path = directory.join("hud.json");
         fs::create_dir_all(&directory).unwrap();
 
@@ -258,12 +286,15 @@ mod tests {
             "projects": [
                 {"name": "demo", "location": {"kind": "windows", "path": r"D:\demo"}}
             ],
+            "edgePills": {
+                "news": {"side": "left", "yRatio": 0.2},
+                "trending": {"side": "right", "yRatio": 0.4},
+                "cloud": {"side": "right", "yRatio": 0.6}
+            },
             "preferences": {
                 "theme": "jarvis",
                 "performanceMode": "eco",
                 "hideDesktopIcons": true,
-                "orbitRotation": true,
-                "backgroundEffects": false,
                 "trendingPeriod": "weekly",
                 "trendingModelId": "  deepseek-main  "
             }
@@ -273,20 +304,25 @@ mod tests {
         let loaded = HudConfig::load(&path).unwrap();
         assert_eq!(loaded.preferences.trending_period, TrendingPeriod::Weekly);
         assert_eq!(loaded.preferences.trending_model_id, "deepseek-main");
-        assert_eq!(loaded.edge_pills, EdgePillsLayout::default());
+        assert!(loaded.preferences.quick_chat_hotkey_enabled);
+        assert_eq!(loaded.capsule, CapsuleConfig::default());
 
         HudConfig::update(&path, |config| {
-            config.edge_pills.cloud = EdgePillPlacement {
+            config.capsule = CapsuleConfig {
+                enabled: false,
                 side: EdgeSide::Left,
-                y_ratio: 0.35,
+                y_ratio: 0.25,
             };
+            config.preferences.quick_chat_hotkey_enabled = false;
             Ok(())
         })
         .unwrap();
 
         let reloaded = HudConfig::load(&path).unwrap();
-        assert_eq!(reloaded.edge_pills.cloud.side, EdgeSide::Left);
-        assert!((reloaded.edge_pills.cloud.y_ratio - 0.35).abs() < 1e-9);
+        assert!(!reloaded.capsule.enabled);
+        assert_eq!(reloaded.capsule.side, EdgeSide::Left);
+        assert!((reloaded.capsule.y_ratio - 0.25).abs() < 1e-9);
+        assert!(!reloaded.preferences.quick_chat_hotkey_enabled);
         assert_eq!(reloaded.preferences.trending_period, TrendingPeriod::Weekly);
 
         fs::remove_dir_all(directory).unwrap();
@@ -296,7 +332,7 @@ mod tests {
     fn recovers_corrupt_config_with_backup_and_retention() {
         let stamp = SystemTime::UNIX_EPOCH.elapsed().unwrap().as_nanos();
         let directory =
-            std::env::temp_dir().join(format!("jarvis-recover-v2-{}-{stamp}", std::process::id()));
+            std::env::temp_dir().join(format!("trove-recover-v21-{}-{stamp}", std::process::id()));
         let path = directory.join("hud.json");
         fs::create_dir_all(&directory).unwrap();
 

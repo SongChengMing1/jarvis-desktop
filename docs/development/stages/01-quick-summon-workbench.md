@@ -1,6 +1,6 @@
 # 01 快捷入口与单主工作台架构重构
 
-**状态** 2026-12-23，**阶段 1.1 已完成**（已完成 `Win+D` 窗口消失根因诊断、新架构拍板、品牌定名为 **Trove（案匣）**、`AGENTS.md` / 设计规范 / 开发路线图重置，并交付暖米白单主工作台 + 快捷对话浮窗 + 侧边悬浮胶囊交互原型；待原型验收并提交 Git 检查点后进入阶段 1.2 Rust 原生底座重构）。
+**状态** 2026-12-23，**阶段 1.1–1.3 全部开发与本地自动化验证已完成**（Rust `cargo fmt / check / test` 42/42 通过、TypeScript `tsc --noEmit` 0 错误、前端单元测试 51/51 通过，版本号 `2.1.0-alpha.1`；待阶段 1.4 在真实 Windows 11 桌面运行 `.\dev-windows.ps1` / `npm run build` 完成实机验收）。
 
 [开发路线图](../README.md)
 
@@ -42,11 +42,31 @@
 ## 分阶段实施里程碑
 
 - [x] **1.1 品牌定名、规范更新与暖米白交互原型验收**（2026-12-23）：确定新名称 **Trove（案匣）**，更新 `AGENTS.md`（同步新架构，补充 `AGENTS.md` 自动维护与阶段性 Git 提交提示规范）、设计技能与开发路线图，交付 `prototypes/warm-ivory-workbench.html` 单文件高保真交互原型并通过脚本语法与设计规则自检。
-- [ ] **1.2 Rust 原生窗口、全局热键与侧边胶囊底座重构**：清理 `layer.rs` / `fullscreen.rs` / 多 `pill-*` 与 5 窗拆分逻辑，实现 `main`（非透明 DWM 圆角 + 可靠唤醒）、`quick-chat`、`edge-capsule`（全屏自动隐藏 + 左右边拖拽持久化）、`RegisterHotKey` 与托盘菜单，并通过 Rust 全量检查与单测。
-- [ ] **1.3 前端单主工作台与快捷对话浮窗整合**：将对话、每日新闻、GitHub 热榜、云匣、设置整合进单主窗左侧导航视图；重构 `quick-chat` 自包含单窗交互与 `preview` 浏览器模拟模式；精简冗余跨窗事件与测试适配，通过 `tsc` 与全量前端单元测试。
+- [x] **1.2 Rust 原生窗口、全局热键与侧边胶囊底座重构**（2026-12-23）：删除 `desktop/layer.rs`、`desktop/fullscreen.rs`、`edge_pills.rs`、`occlusion.rs`；新增 `capsule.rs` 与 `desktop/win32.rs`，重构 `desktop.rs`、`hud_config.rs`、`lib.rs`、`autostart.rs`、`tauri.conf.json`、`capabilities/default.json`，实现 `main` 非透明原生 DWM 圆角窗与 `Win+D` 安全唤醒、`quick-chat` 单窗按需浮窗、`edge-capsule`（`WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE` + 原生右键菜单 + `SHQueryUserNotificationState` 全屏自动隐藏）、`RegisterHotKey` 全局热键与 Trove 品牌升级。通过 `cargo fmt --check`、`cargo check --locked --offline` 与 42/42 Rust 单测。
+- [x] **1.3 前端单主工作台与快捷对话浮窗整合**（2026-12-23）：新增 `src/capsule.ts`、`src/workbench.css`、`tests/capsule.test.mjs`，删除旧版 `src/edgePills.ts`、`src/overlay.css`、`tests/edgePills.test.mjs`；重构 `index.html` 与 `src/main.ts` 收敛为 `main`（单主工作台左侧导航 + 5 大视图 + 云匣按需懒加载）、`quick-chat`（单窗自包含输入/内联模型切换/Mode-A 流式回复/一键转入主窗）、`capsule`（零重型依赖超轻侧边胶囊）与 `preview` 模拟器；同步更新设置页热键/胶囊控件、品牌标识与测试，通过 `tsc --noEmit` 与 51/51 前端单元测试。
 - [ ] **1.4 Windows 实机验收**：在真实 Windows 11 桌面完成多应用切换 + `Win+D` 回归、任务栏最小化/恢复、`Alt+Space` 任意应用上呼出、侧边胶囊拖动与全屏自动隐藏、DPI 缩放、中文 IME 与常驻资源占用验收。
 
-## 实际产出（1.1）
+## 实际产出（1.1–1.3）
 
-- 已更新 [`AGENTS.md`](../../../AGENTS.md)、[`.agents/skills/hud-frontend-design/SKILL.md`](../../../.agents/skills/hud-frontend-design/SKILL.md)、[`docs/development/README.md`](../README.md)，清理旧版阶段 00–15 历史开发记录并重新以阶段 01 启程。
-- 已交付高保真交互原型 [`prototypes/warm-ivory-workbench.html`](../../../prototypes/warm-ivory-workbench.html) 并更新 [`prototypes/index.html`](../../../prototypes/index.html)（Node v22.22.2 校验内联 `<script>` 语法、`[hidden]` 隔离与零 `backdrop-filter` 全部通过）。
+- **1.1**：更新 [`AGENTS.md`](../../../AGENTS.md)、[`.agents/skills/hud-frontend-design/SKILL.md`](../../../.agents/skills/hud-frontend-design/SKILL.md)、[`docs/development/README.md`](../README.md)，清理旧版阶段 00–15 历史开发记录并以阶段 01 启程；交付 [`prototypes/warm-ivory-workbench.html`](../../../prototypes/warm-ivory-workbench.html) 与 [`prototypes/index.html`](../../../prototypes/index.html)（Node v22.22.2 校验通过，已提交 `9288c90`）。
+- **1.2（Rust 原生底座）**：
+  - 删除旧桌面置底层与 Z-Order 轮询代码：`desktop/layer.rs`、`desktop/fullscreen.rs`、`edge_pills.rs`、`occlusion.rs`。
+  - 新增 [`src-tauri/src/capsule.rs`](../../../--package-manager/src-tauri/src/capsule.rs) 及 [`src-tauri/src/desktop/win32.rs`](../../../--package-manager/src-tauri/src/desktop/win32.rs)（Win11 原生 DWM 圆角、`Win+D` 安全恢复唤醒、`RegisterHotKey` 全局热键、非裁切原生右键菜单与 `SHQueryUserNotificationState` 全屏自动隐藏监测）。
+  - 重构 [`src-tauri/src/desktop.rs`](../../../--package-manager/src-tauri/src/desktop.rs)、[`src-tauri/src/hud_config.rs`](../../../--package-manager/src-tauri/src/hud_config.rs)、[`src-tauri/src/lib.rs`](../../../--package-manager/src-tauri/src/lib.rs)、[`src-tauri/src/autostart.rs`](../../../--package-manager/src-tauri/src/autostart.rs)、[`src-tauri/tauri.conf.json`](../../../--package-manager/src-tauri/tauri.conf.json)、[`src-tauri/capabilities/default.json`](../../../--package-manager/src-tauri/capabilities/default.json) 与暖米白 OAuth 回调页。
+- **1.3（前端工作台整合）**：
+  - 删除旧版 `src/edgePills.ts`、`src/overlay.css`、`tests/edgePills.test.mjs`；新增 [`src/capsule.ts`](../../../--package-manager/src/capsule.ts)、[`src/workbench.css`](../../../--package-manager/src/workbench.css)、[`tests/capsule.test.mjs`](../../../--package-manager/tests/capsule.test.mjs)。
+  - 重构 [`index.html`](../../../--package-manager/index.html)、[`src/main.ts`](../../../--package-manager/src/main.ts)、[`src/preferences.ts`](../../../--package-manager/src/preferences.ts)、[`src/settings.ts`](../../../--package-manager/src/settings.ts)、[`src/chat.ts`](../../../--package-manager/src/chat.ts)、[`src/diagnostics.ts`](../../../--package-manager/src/diagnostics.ts) 与测试套件 [`tests/settings.test.mjs`](../../../--package-manager/tests/settings.test.mjs)、[`tests/cloudVault.test.mjs`](../../../--package-manager/tests/cloudVault.test.mjs)。
+
+## 本地自动化验证（2026-12-23，WSL）
+
+- **Rust 检查与单测**：`cargo fmt --check` 通过、`cargo check --locked --offline` 0 错误、`cargo test --lib --locked --offline` **42 / 42 通过**（含 `capsule` 4 项与 `hud_config` 旧版 v1/v2 平滑迁移测试）。
+- **TypeScript 严格检查**：`node ./node_modules/typescript/bin/tsc --noEmit` — **0 错误通过**。
+- **前端全量单元测试**：`node --test tests/*.test.mjs` — **51 / 51 通过**（含新增 `capsule.test.mjs` 3 项及更新后的设置、云匣、对话、新闻、热榜、公式、SVG 与诊断套件）。
+
+## Windows 实机验收清单（1.4）
+
+- [ ] **Windows 编译与打包构建**：在 Windows 终端执行 `npm run build` 与 `.\dev-windows.ps1`，确认 `#[cfg(target_os = "windows")]` 原生模块零错误编译运行。
+- [ ] **`Win+D` 与多应用切换回归**：打开 Trove 主工作台 → 切换浏览器/其他应用 → 按 `Win+D` 返回桌面 → 点击侧边胶囊 / 任务栏图标 / 系统托盘，确认主工作台 100% 稳定恢复且聚焦正常。
+- [ ] **全局快捷键 `Alt+Space` 快捷对话浮窗**：在浏览器、VS Code 与桌面按 `Alt+Space` 呼出浮窗，验证单窗内模型下拉、流式回复高度平滑展开、`Esc` 收起、失焦隐藏与一键「转入主工作台」衔接同一会话。
+- [ ] **侧边悬浮胶囊**：验证左右边缘垂直拖动持久化、右键原生菜单跳转、设置页开关/左右切边/重置位置，以及全屏视频/游戏时自动静默隐藏与退出全屏自动恢复。
+- [ ] **原生窗口品质与数据兼容**：验证 Win11 原生 DWM 圆角阴影、`Win+方向键` 分屏、高分屏 DPI、中文 IME 输入法、托盘隐藏与退出，以及旧版 AI 密钥/对话历史/云匣数据无损继承。

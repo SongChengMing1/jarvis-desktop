@@ -32,6 +32,7 @@ test('preferences normalize defaults, ignore legacy v1 fields, and preserve tren
   assert.deepEqual(base, {
     trendingPeriod: 'daily',
     trendingModelId: '',
+    quickChatHotkeyEnabled: true,
   });
 
   const migrated = normalizePreferences({
@@ -44,14 +45,17 @@ test('preferences normalize defaults, ignore legacy v1 fields, and preserve tren
   assert.deepEqual(migrated, {
     trendingPeriod: 'weekly',
     trendingModelId: 'legacy-model-1',
+    quickChatHotkeyEnabled: true,
   });
 
   const invalid = normalizePreferences({
     trendingPeriod: 'yearly',
     trendingModelId: '  custom-id  ',
+    quickChatHotkeyEnabled: false,
   }, 'legacy-ignored');
   assert.equal(invalid.trendingPeriod, 'daily');
   assert.equal(invalid.trendingModelId, 'custom-id');
+  assert.equal(invalid.quickChatHotkeyEnabled, false);
 
   assert.equal(sameTrendingPreferences(base, { ...base }), true);
   assert.equal(sameTrendingPreferences(base, { ...base, trendingModelId: 'm2' }), false);
@@ -149,24 +153,29 @@ test('unified settings navigation enforces inline unsaved banner across 4 stream
   assert.equal(modelsNotified, 1);
 });
 
-test('v2 Warm Ivory modular overlay markup purges removed legacy modules and keeps zero backdrop-filter', async t => {
+test('Trove Warm Ivory single-workbench markup purges removed legacy modules and keeps zero backdrop-filter', async t => {
   const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-  const overlayCss = readFileSync(new URL('../src/overlay.css', import.meta.url), 'utf8');
+  const workbenchCss = readFileSync(new URL('../src/workbench.css', import.meta.url), 'utf8');
   const baseCss = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
 
-  // Warm Ivory is the sole default theme.
+  // Warm Ivory is the sole default theme and Trove is the active brand.
   assert.match(html, /<html[^>]+data-theme="ivory"/);
+  assert.match(html, /<title>Trove · 案匣<\/title>/);
 
-  // All 3 independent vertical edge pills exist; Cloud Vault button is removed from bottom dock.
-  assert.match(html, /id="pillNews"[^>]*data-module="news"/);
-  assert.match(html, /id="pillTrending"[^>]*data-module="trending"/);
-  assert.match(html, /id="pillCloud"[^>]*data-module="cloud"/);
-  const cmdDock = html.match(/<div id="cmd">[\s\S]*?<\/div>/)?.[0] ?? '';
-  assert.match(cmdDock, /id="toggleChat"/);
-  assert.match(cmdDock, /id="openSettings"/);
-  assert.doesNotMatch(cmdDock, /openCloudVault|云匣/i);
+  // Single Main Workbench rail + Quick Chat popover + single Side Floating Capsule exist.
+  assert.match(html, /id="workbenchShell"/);
+  assert.match(html, /id="wbRail"/);
+  assert.match(html, /data-tab="chat"/);
+  assert.match(html, /data-tab="news"/);
+  assert.match(html, /data-tab="trending"/);
+  assert.match(html, /data-tab="cloud"/);
+  assert.match(html, /data-tab="settings"/);
+  assert.match(html, /id="quickChatRoot"/);
+  assert.match(html, /id="edgeCapsule"/);
+  assert.match(html, /id="prefQuickChatHotkey"/);
+  assert.match(html, /id="prefCapsuleEnabled"/);
 
-  // Removed legacy modules are completely purged from markup.
+  // Removed legacy modules and old 3-pill split are completely purged from markup.
   for (const legacyId of [
     'id="bg"',
     'id="clock"',
@@ -183,6 +192,9 @@ test('v2 Warm Ivory modular overlay markup purges removed legacy modules and kee
     'id="themeModeCards"',
     'id="prefHideIcons"',
     'id="prefPerfMode"',
+    'id="pillNews"',
+    'id="pillTrending"',
+    'id="pillCloud"',
   ]) {
     assert.equal(html.includes(legacyId), false, `legacy element ${legacyId} should be removed`);
   }
@@ -194,17 +206,15 @@ test('v2 Warm Ivory modular overlay markup purges removed legacy modules and kee
     assert.doesNotMatch(block, /<p\b|<small\b/, `#${id} should not contain inline gray helper text`);
   }
   assert.doesNotMatch(baseCss, /backdrop-filter\s*:/i);
-  assert.doesNotMatch(overlayCss, /backdrop-filter\s*:/i);
-  assert.match(overlayCss, /\[hidden\]\s*\{\s*display:\s*none\s*!important;\s*\}/);
+  assert.doesNotMatch(workbenchCss, /backdrop-filter\s*:/i);
+  assert.match(workbenchCss, /\[hidden\]\s*\{\s*display:\s*none\s*!important;\s*\}/);
 
-  // Regression guardrails for standalone windows, ESC handling, header alignment, and popover visibility.
-  assert.match(overlayCss, /html\[data-view="dock-models"\] #dockRoot #dockModelPop/);
-  assert.match(overlayCss, /\.period-pills\s*\{/);
-  assert.match(overlayCss, /\.fg-window > header h2[\s\S]*?margin:\s*0 auto 0 0 !important;/);
-  assert.match(overlayCss, /#chatPanel\s*\{[\s\S]*?visibility:\s*visible !important;/);
-  assert.match(overlayCss, /\.pill-name\s*\{[\s\S]*?white-space:\s*nowrap;/);
-  const mainTs = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
-  assert.doesNotMatch(mainTs, /\[role="menu"\]:not\(\[hidden\]\)/);
+  // Guardrails for Single Workbench, inline Quick Chat, and Side Capsule styles.
+  assert.match(workbenchCss, /#workbenchShell\s*\{/);
+  assert.match(workbenchCss, /\.period-pills\s*\{/);
+  assert.match(workbenchCss, /#edgeCapsule\s*\{/);
+  assert.match(workbenchCss, /#dockRoot #dockModelPop\s*\{/);
+  assert.match(workbenchCss, /#dockRoot #reply\.show\s*\{/);
 
   // Header live-sync pill flashes cleanly.
   const dialog = mockNode('settingsDialog');

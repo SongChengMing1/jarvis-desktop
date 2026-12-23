@@ -1,5 +1,7 @@
 #[cfg(target_os = "windows")]
-pub(crate) const AUTOSTART_VALUE_NAME: &str = "JARVIS Desktop";
+pub(crate) const AUTOSTART_VALUE_NAME: &str = "Trove";
+#[cfg(target_os = "windows")]
+const LEGACY_AUTOSTART_VALUE_NAME: &str = "JARVIS Desktop";
 pub(crate) const AUTOSTART_ARG: &str = "--autostart";
 
 #[cfg(target_os = "windows")]
@@ -128,8 +130,9 @@ mod native {
     };
 
     use super::{
-        AUTOSTART_VALUE_NAME, AutostartStatus, RUN_SUBKEY, STARTUP_APPROVED_SUBKEY,
-        clean_windows_exe_path, evaluate_status, extract_command_exe, format_autostart_command,
+        AUTOSTART_VALUE_NAME, AutostartStatus, LEGACY_AUTOSTART_VALUE_NAME, RUN_SUBKEY,
+        STARTUP_APPROVED_SUBKEY, clean_windows_exe_path, evaluate_status, extract_command_exe,
+        format_autostart_command,
     };
 
     struct RegKey(HKEY);
@@ -310,10 +313,16 @@ mod native {
 
     pub(super) fn read_status() -> Result<AutostartStatus, String> {
         let current_exe = current_exe_string()?;
-        let registered = read_reg_sz(RUN_SUBKEY, AUTOSTART_VALUE_NAME)?;
+        let (value_name, registered) = match read_reg_sz(RUN_SUBKEY, AUTOSTART_VALUE_NAME)? {
+            Some(cmd) => (AUTOSTART_VALUE_NAME, Some(cmd)),
+            None => match read_reg_sz(RUN_SUBKEY, LEGACY_AUTOSTART_VALUE_NAME)? {
+                Some(cmd) => (LEGACY_AUTOSTART_VALUE_NAME, Some(cmd)),
+                None => (AUTOSTART_VALUE_NAME, None),
+            },
+        };
         let approved = registered
             .as_ref()
-            .and_then(|_| read_reg_binary(STARTUP_APPROVED_SUBKEY, AUTOSTART_VALUE_NAME));
+            .and_then(|_| read_reg_binary(STARTUP_APPROVED_SUBKEY, value_name));
         Ok(evaluate_status(
             registered,
             approved.as_deref(),
@@ -323,6 +332,9 @@ mod native {
     }
 
     pub(super) fn set_enabled(enabled: bool) -> Result<AutostartStatus, String> {
+        // Always clean up legacy registry value name so upgrades never leave duplicate startup entries.
+        let _ = delete_reg_value(RUN_SUBKEY, LEGACY_AUTOSTART_VALUE_NAME);
+        let _ = delete_reg_value(STARTUP_APPROVED_SUBKEY, LEGACY_AUTOSTART_VALUE_NAME);
         if enabled {
             let current_exe = current_exe_string()?;
             let command = format_autostart_command(&current_exe)?;

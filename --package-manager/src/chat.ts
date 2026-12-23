@@ -529,7 +529,7 @@ export function setupChat(
     }
     historyDirty = false;
     log.replaceChildren();
-    if (!current.turns.length) addMessage('J.A.R.V.I.S.', '在底部输入消息开始对话。', 'notice');
+    if (!current.turns.length) addMessage('Trove 案匣', '在下方输入消息开始对话。', 'notice');
     for (const turn of current.turns) {
       addMessage('你', turn.question, 'user');
       showAnswer(addMessage(turn.model, ''), turn.answer, turn === current.turns[current.turns.length - 1]);
@@ -920,7 +920,7 @@ export function setupChat(
         result = await invoke<string>('stream_chat', { id, profileId: saved.id, baseUrl: saved.baseUrl, messages, onText });
       } else {
         const diagram = /svg/i.test(question);
-        const sample = diagram ? 'svg\n' + svgExample : 'ts\nconst greeting = "你好，JARVIS";\nconsole.log(greeting);';
+        const sample = diagram ? 'svg\n' + svgExample : 'ts\nconst greeting = "你好，Trove";\nconsole.log(greeting);';
         result = '### 对话预览\n**仅模拟** · 在 Windows 桌面版连接模型。\n\n```' + sample + '\n```';
         const chunk = diagram ? 10 : 1;
         for (let i = 0; i < result.length; i += chunk) {
@@ -1034,6 +1034,8 @@ export function setupChat(
   void init();
   return {
     getModels: () => configs,
+    getActiveChatId: () => current?.id || '',
+    focusInput: () => { input?.focus(); },
     syncExternalModels(items: Settings[]) { updateConfigs(items); },
     reloadHistory,
     setHistoryOpen(open: boolean) {

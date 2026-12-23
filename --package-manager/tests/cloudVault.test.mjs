@@ -120,11 +120,11 @@ test('preview storage simulates custom OAuth, connect, disconnect, and clear', (
   assert.equal(formatCloudDockState(disconnected).state, 'disconnected');
 });
 
-test('HTML, main.ts, and CSS respect independent edge pill, 4-tab layout, minimalism, lazy loading, and zero backdrop-filter rules', () => {
+test('HTML, main.ts, and CSS respect single-workbench rail tab, 4-tab layout, minimalism, lazy loading, and zero backdrop-filter rules', () => {
   const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
   assert.doesNotMatch(html, /id="openCloudVault"/);
-  assert.match(html, /id="pillCloud"/);
-  assert.match(html, /id="cloudPillDot"/);
+  assert.match(html, /data-tab="cloud"/);
+  assert.match(html, /id="cloudNavDot"/);
   assert.match(html, /id="cloudVaultDialog"/);
   assert.match(html, /data-section="connect"/);
   assert.match(html, /data-section="files"/);
@@ -133,7 +133,7 @@ test('HTML, main.ts, and CSS respect independent edge pill, 4-tab layout, minima
   assert.match(html, /id="cloudAdvancedCreds"/);
   assert.match(html, /id="cloudOauthDrawer"/);
 
-  // Verify the Cloud Vault window has no bottom inspector bar or technical jargon chrome.
+  // Verify the Cloud Vault panel has no bottom inspector bar or technical jargon chrome.
   const dialogStart = html.indexOf('id="cloudVaultDialog"');
   const dialogEnd = html.indexOf('</dialog>', dialogStart);
   const dialogHtml = html.slice(dialogStart, dialogEnd);
@@ -144,11 +144,11 @@ test('HTML, main.ts, and CSS respect independent edge pill, 4-tab layout, minima
   assert.match(mainTs, /import\('\.\/cloudVault'\)/);
 
   const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
-  const overlayCss = readFileSync(new URL('../src/overlay.css', import.meta.url), 'utf8');
-  assert.match(overlayCss, /\[hidden\]\s*\{\s*display:\s*none\s*!important;\s*\}/);
+  const workbenchCss = readFileSync(new URL('../src/workbench.css', import.meta.url), 'utf8');
+  assert.match(workbenchCss, /\[hidden\]\s*\{\s*display:\s*none\s*!important;\s*\}/);
   const cloudCssStart = css.indexOf('#cloudVaultDialog {');
   assert.ok(cloudCssStart >= 0, 'missing #cloudVaultDialog CSS');
   const cloudCssBlock = css.slice(cloudCssStart, css.indexOf('REDESIGNED SETTINGS DECK', cloudCssStart));
   assert.doesNotMatch(cloudCssBlock, /backdrop-filter/);
-  assert.doesNotMatch(overlayCss, /backdrop-filter/);
+  assert.doesNotMatch(workbenchCss, /backdrop-filter/);
 });

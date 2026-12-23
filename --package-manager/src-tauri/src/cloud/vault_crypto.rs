@@ -362,7 +362,7 @@ pub fn decrypt_envelope(
     envelope: &VaultEnvelope,
 ) -> Result<(MasterKey, VaultPayload), String> {
     if envelope.format != VAULT_FORMAT || envelope.version != VAULT_VERSION {
-        return Err("不是受支持的 JARVIS 加密密码库格式".into());
+        return Err("不是受支持的 Trove 加密密码库格式".into());
     }
     if envelope.cipher.alg != "aes-256-gcm" {
         return Err("不支持的密码库加密算法".into());

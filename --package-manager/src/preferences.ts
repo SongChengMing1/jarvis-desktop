@@ -5,6 +5,7 @@ export type HudVisibility = 'active' | 'throttled' | 'paused';
 export interface HudPreferences {
   trendingPeriod: Period;
   trendingModelId: string;
+  quickChatHotkeyEnabled: boolean;
 }
 
 const previewStorageKey = 'hud.preferences.v1';
@@ -14,6 +15,7 @@ export function defaultPreferences(): HudPreferences {
   return {
     trendingPeriod: 'daily',
     trendingModelId: '',
+    quickChatHotkeyEnabled: true,
   };
 }
 
@@ -30,6 +32,9 @@ export function normalizePreferences(raw: unknown, legacyTrendingModelId = ''): 
   return {
     trendingPeriod: normalizePeriod(data.trendingPeriod),
     trendingModelId: (rawModel || fallbackModel).slice(0, 128),
+    quickChatHotkeyEnabled: typeof data.quickChatHotkeyEnabled === 'boolean'
+      ? data.quickChatHotkeyEnabled
+      : true,
   };
 }
 

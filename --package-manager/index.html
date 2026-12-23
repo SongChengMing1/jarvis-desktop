@@ -3,22 +3,26 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>JARVIS Desktop</title>
+  <title>Trove · 案匣</title>
   <link rel="stylesheet" href="./src/styles.css">
-  <link rel="stylesheet" href="./src/overlay.css">
+  <link rel="stylesheet" href="./src/workbench.css">
 </head>
 <body>
-  <!-- 浏览器预览专用模拟桌面（仅 data-view="preview" 时显示，原生 Windows 模式下隐藏并完全透明透出真实桌面） -->
+  <!-- 浏览器预览专用模拟桌面（仅 data-view="preview" 时显示；原生窗口模式下隐藏） -->
   <div id="previewBackdrop" data-wp="morning" aria-label="浏览器预览桌面">
-    <div id="protoBar" role="toolbar" aria-label="预览壁纸切换">
-      <span class="proto-tag">桌面叠加预览</span>
-      <button type="button" data-wp-btn="morning" class="active">晨光浅</button>
-      <button type="button" data-wp-btn="dusk">暮色深</button>
-      <button type="button" data-wp-btn="forest">森系彩</button>
-      <button type="button" data-wp-btn="paper">极浅白</button>
+    <div id="protoBar" role="toolbar" aria-label="预览场景控制">
+      <span class="proto-tag">Trove 案匣预览</span>
+      <button type="button" data-wp-btn="morning" class="active">晨曦</button>
+      <button type="button" data-wp-btn="dusk">暮蓝</button>
+      <button type="button" data-wp-btn="forest">森绿</button>
+      <button type="button" data-wp-btn="paper">素纸</button>
       <span class="proto-sep" aria-hidden="true"></span>
-      <button type="button" id="previewResetPills">重置边缘位置</button>
+      <button type="button" id="previewQuickBtn" class="action">Alt+Space 快捷对话</button>
+      <button type="button" id="previewBrowserBtn" class="action">模拟浏览器</button>
+      <button type="button" id="previewWinDBtn" class="action">模拟 Win+D</button>
+      <button type="button" id="previewFsBtn" class="action">模拟全屏</button>
     </div>
+
     <section id="previewDesktopIcons" aria-label="模拟桌面快捷方式">
       <button type="button" class="desk-icon" data-app="此电脑">
         <span class="ico-box"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><line x1="8" y1="20" x2="16" y2="20"/><line x1="12" y1="16" x2="12" y2="20"/></svg></span>
@@ -32,490 +36,582 @@
         <span class="ico-box"><svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg></span>
         <span>VS Code</span>
       </button>
-      <button type="button" class="desk-icon" data-app="Obsidian">
-        <span class="ico-box"><svg viewBox="0 0 24 24" aria-hidden="true"><polygon points="12 2 19 8 16 21 7 18 5 9"/></svg></span>
-        <span>Obsidian</span>
-      </button>
-      <button type="button" class="desk-icon" data-app="回收站">
-        <span class="ico-box"><svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/></svg></span>
-        <span>回收站</span>
+      <button type="button" class="desk-icon" data-app="项目文档">
+        <span class="ico-box"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span>
+        <span>项目文档</span>
       </button>
     </section>
-    <footer id="previewTaskbar" aria-hidden="true">
-      <div class="tb-pill">JARVIS Desktop · 模拟 Windows 任务栏</div>
+
+    <section id="simBrowser" hidden aria-label="模拟浏览器窗口">
+      <header class="br-bar" id="simBrowserHead">
+        <span class="br-tab">浏览器 · 示例页面</span>
+        <span class="br-url">https://github.com/trending</span>
+        <button type="button" class="icon-btn" id="simBrowserClose" aria-label="关闭模拟浏览器">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </header>
+      <div class="br-body">
+        <h3>其他前景应用窗口</h3>
+        <div class="br-cards">
+          <div class="br-card"><div class="br-skel l"></div><div class="br-skel s"></div></div>
+          <div class="br-card"><div class="br-skel l"></div><div class="br-skel s"></div></div>
+          <div class="br-card"><div class="br-skel l"></div><div class="br-skel s"></div></div>
+        </div>
+      </div>
+    </section>
+
+    <div id="simFullscreen" hidden>
+      <h2>模拟全屏游戏 / 视频播放中</h2>
+      <button type="button" class="h-btn primary" id="exitFsBtn">退出全屏</button>
+    </div>
+
+    <footer id="previewTaskbar" aria-label="模拟任务栏">
+      <div class="tb-center">
+        <button type="button" class="tb-app open focused" id="tbWorkbench">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><polygon points="12 2 15 9 22 12 15 15 12 22 9 15 2 12 9 9 12 2"/></svg>
+          <span>Trove 案匣</span>
+        </button>
+        <button type="button" class="tb-app" id="tbBrowser" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M2 12h20M12 2a15 15 0 0 1 0 20M12 2a15 15 0 0 0 0 20"/></svg>
+          <span>浏览器</span>
+        </button>
+      </div>
+      <div class="tb-tray">
+        <button type="button" class="tray-btn" id="previewTrayBtn" title="Trove（案匣）系统托盘" aria-label="Trove 系统托盘">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><polygon points="12 2 15 9 22 12 15 15 12 22 9 15 2 12 9 9 12 2"/></svg>
+          <span>托盘</span>
+        </button>
+      </div>
     </footer>
   </div>
 
-  <!-- 边缘拖动引导线与无障碍右键菜单 -->
+  <!-- 边缘拖动引导线与浏览器预览右键菜单 -->
   <div id="edgeGuide" data-side="right" aria-hidden="true"></div>
-  <div id="pillMenu" role="menu" hidden>
-    <button type="button" data-action="left" role="menuitem">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="9" y1="4" x2="9" y2="20"/></svg>
-      <span>停靠左侧边缘</span>
-    </button>
-    <button type="button" data-action="right" role="menuitem">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="15" y1="4" x2="15" y2="20"/></svg>
-      <span>停靠右侧边缘</span>
-    </button>
-    <button type="button" data-action="reset" role="menuitem">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
-      <span>重置边缘位置</span>
-    </button>
+  <div class="ctx-menu" id="capsuleMenu" role="menu" hidden>
+    <button type="button" data-act="quick" role="menuitem"><span>快捷对话</span><span class="shortcut">Alt+Space</span></button>
+    <div class="div" role="separator"></div>
+    <button type="button" data-act="tab:chat" role="menuitem"><span>对话</span></button>
+    <button type="button" data-act="tab:news" role="menuitem"><span>每日新闻</span></button>
+    <button type="button" data-act="tab:trending" role="menuitem"><span>GitHub 热榜</span></button>
+    <button type="button" data-act="tab:cloud" role="menuitem"><span>云匣</span></button>
+    <button type="button" data-act="tab:settings" role="menuitem"><span>设置</span></button>
+    <div class="div" role="separator"></div>
+    <button type="button" data-act="flip" id="capsuleFlipBtn" role="menuitem"><span>移至左侧边缘</span></button>
+    <button type="button" data-act="hide-capsule" role="menuitem"><span>隐藏侧边胶囊</span></button>
+  </div>
+  <div class="ctx-menu" id="trayMenu" role="menu" hidden>
+    <button type="button" data-tact="show-main" role="menuitem"><span>打开主工作台</span></button>
+    <button type="button" data-tact="quick" role="menuitem"><span>快捷对话</span><span class="shortcut">Alt+Space</span></button>
+    <button type="button" data-tact="settings" role="menuitem"><span>设置</span></button>
+    <div class="div" role="separator"></div>
+    <button type="button" data-tact="toggle-capsule" id="trayCapsuleBtn" role="menuitem"><span>隐藏侧边胶囊</span></button>
+    <button type="button" data-tact="reset-capsule" role="menuitem"><span>重置侧边胶囊位置</span></button>
   </div>
 
-  <!-- 左右边缘竖排折叠小方框（原生模式下每个 pill-* 窗口只显示对应的 1 个） -->
-  <div id="edgePillsLayer">
-    <button type="button" class="edge-pill" id="pillNews" data-module="news" data-side="right" aria-expanded="false" aria-controls="newsDialog" title="每日新闻 · 点击展开/折叠 · 沿左右边缘拖动 · 右键切换边缘">
-      <span class="pill-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 22h16a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v16a2 2 0 0 1-2 2Zm0 0a2 2 0 0 1-2-2v-9c0-1.1.9-2 2-2h2"/><path d="M18 14h-8M15 18h-5M10 6h8v4h-8Z"/></svg></span>
-      <span class="pill-name">每日新闻</span>
-      <span class="pill-dot" id="newsPillDot" aria-hidden="true"></span>
-    </button>
+  <!-- =========================================================
+       COMPONENT 3: LIGHTWEIGHT SIDE FLOATING CAPSULE (?view=capsule)
+       ========================================================= -->
+  <button type="button" id="edgeCapsule" data-side="right" aria-label="Trove 案匣侧边入口" title="左键切换案匣主工作台 · 右键快捷菜单 · 拖动调整位置">
+    <span class="cap-mark" aria-hidden="true">
+      <svg viewBox="0 0 24 24"><polygon points="12 2 15 9 22 12 15 15 12 22 9 15 2 12 9 9 12 2"/></svg>
+    </span>
+    <span class="cap-text">TROVE</span>
+    <span class="cap-dot" aria-hidden="true"></span>
+  </button>
 
-    <button type="button" class="edge-pill" id="pillTrending" data-module="trending" data-side="right" aria-expanded="false" aria-controls="trendDialog" title="GitHub 热榜 · 点击展开/折叠 · 沿左右边缘拖动 · 右键切换边缘">
-      <span class="pill-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg></span>
-      <span class="pill-name">GitHub 热榜</span>
-      <span class="pill-dot" id="trendingPillDot" aria-hidden="true"></span>
-    </button>
-
-    <button type="button" class="edge-pill" id="pillCloud" data-module="cloud" data-side="right" aria-expanded="false" aria-controls="cloudVaultDialog" title="云匣 · 点击展开/折叠 · 沿左右边缘拖动 · 右键切换边缘">
-      <span class="pill-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6.5 19h11a4 4 0 0 0 .8-7.92A5.5 5.5 0 0 0 7.6 9.5a4.5 4.5 0 0 0-1.1 9.5z"/><rect x="10" y="13" width="4" height="3.5" rx=".7"/><path d="M10.7 13v-1.2a1.3 1.3 0 0 1 2.6 0V13"/></svg></span>
-      <span class="pill-name">云匣</span>
-      <span class="pill-dot" id="cloudPillDot" data-state="disconnected" aria-hidden="true"></span>
-    </button>
-  </div>
-
-  <!-- 底部常驻对话框（方式 A：紧凑单行输入条 + 上方圆角回复气泡 + 对话历史/设置小按钮，无云匣按钮） -->
-  <section id="dockRoot" aria-label="底部对话框">
-    <div id="reply" role="region" aria-label="AI 回复">
-      <div class="rh">
-        <span class="beacon" id="replyBeacon"></span>
-        <b id="replyModel"></b>
-        <span class="spacer"></span>
-        <button id="replyOpenFull" class="icon-btn" type="button" title="在对话历史中查看" aria-label="在对话历史中查看">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>
-        </button>
-        <button id="replyX" class="icon-btn" type="button" title="收起回复" aria-label="收起回复">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-        </button>
+  <!-- =========================================================
+       COMPONENT 2: QUICK CHAT POPOVER (?view=quick-chat / Alt+Space)
+       Single self-contained window: input + inline model menu + inline Mode-A reply
+       ========================================================= -->
+  <div id="quickChatBackdrop" hidden></div>
+  <section id="quickChatRoot" aria-label="Trove 快捷对话">
+    <section id="dockRoot" aria-label="快捷对话输入与回复">
+      <div id="cmdWrap">
+        <div id="cmd">
+          <svg class="core-glyph" width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
+            <polygon points="12 2 15 9 22 12 15 15 12 22 9 15 2 12 9 9 12 2" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/>
+          </svg>
+          <input id="cmdIn" autocomplete="off" spellcheck="false" placeholder="问点什么…">
+          <button type="button" class="dock-pill" id="dockModelPill" aria-haspopup="menu" aria-expanded="false" title="快速切换 AI 模型">
+            <span id="dockModelLabel">浏览器预览</span>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+          </button>
+          <button id="sendChat" class="dock-pill primary" type="button">发送</button>
+          <button id="toggleChat" class="dock-pill dock-icon" aria-expanded="false" aria-controls="chatPanel" type="button" title="转入主工作台对话" aria-label="转入主工作台对话">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>
+          </button>
+        </div>
+        <div id="dockModelPop" role="menu" aria-label="快速切换对话模型"></div>
       </div>
-      <div id="replyTxt"></div>
-    </div>
 
-    <div id="cmdWrap">
-      <div id="dockModelPop" role="menu" aria-label="快速切换对话模型"></div>
-      <div id="cmd">
-        <svg class="core-glyph" width="22" height="22" viewBox="0 0 26 26" aria-hidden="true">
-          <circle cx="13" cy="13" r="10.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-dasharray="14 4 3 4"/>
-          <circle cx="13" cy="13" r="3.4" fill="currentColor"/>
-        </svg>
-        <input id="cmdIn" autocomplete="off" spellcheck="false" placeholder="问点什么…">
-        <button type="button" class="dock-pill" id="dockModelPill" aria-haspopup="menu" aria-expanded="false" title="快速切换 AI 模型">
-          <span id="dockModelLabel">浏览器预览</span>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="18 15 12 9 6 15"/></svg>
-        </button>
-        <button id="sendChat" class="dock-pill primary" type="button">发送</button>
-        <span class="dock-sep" aria-hidden="true"></span>
-        <button id="toggleChat" class="dock-pill dock-icon" aria-expanded="false" aria-controls="chatPanel" type="button" title="对话历史" aria-label="对话历史">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-          <i class="dot" aria-hidden="true"></i>
-        </button>
-        <button id="openSettings" class="dock-pill dock-icon" type="button" aria-expanded="false" aria-controls="settingsDialog" title="设置" aria-label="打开设置">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-        </button>
+      <div id="reply" role="region" aria-label="AI 快捷回复">
+        <div class="rh">
+          <span class="beacon" id="replyBeacon"></span>
+          <b id="replyModel"></b>
+          <span class="spacer"></span>
+          <button id="replyOpenFull" class="icon-btn" type="button" title="转入主工作台继续对话" aria-label="转入主工作台继续对话">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>
+          </button>
+          <button id="replyX" class="icon-btn" type="button" title="收起回复" aria-label="收起回复">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
+        <div id="replyTxt"></div>
       </div>
-    </div>
+    </section>
   </section>
 
   <!-- =========================================================
-       FOREGROUND WINDOW 1: FULL CHAT HISTORY (win-chat)
+       COMPONENT 1: SINGLE MAIN WORKBENCH WINDOW (?view=main / preview)
+       Standard non-transparent Warm Ivory window + Left Navigation Rail
        ========================================================= -->
-  <aside id="chatPanel" class="fg-window" data-window="chat" aria-label="对话历史" hidden>
-    <header data-tauri-drag-region>
-      <span class="beacon"></span>
-      <h2>对话历史</h2>
-      <span class="spacer"></span>
-      <button id="newChat" class="icon-btn bordered" type="button" title="新建对话" aria-label="新建对话">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-      </button>
-      <button id="removeChat" class="icon-btn bordered danger" type="button" title="删除当前对话" aria-label="删除当前对话">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
-      </button>
-      <button id="hideChat" class="icon-btn bordered" type="button" title="关闭窗口" aria-label="关闭对话历史">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-      </button>
-    </header>
-    <div class="chatTools">
-      <button type="button" id="chatHistoryTrigger" aria-haspopup="listbox" aria-expanded="false" aria-controls="chatHistoryPop">
-        <svg class="ch-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
-        <span id="chatHistoryTitle">新对话</span>
-        <span id="chatHistoryMeta" class="num"></span>
-        <svg class="ch-chev" viewBox="0 0 24 24" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
-      </button>
-      <div id="chatHistoryPop" role="dialog" aria-label="历史会话" hidden>
-        <div id="chatHistorySearchWrap" hidden>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.65" y2="16.65"/></svg>
-          <input id="chatHistorySearch" type="search" autocomplete="off" spellcheck="false" placeholder="筛选历史对话…" aria-label="筛选历史对话">
-        </div>
-        <div id="chatHistoryList" role="listbox" aria-label="历史会话列表"></div>
+  <section id="workbenchShell" class="focused" aria-label="Trove 案匣主工作台">
+    <aside id="wbRail" aria-label="主导航">
+      <div class="wb-brand" title="Trove · 案匣" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><polygon points="12 2 15 9 22 12 15 15 12 22 9 15 2 12 9 9 12 2"/></svg>
       </div>
-      <select id="chatHistory" class="sr-select" aria-hidden="true" tabindex="-1"></select>
-    </div>
-    <div id="chatLog" role="log" aria-label="会话消息"></div>
-    <footer>
-      <select id="chatModel" class="hud-select" aria-label="切换当前模型"></select>
-      <span id="chatStatus" role="status"></span>
-    </footer>
-  </aside>
-
-  <!-- =========================================================
-       FOREGROUND WINDOW 2: DAILY NEWS (win-news)
-       ========================================================= -->
-  <dialog class="hudDialog fg-window" id="newsDialog" data-window="news" aria-labelledby="newsTitle">
-    <header data-tauri-drag-region>
-      <h2 id="newsTitle"><span class="beacon" id="newsBeacon"></span>每日新闻</h2>
-      <span id="newsCount" class="sub-tag num"></span>
-      <span id="expandedStatus" role="status"></span>
-      <span id="newsStatus" class="sr-only" role="status"></span>
-      <button type="button" class="h-btn" id="retryTranslation" hidden>重试翻译</button>
-      <button type="button" class="icon-btn bordered" id="newsOptions" title="管理新闻源" aria-label="管理新闻源">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
-      </button>
-      <button type="button" class="icon-btn bordered" id="refreshExpanded" title="刷新新闻" aria-label="刷新新闻">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
-      </button>
-      <button type="button" class="deck-close" id="closeNews" autofocus>折叠 <kbd>ESC</kbd></button>
-    </header>
-    <ul id="expandedNews" tabindex="0" aria-label="每日新闻列表"></ul>
-    <ul id="newsList" hidden aria-hidden="true"></ul>
-    <button type="button" id="refreshNews" hidden aria-hidden="true"></button>
-    <button type="button" id="expandNews" hidden aria-hidden="true"></button>
-  </dialog>
-
-  <!-- =========================================================
-       FOREGROUND WINDOW 3: GITHUB TRENDING (win-trending)
-       ========================================================= -->
-  <dialog class="hudDialog fg-window" id="trendDialog" data-window="trending" aria-labelledby="trendTitle">
-    <header data-tauri-drag-region>
-      <h2 id="trendTitle"><span class="beacon" id="trendBeacon"></span>GitHub 热榜</h2>
-      <div class="period-pills" id="ghPeriodPills" aria-label="快速切换趋势周期">
-        <button type="button" data-period="daily" class="active">今日</button>
-        <button type="button" data-period="weekly">本周</button>
-        <button type="button" data-period="monthly">本月</button>
-      </div>
-      <select id="trendPeriod" class="sr-select" aria-label="趋势周期">
-        <option value="daily">今日</option><option value="weekly">本周</option><option value="monthly">本月</option>
-      </select>
-      <select id="trendLanguage" class="hud-select" aria-label="在当前榜单内筛选语言"></select>
-      <span id="trendDetail" role="status"></span>
-      <span id="trendStatus" class="sr-only" role="status"></span>
-      <button type="button" class="icon-btn bordered" id="trendReload" title="刷新榜单" aria-label="刷新榜单">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
-      </button>
-      <button type="button" class="deck-close" id="trendClose" autofocus>折叠 <kbd>ESC</kbd></button>
-    </header>
-    <div id="trendTools">
-      <span id="trendCount" class="num"></span>
-      <select id="trendModel" class="hud-select" aria-label="简介翻译模型"></select>
-      <button type="button" class="h-btn primary" id="trendTranslate" title="将当前筛选结果的外文简介发送给所选模型">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2z"/></svg>
-        翻译简介
-      </button>
-      <span id="trendMessage" role="status"></span>
-    </div>
-    <div id="trendList" tabindex="0" aria-label="趋势仓库列表"></div>
-    <div id="repos" hidden aria-hidden="true"></div>
-    <button type="button" id="trendRefresh" hidden aria-hidden="true"></button>
-    <button type="button" id="trendExpand" hidden aria-hidden="true"></button>
-  </dialog>
-
-  <!-- =========================================================
-       FOREGROUND WINDOW 4: CLOUD VAULT (win-cloud)
-       ========================================================= -->
-  <dialog class="hudDialog fg-window" id="cloudVaultDialog" data-window="cloud" aria-labelledby="cloudVaultTitle">
-    <header data-tauri-drag-region>
-      <h2 id="cloudVaultTitle"><span class="beacon"></span>云匣</h2>
-      <button type="button" id="cloudHeaderAccount" class="cloudHdAccount offline" title="前往云端连接">
-        <i class="dot" aria-hidden="true"></i>
-        <span id="cloudHeaderAccountText">未连接</span>
-      </button>
-      <button type="button" class="deck-close" id="closeCloudVault">折叠 <kbd>ESC</kbd></button>
-    </header>
-    <div class="cloudShell">
-      <nav id="cloudNav" aria-label="云匣子模块">
-        <button type="button" data-section="connect" aria-controls="cloudConnectPane" aria-pressed="true">
-          <span class="nav-idx">01</span><span>云端连接</span><i class="nav-dot off" id="cloudRailConnDot" aria-hidden="true"></i>
+      <nav class="wb-nav-list" role="tablist" aria-orientation="vertical">
+        <button type="button" class="wb-nav-btn active" role="tab" aria-selected="true" data-tab="chat" aria-controls="chatPanel" title="对话 (Ctrl+1)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+          <span>对话</span>
         </button>
-        <button type="button" data-section="files" aria-controls="cloudFilesPane" aria-pressed="false">
-          <span class="nav-idx">02</span><span>云端文件</span><span class="nav-pill num" id="cloudRailFilesCount"></span>
+        <button type="button" class="wb-nav-btn" role="tab" aria-selected="false" data-tab="news" aria-controls="newsDialog" title="每日新闻 (Ctrl+2)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 22h16a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v16a2 2 0 0 1-2 2Zm0 0a2 2 0 0 1-2-2v-9c0-1.1.9-2 2-2h2"/><path d="M10 6h8M10 10h8M10 14h4"/></svg>
+          <span>每日新闻</span>
         </button>
-        <button type="button" data-section="notes" aria-controls="cloudNotesPane" aria-pressed="false">
-          <span class="nav-idx">03</span><span>笔记本</span><span class="nav-pill num" id="cloudRailNotesCount"></span>
+        <button type="button" class="wb-nav-btn" role="tab" aria-selected="false" data-tab="trending" aria-controls="trendDialog" title="GitHub 热榜 (Ctrl+3)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg>
+          <span>热榜</span>
         </button>
-        <button type="button" data-section="vault" aria-controls="cloudSecretsPane" aria-pressed="false">
-          <span class="nav-idx">04</span><span>密码本</span><i class="nav-dot off" id="cloudRailVaultDot" aria-hidden="true"></i>
+        <button type="button" class="wb-nav-btn" role="tab" aria-selected="false" data-tab="cloud" aria-controls="cloudVaultDialog" title="云匣 (Ctrl+4)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>
+          <span>云匣</span>
+          <i class="wb-nav-dot" id="cloudNavDot" data-state="disconnected" aria-hidden="true"></i>
         </button>
       </nav>
-      <div id="cloudMain">
-        <section id="cloudConnectPane" class="cloudView">
-          <div class="cloudConnPage">
-            <div class="sec-hd"><h3>Google Drive</h3></div>
-
-            <div id="cloudHeroConnected" class="cloudConnHero" hidden>
-              <div class="cloudConnId">
-                <div class="cloudConnAvatar">G</div>
-                <h4 id="cloudAccountEmail">Google Drive</h4>
-              </div>
-              <div class="cloudConnActs">
-                <button type="button" id="cloudVerifyBtn" class="h-btn">校验</button>
-                <button type="button" id="cloudDisconnectBtn" class="h-btn danger">断开</button>
-              </div>
-            </div>
-
-            <div id="cloudHeroOffline" class="cloudConnHero offline">
-              <div class="cloudConnId">
-                <div class="cloudConnAvatar">◈</div>
-                <h4>尚未连接 Google Drive</h4>
-              </div>
-              <div class="cloudConnActs">
-                <button type="button" id="cloudConnectBtn" class="h-btn primary">连接 Google Drive</button>
-              </div>
-            </div>
-
-            <div id="cloudHeroConnecting" class="cloudConnHero offline" hidden>
-              <div class="cloudConnId">
-                <div class="cloudConnAvatar"><svg class="cvSpinner" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3.2-6.9"/></svg></div>
-                <h4>正在等待浏览器完成授权…</h4>
-              </div>
-              <div class="cloudConnActs">
-                <button type="button" id="cloudCancelAuthBtn" class="h-btn danger">取消</button>
-              </div>
-            </div>
-
-            <p id="cloudAuthStatus" class="cloudInlineStatus" role="status"></p>
-
-            <div class="sec-hd"><h3>云端空间</h3></div>
-            <div class="cloudTopoGrid">
-              <button type="button" class="cloudTopoCard" data-jump-section="files">
-                <div class="top"><span class="ico">▤</span><span class="count num" id="cloudTopoFilesCount">—</span></div>
-                <div class="foot"><strong>云端文件</strong><span class="arrow">→</span></div>
-              </button>
-              <button type="button" class="cloudTopoCard" data-jump-section="notes">
-                <div class="top"><span class="ico">✎</span><span class="count num" id="cloudTopoNotesCount">—</span></div>
-                <div class="foot"><strong>笔记本</strong><span class="arrow">→</span></div>
-              </button>
-              <button type="button" class="cloudTopoCard vault" data-jump-section="vault">
-                <div class="top"><span class="ico">◈</span><span class="count" id="cloudTopoVaultState">未解锁</span></div>
-                <div class="foot"><strong>密码本</strong><span class="arrow">→</span></div>
-              </button>
-            </div>
-
-            <details id="cloudAdvancedCreds" class="cloudAdvancedCreds">
-              <summary class="cloudAdvancedSummary">
-                <span>高级设置 · 连接凭据</span>
-                <span id="cloudCredentialBadge" class="badge">未配置</span>
-              </summary>
-              <div class="cloudCredBar">
-                <div class="lbl"><span>自定义客户端</span></div>
-                <div class="right">
-                  <label class="h-btn" for="cloudOauthFile">导入 JSON</label>
-                  <input id="cloudOauthFile" type="file" accept=".json,application/json" hidden>
-                  <button type="button" id="cloudToggleOauthDrawer" class="h-btn">手动填写 ▾</button>
-                </div>
-              </div>
-              <div id="cloudOauthDrawer" class="cloudOauthDrawer" hidden>
-                <label class="field">
-                  <span class="fl">Client ID</span>
-                  <input id="cloudClientId" class="hud-input" placeholder="xxx.apps.googleusercontent.com" spellcheck="false" autocomplete="off">
-                </label>
-                <label class="field">
-                  <span class="fl">Client Secret</span>
-                  <input id="cloudClientSecret" class="hud-input" type="password" placeholder="GOCSPX-..." spellcheck="false" autocomplete="new-password">
-                </label>
-                <div class="cloudOauthDrawerFoot">
-                  <span id="cloudCustomOauthStatus" class="cloudInlineStatus" role="status"></span>
-                  <button type="button" id="cloudClearCustomOauth" class="h-btn danger" hidden>恢复默认</button>
-                  <button type="button" id="cloudSaveCustomOauth" class="h-btn primary">保存凭据</button>
-                </div>
-              </div>
-            </details>
-          </div>
-        </section>
-
-        <section id="cloudFilesPane" class="cloudView" hidden></section>
-        <section id="cloudNotesPane" class="cloudView" hidden></section>
-        <section id="cloudSecretsPane" class="cloudView" hidden></section>
+      <div class="wb-rail-foot">
+        <button type="button" class="wb-nav-btn" id="openSettings" role="tab" aria-selected="false" data-tab="settings" aria-controls="settingsDialog" title="设置 (Ctrl+,)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span>设置</span>
+        </button>
       </div>
-    </div>
-  </dialog>
+    </aside>
 
-  <!-- =========================================================
-       FOREGROUND WINDOW 5: SETTINGS (win-settings · 4 SECTIONS)
-       ========================================================= -->
-  <dialog class="hudDialog fg-window" id="settingsDialog" data-window="settings" aria-labelledby="settingsTitle">
-    <header data-tauri-drag-region>
-      <h2 id="settingsTitle"><span class="beacon"></span>设置</h2>
-      <span id="settingsLiveSync" role="status">✓ 已同步</span>
-      <button type="button" class="deck-close" id="closeSettings">关闭 <kbd>ESC</kbd></button>
-    </header>
-    <div class="settingsShell">
-      <nav id="settingsNav" aria-label="设置分类">
-        <button type="button" data-section="models" aria-controls="aiForm" aria-pressed="true"><span class="nav-idx">01</span><span>AI 模型</span></button>
-        <button type="button" data-section="feeds" aria-controls="feedSettings" aria-pressed="false"><span class="nav-idx">02</span><span>每日新闻</span></button>
-        <button type="button" data-section="trending" aria-controls="trendingSettings" aria-pressed="false"><span class="nav-idx">03</span><span>GitHub 热榜</span></button>
-        <button type="button" data-section="desktop" aria-controls="desktopSettings" aria-pressed="false"><span class="nav-idx">04</span><span>桌面与窗口</span></button>
-      </nav>
-      <div id="settingsMain">
-        <div id="settingsUnsaved" role="alert" hidden>
-          <span id="settingsUnsavedText"></span>
-          <div class="settingsUnsavedActions">
-            <button type="button" id="settingsKeepEditing">继续编辑</button>
-            <button type="button" id="settingsDiscardChanges">放弃修改</button>
-          </div>
+    <div id="wbMain">
+      <header id="wbTitlebar" data-tauri-drag-region>
+        <h1 id="wbTitle">对话</h1>
+        <span class="spacer" data-tauri-drag-region></span>
+        <div class="wb-win-btns">
+          <button type="button" class="win-btn" id="wbQuickBtn" title="打开快捷对话 (Alt+Space)" aria-label="打开快捷对话">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+          </button>
+          <button type="button" class="win-btn" id="wbMinBtn" title="最小化" aria-label="最小化">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          </button>
+          <button type="button" class="win-btn" id="wbMaxBtn" title="最大化" aria-label="最大化">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>
+          </button>
+          <button type="button" class="win-btn close" id="wbCloseBtn" title="隐藏至托盘" aria-label="隐藏至托盘">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
         </div>
+      </header>
 
-        <!-- 01 AI 模型 -->
-        <form id="aiForm" autocomplete="off">
-          <fieldset id="aiFields">
-            <div class="sec-hd"><h3>模型配置</h3></div>
-            <div id="aiEngineCards" class="engine-strip"></div>
-            <select id="aiProfiles" class="sr-select" aria-label="模型配置"></select>
+      <div id="wbStage">
+        <!-- VIEW 1: CHAT -->
+        <aside id="chatPanel" class="wb-panel" data-panel="chat" aria-label="对话">
+          <div class="chatTools">
+            <button type="button" id="chatHistoryTrigger" aria-haspopup="listbox" aria-expanded="false" aria-controls="chatHistoryPop">
+              <svg class="ch-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
+              <span id="chatHistoryTitle">新对话</span>
+              <span id="chatHistoryMeta" class="num"></span>
+              <svg class="ch-chev" viewBox="0 0 24 24" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+            </button>
+            <div id="chatHistoryPop" role="dialog" aria-label="历史会话" hidden>
+              <div id="chatHistorySearchWrap" hidden>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.65" y2="16.65"/></svg>
+                <input id="chatHistorySearch" type="search" autocomplete="off" spellcheck="false" placeholder="筛选历史对话…" aria-label="筛选历史对话">
+              </div>
+              <div id="chatHistoryList" role="listbox" aria-label="历史会话列表"></div>
+            </div>
+            <select id="chatHistory" class="sr-select" aria-hidden="true" tabindex="-1"></select>
+            <span class="spacer"></span>
+            <select id="chatModel" class="hud-select" aria-label="切换当前模型"></select>
+            <span id="chatStatus" role="status"></span>
+            <button id="newChat" class="icon-btn bordered" type="button" title="新建对话" aria-label="新建对话">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+            </button>
+            <button id="removeChat" class="icon-btn bordered danger" type="button" title="删除当前对话" aria-label="删除当前对话">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
+            </button>
+            <button id="hideChat" type="button" hidden aria-hidden="true"></button>
+          </div>
+          <div id="chatLog" role="log" aria-label="会话消息"></div>
+          <footer id="wbChatComposerSlot"></footer>
+        </aside>
 
-            <div class="sec-hd"><h3>连接参数</h3></div>
-            <div class="form-grid">
-              <label class="field">
-                <span class="fl">配置名称</span>
-                <input id="aiName" class="hud-input" maxlength="48" placeholder="选填，如日常对话、编程助手">
-              </label>
-              <label class="field">
-                <span class="fl">服务预设</span>
-                <select id="aiPreset" class="hud-select"><option value="deepseek">DeepSeek</option><option value="custom">自定义</option></select>
-              </label>
-              <div class="field">
-                <span class="fl">接口协议</span>
-                <div class="seg-blade" id="aiProtocolBlade">
-                  <button type="button" data-value="chatCompletions" class="active">Chat Completions</button>
-                  <button type="button" data-value="responses">Responses</button>
+        <!-- VIEW 2: DAILY NEWS -->
+        <dialog class="hudDialog wb-panel" id="newsDialog" data-panel="news" aria-labelledby="newsTitle" hidden>
+          <header class="wb-subbar">
+            <h2 id="newsTitle" class="sr-only"><span class="beacon" id="newsBeacon"></span>每日新闻</h2>
+            <span id="newsCount" class="sub-tag num"></span>
+            <span id="expandedStatus" role="status"></span>
+            <span id="newsStatus" class="sr-only" role="status"></span>
+            <span class="spacer"></span>
+            <button type="button" class="h-btn" id="retryTranslation" hidden>重试翻译</button>
+            <button type="button" class="icon-btn bordered" id="newsOptions" title="管理新闻源" aria-label="管理新闻源">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+            </button>
+            <button type="button" class="icon-btn bordered" id="refreshExpanded" title="刷新新闻" aria-label="刷新新闻">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+            </button>
+            <button type="button" id="closeNews" hidden aria-hidden="true"></button>
+          </header>
+          <ul id="expandedNews" tabindex="0" aria-label="每日新闻列表"></ul>
+          <ul id="newsList" hidden aria-hidden="true"></ul>
+          <button type="button" id="refreshNews" hidden aria-hidden="true"></button>
+          <button type="button" id="expandNews" hidden aria-hidden="true"></button>
+        </dialog>
+
+        <!-- VIEW 3: GITHUB TRENDING -->
+        <dialog class="hudDialog wb-panel" id="trendDialog" data-panel="trending" aria-labelledby="trendTitle" hidden>
+          <header class="wb-subbar">
+            <h2 id="trendTitle" class="sr-only"><span class="beacon" id="trendBeacon"></span>GitHub 热榜</h2>
+            <div class="period-pills" id="ghPeriodPills" aria-label="快速切换趋势周期">
+              <button type="button" data-period="daily" class="active">今日</button>
+              <button type="button" data-period="weekly">本周</button>
+              <button type="button" data-period="monthly">本月</button>
+            </div>
+            <select id="trendPeriod" class="sr-select" aria-label="趋势周期">
+              <option value="daily">今日</option><option value="weekly">本周</option><option value="monthly">本月</option>
+            </select>
+            <select id="trendLanguage" class="hud-select" aria-label="在当前榜单内筛选语言"></select>
+            <span id="trendDetail" role="status"></span>
+            <span id="trendStatus" class="sr-only" role="status"></span>
+            <span class="spacer"></span>
+            <button type="button" class="icon-btn bordered" id="trendReload" title="刷新榜单" aria-label="刷新榜单">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+            </button>
+            <button type="button" id="trendClose" hidden aria-hidden="true"></button>
+          </header>
+          <div id="trendTools">
+            <span id="trendCount" class="num"></span>
+            <select id="trendModel" class="hud-select" aria-label="简介翻译模型"></select>
+            <button type="button" class="h-btn primary" id="trendTranslate" title="将当前筛选结果的外文简介发送给所选模型">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2z"/></svg>
+              翻译简介
+            </button>
+            <span id="trendMessage" role="status"></span>
+          </div>
+          <div id="trendList" tabindex="0" aria-label="趋势仓库列表"></div>
+          <div id="repos" hidden aria-hidden="true"></div>
+          <button type="button" id="trendRefresh" hidden aria-hidden="true"></button>
+          <button type="button" id="trendExpand" hidden aria-hidden="true"></button>
+        </dialog>
+
+        <!-- VIEW 4: CLOUD VAULT -->
+        <dialog class="hudDialog wb-panel" id="cloudVaultDialog" data-panel="cloud" aria-labelledby="cloudVaultTitle" hidden>
+          <header class="wb-subbar">
+            <h2 id="cloudVaultTitle" class="sr-only"><span class="beacon"></span>云匣</h2>
+            <button type="button" id="cloudHeaderAccount" class="cloudHdAccount offline" title="前往云端连接">
+              <i class="dot" aria-hidden="true"></i>
+              <span id="cloudHeaderAccountText">未连接</span>
+            </button>
+            <button type="button" id="closeCloudVault" hidden aria-hidden="true"></button>
+          </header>
+          <div class="cloudShell">
+            <nav id="cloudNav" aria-label="云匣子模块">
+              <button type="button" data-section="connect" aria-controls="cloudConnectPane" aria-pressed="true">
+                <span class="nav-idx">01</span><span>云端连接</span><i class="nav-dot off" id="cloudRailConnDot" aria-hidden="true"></i>
+              </button>
+              <button type="button" data-section="files" aria-controls="cloudFilesPane" aria-pressed="false">
+                <span class="nav-idx">02</span><span>云端文件</span><span class="nav-pill num" id="cloudRailFilesCount"></span>
+              </button>
+              <button type="button" data-section="notes" aria-controls="cloudNotesPane" aria-pressed="false">
+                <span class="nav-idx">03</span><span>笔记本</span><span class="nav-pill num" id="cloudRailNotesCount"></span>
+              </button>
+              <button type="button" data-section="vault" aria-controls="cloudSecretsPane" aria-pressed="false">
+                <span class="nav-idx">04</span><span>密码本</span><i class="nav-dot off" id="cloudRailVaultDot" aria-hidden="true"></i>
+              </button>
+            </nav>
+            <div id="cloudMain">
+              <section id="cloudConnectPane" class="cloudView">
+                <div class="cloudConnPage">
+                  <div class="sec-hd"><h3>Google Drive</h3></div>
+
+                  <div id="cloudHeroConnected" class="cloudConnHero" hidden>
+                    <div class="cloudConnId">
+                      <div class="cloudConnAvatar">G</div>
+                      <h4 id="cloudAccountEmail">Google Drive</h4>
+                    </div>
+                    <div class="cloudConnActs">
+                      <button type="button" id="cloudVerifyBtn" class="h-btn">校验</button>
+                      <button type="button" id="cloudDisconnectBtn" class="h-btn danger">断开</button>
+                    </div>
+                  </div>
+
+                  <div id="cloudHeroOffline" class="cloudConnHero offline">
+                    <div class="cloudConnId">
+                      <div class="cloudConnAvatar">◈</div>
+                      <h4>尚未连接 Google Drive</h4>
+                    </div>
+                    <div class="cloudConnActs">
+                      <button type="button" id="cloudConnectBtn" class="h-btn primary">连接 Google Drive</button>
+                    </div>
+                  </div>
+
+                  <div id="cloudHeroConnecting" class="cloudConnHero offline" hidden>
+                    <div class="cloudConnId">
+                      <div class="cloudConnAvatar"><svg class="cvSpinner" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3.2-6.9"/></svg></div>
+                      <h4>正在等待浏览器完成授权…</h4>
+                    </div>
+                    <div class="cloudConnActs">
+                      <button type="button" id="cloudCancelAuthBtn" class="h-btn danger">取消</button>
+                    </div>
+                  </div>
+
+                  <p id="cloudAuthStatus" class="cloudInlineStatus" role="status"></p>
+
+                  <div class="sec-hd"><h3>云端空间</h3></div>
+                  <div class="cloudTopoGrid">
+                    <button type="button" class="cloudTopoCard" data-jump-section="files">
+                      <div class="top"><span class="ico">▤</span><span class="count num" id="cloudTopoFilesCount">—</span></div>
+                      <div class="foot"><strong>云端文件</strong><span class="arrow">→</span></div>
+                    </button>
+                    <button type="button" class="cloudTopoCard" data-jump-section="notes">
+                      <div class="top"><span class="ico">✎</span><span class="count num" id="cloudTopoNotesCount">—</span></div>
+                      <div class="foot"><strong>笔记本</strong><span class="arrow">→</span></div>
+                    </button>
+                    <button type="button" class="cloudTopoCard vault" data-jump-section="vault">
+                      <div class="top"><span class="ico">◈</span><span class="count" id="cloudTopoVaultState">未解锁</span></div>
+                      <div class="foot"><strong>密码本</strong><span class="arrow">→</span></div>
+                    </button>
+                  </div>
+
+                  <details id="cloudAdvancedCreds" class="cloudAdvancedCreds">
+                    <summary class="cloudAdvancedSummary">
+                      <span>高级设置 · 连接凭据</span>
+                      <span id="cloudCredentialBadge" class="badge">未配置</span>
+                    </summary>
+                    <div class="cloudCredBar">
+                      <div class="lbl"><span>自定义客户端</span></div>
+                      <div class="right">
+                        <label class="h-btn" for="cloudOauthFile">导入 JSON</label>
+                        <input id="cloudOauthFile" type="file" accept=".json,application/json" hidden>
+                        <button type="button" id="cloudToggleOauthDrawer" class="h-btn">手动填写 ▾</button>
+                      </div>
+                    </div>
+                    <div id="cloudOauthDrawer" class="cloudOauthDrawer" hidden>
+                      <label class="field">
+                        <span class="fl">Client ID</span>
+                        <input id="cloudClientId" class="hud-input" placeholder="xxx.apps.googleusercontent.com" spellcheck="false" autocomplete="off">
+                      </label>
+                      <label class="field">
+                        <span class="fl">Client Secret</span>
+                        <input id="cloudClientSecret" class="hud-input" type="password" placeholder="GOCSPX-..." spellcheck="false" autocomplete="new-password">
+                      </label>
+                      <div class="cloudOauthDrawerFoot">
+                        <span id="cloudCustomOauthStatus" class="cloudInlineStatus" role="status"></span>
+                        <button type="button" id="cloudClearCustomOauth" class="h-btn danger" hidden>恢复默认</button>
+                        <button type="button" id="cloudSaveCustomOauth" class="h-btn primary">保存凭据</button>
+                      </div>
+                    </div>
+                  </details>
                 </div>
-                <select id="aiProtocol" class="sr-select" aria-label="接口协议"><option value="chatCompletions">Chat Completions</option><option value="responses">Responses</option></select>
-              </div>
-              <label class="field">
-                <span class="fl">模型 ID</span>
-                <input id="aiModel" class="hud-input" required list="aiModels" maxlength="256" placeholder="deepseek-flash" spellcheck="false">
-              </label>
-              <datalist id="aiModels"><option value="deepseek-flash"></option><option value="deepseek-v4-pro"></option></datalist>
-              <label class="field full">
-                <span class="fl">API 地址</span>
-                <input id="aiUrl" class="hud-input" type="url" required maxlength="2048" placeholder="https://api.deepseek.com" spellcheck="false">
-              </label>
-              <div class="field full">
-                <label class="fl" for="aiKey">API Key</label>
-                <div class="input-group">
-                  <input id="aiKey" class="hud-input" type="password" maxlength="4096" autocomplete="new-password" spellcheck="false">
-                  <button type="button" class="icon-btn bordered lg" id="toggleAiKey" aria-pressed="false" title="显示/隐藏密钥" aria-label="显示或隐藏密钥">
-                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
-                  </button>
+              </section>
+
+              <section id="cloudFilesPane" class="cloudView" hidden></section>
+              <section id="cloudNotesPane" class="cloudView" hidden></section>
+              <section id="cloudSecretsPane" class="cloudView" hidden></section>
+            </div>
+          </div>
+        </dialog>
+
+        <!-- VIEW 5: SETTINGS (4 SECTIONS) -->
+        <dialog class="hudDialog wb-panel" id="settingsDialog" data-panel="settings" aria-labelledby="settingsTitle" hidden>
+          <header class="wb-subbar">
+            <h2 id="settingsTitle" class="sr-only"><span class="beacon"></span>设置</h2>
+            <span id="settingsLiveSync" role="status">✓ 已同步</span>
+            <button type="button" id="closeSettings" hidden aria-hidden="true"></button>
+          </header>
+          <div class="settingsShell">
+            <nav id="settingsNav" aria-label="设置分类">
+              <button type="button" data-section="models" aria-controls="aiForm" aria-pressed="true"><span class="nav-idx">01</span><span>AI 模型</span></button>
+              <button type="button" data-section="feeds" aria-controls="feedSettings" aria-pressed="false"><span class="nav-idx">02</span><span>每日新闻</span></button>
+              <button type="button" data-section="trending" aria-controls="trendingSettings" aria-pressed="false"><span class="nav-idx">03</span><span>GitHub 热榜</span></button>
+              <button type="button" data-section="desktop" aria-controls="desktopSettings" aria-pressed="false"><span class="nav-idx">04</span><span>快捷入口与桌面</span></button>
+            </nav>
+            <div id="settingsMain">
+              <div id="settingsUnsaved" role="alert" hidden>
+                <span id="settingsUnsavedText"></span>
+                <div class="settingsUnsavedActions">
+                  <button type="button" id="settingsKeepEditing">继续编辑</button>
+                  <button type="button" id="settingsDiscardChanges">放弃修改</button>
                 </div>
               </div>
-            </div>
-            <div class="aiActionRow">
-              <button id="clearAi" type="button" class="h-btn danger">删除</button>
-              <span id="aiStatus" role="status"></span>
-              <button id="testAi" type="button" class="h-btn">测试连接</button>
-              <button type="submit" id="saveAi" class="h-btn primary">保存并使用</button>
-            </div>
-          </fieldset>
-        </form>
 
-        <!-- 02 每日新闻 -->
-        <section id="feedSettings" hidden>
-          <div class="settingsBody">
-            <div class="sec-hd"><h3>订阅源</h3></div>
-            <ul id="feedSources"></ul>
-            <form id="addFeed">
-              <input id="feedName" class="hud-input" aria-label="新闻源名称" placeholder="源名称" maxlength="24" required>
-              <input id="feedUrl" class="hud-input" aria-label="订阅地址" placeholder="https://…  RSS 或 Atom" type="url" maxlength="2048" required>
-              <button type="submit" class="h-btn primary">添加</button>
-            </form>
+              <!-- 01 AI 模型 -->
+              <form id="aiForm" autocomplete="off">
+                <fieldset id="aiFields">
+                  <div class="sec-hd"><h3>模型配置</h3></div>
+                  <div id="aiEngineCards" class="engine-strip"></div>
+                  <select id="aiProfiles" class="sr-select" aria-label="模型配置"></select>
 
-            <div class="sec-hd"><h3>标题翻译</h3></div>
-            <div class="setting-row">
-              <label class="feedOption">
-                <input type="checkbox" class="hud-toggle" id="newsAi">
-                <span>外文标题自动译为中文</span>
-              </label>
-              <select id="newsModel" class="hud-select" aria-label="标题翻译模型" disabled></select>
+                  <div class="sec-hd"><h3>连接参数</h3></div>
+                  <div class="form-grid">
+                    <label class="field">
+                      <span class="fl">配置名称</span>
+                      <input id="aiName" class="hud-input" maxlength="48" placeholder="选填，如日常对话、编程助手">
+                    </label>
+                    <label class="field">
+                      <span class="fl">服务预设</span>
+                      <select id="aiPreset" class="hud-select"><option value="deepseek">DeepSeek</option><option value="custom">自定义</option></select>
+                    </label>
+                    <div class="field">
+                      <span class="fl">接口协议</span>
+                      <div class="seg-blade" id="aiProtocolBlade">
+                        <button type="button" data-value="chatCompletions" class="active">Chat Completions</button>
+                        <button type="button" data-value="responses">Responses</button>
+                      </div>
+                      <select id="aiProtocol" class="sr-select" aria-label="接口协议"><option value="chatCompletions">Chat Completions</option><option value="responses">Responses</option></select>
+                    </div>
+                    <label class="field">
+                      <span class="fl">模型 ID</span>
+                      <input id="aiModel" class="hud-input" required list="aiModels" maxlength="256" placeholder="deepseek-flash" spellcheck="false">
+                    </label>
+                    <datalist id="aiModels"><option value="deepseek-flash"></option><option value="deepseek-v4-pro"></option></datalist>
+                    <label class="field full">
+                      <span class="fl">API 地址</span>
+                      <input id="aiUrl" class="hud-input" type="url" required maxlength="2048" placeholder="https://api.deepseek.com" spellcheck="false">
+                    </label>
+                    <div class="field full">
+                      <label class="fl" for="aiKey">API Key</label>
+                      <div class="input-group">
+                        <input id="aiKey" class="hud-input" type="password" maxlength="4096" autocomplete="new-password" spellcheck="false">
+                        <button type="button" class="icon-btn bordered lg" id="toggleAiKey" aria-pressed="false" title="显示/隐藏密钥" aria-label="显示或隐藏密钥">
+                          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="aiActionRow">
+                    <button id="clearAi" type="button" class="h-btn danger">删除</button>
+                    <span id="aiStatus" role="status"></span>
+                    <button id="testAi" type="button" class="h-btn">测试连接</button>
+                    <button type="submit" id="saveAi" class="h-btn primary">保存并使用</button>
+                  </div>
+                </fieldset>
+              </form>
+
+              <!-- 02 每日新闻 -->
+              <section id="feedSettings" hidden>
+                <div class="settingsBody">
+                  <div class="sec-hd"><h3>订阅源</h3></div>
+                  <ul id="feedSources"></ul>
+                  <form id="addFeed">
+                    <input id="feedName" class="hud-input" aria-label="新闻源名称" placeholder="源名称" maxlength="24" required>
+                    <input id="feedUrl" class="hud-input" aria-label="订阅地址" placeholder="https://…  RSS 或 Atom" type="url" maxlength="2048" required>
+                    <button type="submit" class="h-btn primary">添加</button>
+                  </form>
+
+                  <div class="sec-hd"><h3>标题翻译</h3></div>
+                  <div class="setting-row">
+                    <label class="feedOption">
+                      <input type="checkbox" class="hud-toggle" id="newsAi">
+                      <span>外文标题自动译为中文</span>
+                    </label>
+                    <select id="newsModel" class="hud-select" aria-label="标题翻译模型" disabled></select>
+                  </div>
+                </div>
+                <div class="settingsFooter">
+                  <span id="feedMessage" role="status"></span>
+                  <button type="button" id="saveFeeds" class="h-btn primary">保存设置</button>
+                </div>
+              </section>
+
+              <!-- 03 GitHub 热榜 -->
+              <form id="trendingSettings" autocomplete="off" hidden>
+                <div class="settingsBody">
+                  <div class="sec-hd"><h3>默认偏好</h3></div>
+                  <div class="setting-row">
+                    <div class="r-lbl">默认趋势周期</div>
+                    <div class="seg-blade" id="trendPeriodBlade">
+                      <button type="button" data-value="daily" class="active">今日</button>
+                      <button type="button" data-value="weekly">本周</button>
+                      <button type="button" data-value="monthly">本月</button>
+                    </div>
+                    <select id="trendDefaultPeriod" class="sr-select" aria-label="默认趋势周期">
+                      <option value="daily">今日趋势</option>
+                      <option value="weekly">本周趋势</option>
+                      <option value="monthly">本月趋势</option>
+                    </select>
+                  </div>
+                  <div class="setting-row">
+                    <div class="r-lbl">简介翻译模型</div>
+                    <select id="trendDefaultModel" class="hud-select" aria-label="GitHub 热榜默认翻译模型"></select>
+                  </div>
+                  <span id="trendingSettingsStatus" class="inline-status" role="status"></span>
+                </div>
+                <button type="submit" id="saveTrendingSettings" hidden>保存趋势设置</button>
+              </form>
+
+              <!-- 04 快捷入口与桌面 -->
+              <form id="desktopSettings" autocomplete="off" hidden>
+                <div class="settingsBody">
+                  <div class="sec-hd"><h3>快捷唤出与入口</h3></div>
+                  <div class="switch-grid">
+                    <label class="switch-item">
+                      <span class="sw-label">全局快捷对话热键 <kbd class="kbd-chip">Alt + Space</kbd> <span class="sw-note" id="hotkeyStateBadge"></span></span>
+                      <input id="prefQuickChatHotkey" class="hud-toggle" type="checkbox" checked>
+                    </label>
+                    <label class="switch-item">
+                      <span class="sw-label">显示屏幕侧边悬浮胶囊</span>
+                      <input id="prefCapsuleEnabled" class="hud-toggle" type="checkbox" checked>
+                    </label>
+                    <label class="switch-item" id="autostartCard">
+                      <span class="sw-label">开机自动启动 <span class="sw-note" id="autostartStateBadge"></span></span>
+                      <input id="prefAutostart" class="hud-toggle" type="checkbox">
+                    </label>
+                  </div>
+
+                  <div class="setting-row">
+                    <div class="r-lbl">侧边胶囊停靠边缘</div>
+                    <div class="seg-blade" id="capsuleSideBlade">
+                      <button type="button" data-side="left">左侧边缘</button>
+                      <button type="button" data-side="right" class="active">右侧边缘</button>
+                    </div>
+                  </div>
+
+                  <div class="setting-row">
+                    <div class="r-lbl">侧边胶囊位置</div>
+                    <button type="button" class="h-btn" id="resetCapsuleBtn">重置至右侧默认位置</button>
+                  </div>
+
+                  <div class="sec-hd">
+                    <h3>运行与日志</h3>
+                    <div class="meta-pair num">
+                      <span id="appVersionBadge">v2.1.0-alpha.1</span>
+                    </div>
+                  </div>
+                  <div class="diag-strip">
+                    <div class="diag-values num">
+                      <span id="displayTelemetryBadge">Trove 案匣 · 暖米白工作台</span>
+                    </div>
+                    <div class="diag-actions">
+                      <button type="button" class="icon-btn bordered lg" id="openLogsDir" title="打开日志目录" aria-label="打开日志目录">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>
+                      </button>
+                    </div>
+                  </div>
+                  <span id="desktopSettingsStatus" class="inline-status" role="status"></span>
+                </div>
+              </form>
             </div>
           </div>
-          <div class="settingsFooter">
-            <span id="feedMessage" role="status"></span>
-            <button type="button" id="saveFeeds" class="h-btn primary">保存设置</button>
-          </div>
-        </section>
-
-        <!-- 03 GitHub 热榜 -->
-        <form id="trendingSettings" autocomplete="off" hidden>
-          <div class="settingsBody">
-            <div class="sec-hd"><h3>默认偏好</h3></div>
-            <div class="setting-row">
-              <div class="r-lbl">默认趋势周期</div>
-              <div class="seg-blade" id="trendPeriodBlade">
-                <button type="button" data-value="daily" class="active">今日</button>
-                <button type="button" data-value="weekly">本周</button>
-                <button type="button" data-value="monthly">本月</button>
-              </div>
-              <select id="trendDefaultPeriod" class="sr-select" aria-label="默认趋势周期">
-                <option value="daily">今日趋势</option>
-                <option value="weekly">本周趋势</option>
-                <option value="monthly">本月趋势</option>
-              </select>
-            </div>
-            <div class="setting-row">
-              <div class="r-lbl">简介翻译模型</div>
-              <select id="trendDefaultModel" class="hud-select" aria-label="GitHub 热榜默认翻译模型"></select>
-            </div>
-            <span id="trendingSettingsStatus" class="inline-status" role="status"></span>
-          </div>
-          <button type="submit" id="saveTrendingSettings" hidden>保存趋势设置</button>
-        </form>
-
-        <!-- 04 桌面与窗口 -->
-        <form id="desktopSettings" autocomplete="off" hidden>
-          <div class="settingsBody">
-            <div class="sec-hd"><h3>窗口与启动</h3></div>
-            <div class="switch-grid">
-              <label class="switch-item" id="autostartCard">
-                <span class="sw-label">开机自动启动 <span class="sw-note" id="autostartStateBadge"></span></span>
-                <input id="prefAutostart" class="hud-toggle" type="checkbox">
-              </label>
-            </div>
-
-            <div class="setting-row">
-              <div class="r-lbl">边缘模块位置</div>
-              <button type="button" class="h-btn" id="resetEdgePillsBtn">重置至右侧默认位置</button>
-            </div>
-
-            <div class="sec-hd">
-              <h3>运行与日志</h3>
-              <div class="meta-pair num">
-                <span id="appVersionBadge">v2.0.0-alpha.1</span>
-              </div>
-            </div>
-            <div class="diag-strip">
-              <div class="diag-values num">
-                <span id="displayTelemetryBadge">暖米白 · 桌面叠加模式</span>
-              </div>
-              <div class="diag-actions">
-                <button type="button" class="icon-btn bordered lg" id="openLogsDir" title="打开日志目录" aria-label="打开日志目录">
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>
-                </button>
-              </div>
-            </div>
-            <span id="desktopSettingsStatus" class="inline-status" role="status"></span>
-          </div>
-        </form>
+        </dialog>
       </div>
     </div>
-  </dialog>
+  </section>
 
   <div id="toast" role="status" aria-live="polite"></div>
 

@@ -433,9 +433,9 @@ fn escape_html(text: &str) -> String {
 
 pub fn oauth_callback_html(success: bool, message: &str) -> String {
     let (badge, accent, title) = if success {
-        ("AUTHORIZED", "#5ff4ff", "Google Drive 已连接")
+        ("已授权", "#2D8A5E", "Google Drive 已连接")
     } else {
-        ("CANCELLED", "#ffb648", "授权未完成")
+        ("未完成", "#C47239", "授权未完成")
     };
     let safe_msg = escape_html(message);
     format!(
@@ -444,13 +444,13 @@ pub fn oauth_callback_html(success: bool, message: &str) -> String {
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>JARVIS 云匣 · 授权结果</title>
+<title>Trove 云匣 · 授权结果</title>
 <style>
-body{{margin:0;min-height:100vh;display:grid;place-items:center;background:#030b16;color:#d9f7ff;font-family:"Microsoft YaHei UI","Segoe UI",sans-serif}}
-.card{{width:min(440px,90vw);padding:32px;border:1px solid {accent}88;background:#061426;box-shadow:0 0 36px {accent}22;text-align:center}}
-.tag{{display:inline-block;padding:3px 10px;border:1px solid {accent};color:{accent};font:11px/1.4 monospace;letter-spacing:2px;margin-bottom:14px}}
-h1{{margin:0 0 10px;font-size:20px;font-weight:600;color:#fff}}
-p{{margin:0;color:#9cc9d8;font-size:14px;line-height:1.6}}
+body{{margin:0;min-height:100vh;display:grid;place-items:center;background:#FAF6EF;color:#241F1A;font-family:"Microsoft YaHei UI","Segoe UI",sans-serif}}
+.card{{width:min(440px,90vw);padding:32px;border-radius:16px;border:1px solid rgba(108,90,70,.22);background:#FFFDF9;box-shadow:0 18px 46px rgba(32,24,16,.12);text-align:center}}
+.tag{{display:inline-block;padding:3px 12px;border-radius:999px;border:1px solid {accent};color:{accent};font-size:12px;font-weight:600;margin-bottom:14px}}
+h1{{margin:0 0 10px;font-size:20px;font-weight:600;color:#241F1A}}
+p{{margin:0;color:#70655A;font-size:14px;line-height:1.6}}
 </style>
 </head>
 <body>

@@ -1,8 +1,3 @@
-use std::sync::{
-    Arc,
-    atomic::{AtomicU8, Ordering},
-};
-
 use tauri::Manager;
 
 #[cfg(any(target_os = "windows", test))]
@@ -10,38 +5,24 @@ mod ai;
 #[cfg(any(target_os = "windows", test))]
 mod autostart;
 #[cfg(any(target_os = "windows", test))]
+mod capsule;
+#[cfg(any(target_os = "windows", test))]
 mod cloud;
 
 #[cfg(target_os = "windows")]
 mod desktop;
 #[cfg(any(target_os = "windows", test))]
 mod diagnostics;
-#[cfg(any(target_os = "windows", test))]
-mod edge_pills;
 #[cfg(target_os = "windows")]
 mod http;
 #[cfg(any(target_os = "windows", test))]
 mod hud_config;
 #[cfg(any(target_os = "windows", test))]
 mod news;
-mod occlusion;
 #[cfg(target_os = "windows")]
 mod shell;
 #[cfg(any(target_os = "windows", test))]
 mod trending;
-
-#[derive(Default)]
-pub(crate) struct HudVisibilityState(pub(crate) Arc<AtomicU8>);
-
-#[tauri::command]
-fn hud_visibility(state: tauri::State<'_, HudVisibilityState>) -> occlusion::HudVisibility {
-    occlusion::HudVisibility::from_u8(state.0.load(Ordering::Relaxed))
-}
-
-#[tauri::command]
-fn fullscreen_covered(state: tauri::State<'_, HudVisibilityState>) -> bool {
-    occlusion::HudVisibility::from_u8(state.0.load(Ordering::Relaxed)).is_paused()
-}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -80,7 +61,7 @@ pub fn run() {
             let woken = desktop::notify_existing_instance();
             diagnostics::log_info(
                 "desktop",
-                format!("检测到应用已在运行，已退出重复实例（唤醒已有窗口: {woken}）"),
+                format!("检测到应用已在运行，已退出重复实例（唤醒主工作台: {woken}）"),
             );
             return;
         }
@@ -94,7 +75,7 @@ pub fn run() {
     diagnostics::log_info(
         "app",
         format!(
-            "启动 JARVIS Desktop v{} ({}/{}, autostart={})",
+            "启动 Trove（案匣） v{} ({}/{}, autostart={})",
             diagnostics::APP_VERSION,
             std::env::consts::OS,
             std::env::consts::ARCH,
@@ -102,13 +83,11 @@ pub fn run() {
         ),
     );
 
-    let builder = tauri::Builder::default()
-        .plugin(tauri_plugin_opener::init())
-        .manage(HudVisibilityState::default());
+    let builder = tauri::Builder::default().plugin(tauri_plugin_opener::init());
 
     #[cfg(target_os = "windows")]
     let builder = builder
-        .manage(desktop::OverlayState::default())
+        .manage(desktop::WorkbenchState::default())
         .manage(cloud::native::CloudState::default())
         .invoke_handler(tauri::generate_handler![
             ai::native::ai_settings,
@@ -123,24 +102,27 @@ pub fn run() {
             ai::native::stop_chat,
             ai::native::cloud_notes_ai_stream,
             ai::native::cloud_notes_ai_stop,
-            hud_visibility,
-            fullscreen_covered,
             autostart::get_autostart_status,
             autostart::set_autostart_enabled,
             desktop::get_display_info,
-            desktop::get_overlay_state,
-            desktop::set_dock_height,
-            desktop::toggle_dock_models,
-            desktop::hide_dock_models,
-            desktop::show_dock_reply,
-            desktop::hide_dock_reply,
-            desktop::drag_edge_pill,
-            desktop::commit_edge_pill,
-            desktop::dock_edge_pill_side,
-            desktop::reset_edge_pills,
-            desktop::open_module_window,
-            desktop::close_module_window,
-            desktop::toggle_module_window,
+            desktop::get_workbench_state,
+            desktop::show_main_workbench,
+            desktop::toggle_main_workbench,
+            desktop::hide_main_workbench,
+            desktop::minimize_main_workbench,
+            desktop::toggle_maximize_main_workbench,
+            desktop::open_quick_chat,
+            desktop::hide_quick_chat,
+            desktop::toggle_quick_chat,
+            desktop::set_quick_chat_height,
+            desktop::handoff_quick_chat_to_main,
+            desktop::drag_edge_capsule,
+            desktop::commit_edge_capsule,
+            desktop::set_edge_capsule_enabled,
+            desktop::set_edge_capsule_side,
+            desktop::reset_edge_capsule,
+            desktop::open_capsule_menu,
+            desktop::set_quick_chat_hotkey_enabled,
             desktop::broadcast_event,
             diagnostics::get_app_diagnostics,
             diagnostics::log_frontend_event,
@@ -188,12 +170,8 @@ pub fn run() {
             cloud::drive_ops::cloud_vault_import_encrypted,
         ]);
 
-    #[cfg(not(target_os = "windows"))]
-    let builder =
-        builder.invoke_handler(tauri::generate_handler![hud_visibility, fullscreen_covered]);
-
     let app = builder
-        .setup(|app| {
+        .setup(move |app| {
             #[cfg(target_os = "windows")]
             if let Ok(log_dir) = app.path().app_log_dir() {
                 diagnostics::init_logging(log_dir);
@@ -210,18 +188,22 @@ pub fn run() {
                         format!("启动阶段检测到损坏的 hud.json，已备份为 {backup} 并恢复默认配置"),
                     );
                 }
-                app.state::<desktop::OverlayState>()
-                    .set_layout(outcome.config.edge_pills);
+                app.state::<desktop::WorkbenchState>().apply_initial_config(
+                    outcome.config.capsule,
+                    outcome.config.preferences.quick_chat_hotkey_enabled,
+                );
             }
 
-            let dock = app
-                .get_webview_window("dock")
-                .ok_or_else(|| std::io::Error::other("找不到底部对话框窗口"))?;
+            let main = app
+                .get_webview_window("main")
+                .ok_or_else(|| std::io::Error::other("找不到主工作台窗口"))?;
 
             #[cfg(target_os = "windows")]
-            desktop::setup(app, &dock, Arc::clone(&app.state::<HudVisibilityState>().0))?;
+            desktop::setup(app, &main, autostart_launch)?;
 
-            dock.show()?;
+            #[cfg(not(target_os = "windows"))]
+            main.show()?;
+
             Ok(())
         })
         .build(tauri::generate_context!())
@@ -235,45 +217,26 @@ pub fn run() {
         match _event {
             tauri::RunEvent::Ready => {
                 if autostart_launch {
-                    diagnostics::log_info("desktop", "检测到 Windows 登录自启动");
+                    diagnostics::log_info(
+                        "desktop",
+                        "检测到 Windows 登录自启动，已静默驻留托盘与侧边入口",
+                    );
                 }
                 autostart::repair_stale_entry_if_needed();
                 desktop::restore_legacy_hidden_icons_if_needed();
 
-                if autostart_launch {
-                    let app_handle = _app.clone();
-                    let _ = std::thread::Builder::new()
-                        .name("overlay-startup-settle".into())
-                        .spawn(move || {
-                            std::thread::sleep(std::time::Duration::from_millis(1200));
-                            let handle = app_handle.clone();
-                            let _ = app_handle.run_on_main_thread(move || {
-                                if let Some(dock) = handle.get_webview_window(desktop::DOCK_LABEL)
-                                    && let Err(error) =
-                                        desktop::restore_all_desktop_widgets(&handle, &dock)
-                                {
-                                    diagnostics::log_warn(
-                                        "desktop",
-                                        format!("自启动后无法重新适配桌面挂件：{error}"),
-                                    );
-                                }
-                            });
-                        });
-                }
-
-                let dock_hwnd = _app
-                    .get_webview_window(desktop::DOCK_LABEL)
-                    .and_then(|window| window.hwnd().ok())
-                    .map_or(0, |handle| handle.0 as usize);
-                match desktop::FullscreenMonitor::start(_app.clone(), dock_hwnd) {
+                match desktop::FullscreenMonitor::start(_app.clone()) {
                     Ok(monitor) => fullscreen_monitor = Some(monitor),
                     Err(error) => {
-                        diagnostics::log_error("hud", format!("无法启动遮挡检测：{error}"));
+                        diagnostics::log_warn(
+                            "desktop",
+                            format!("无法启动全屏自动隐藏监测：{error}"),
+                        );
                     }
                 }
             }
             tauri::RunEvent::Exit => {
-                diagnostics::log_info("app", "JARVIS Desktop 正在正常退出");
+                diagnostics::log_info("app", "Trove（案匣）正在正常退出");
                 drop(fullscreen_monitor.take());
             }
             _ => {}

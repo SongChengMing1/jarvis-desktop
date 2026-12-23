@@ -196,7 +196,7 @@ export function openSettings(section: SettingsSection = 'models') {
   }
   const dialog = getDialog();
   if (!dialog) {
-    void invoke('open_module_window', { module: 'settings', section }).catch(() => {});
+    void invoke('show_main_workbench', { tab: 'settings', section }).catch(() => {});
     return;
   }
   if (!isDialogOpen(dialog)) {
@@ -250,11 +250,5 @@ export function setupSettings(native: boolean, toast: (message: string) => void)
         applySection(target);
       }
     }).catch(() => toast('设置页签同步不可用'));
-    void listen('jarvis:window-shown', () => {
-      dirtySections.clear();
-      updateNavBadges();
-      hideUnsavedBanner();
-      dialog?.dispatchEvent(new Event('prepare-settings'));
-    }).catch(() => {});
   }
 }
