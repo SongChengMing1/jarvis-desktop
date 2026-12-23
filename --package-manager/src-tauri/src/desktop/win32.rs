@@ -139,12 +139,46 @@ pub(super) fn is_window_effectively_shown(hwnd: HWND) -> bool {
     unsafe { IsWindow(hwnd) != 0 && IsWindowVisible(hwnd) != 0 && IsIconic(hwnd) == 0 }
 }
 
-/// Returns true if the window is currently visible, unminimized, and holds foreground focus.
-pub(super) fn is_window_foreground(hwnd: HWND) -> bool {
-    if !is_window_effectively_shown(hwnd) {
+/// Returns true if the current foreground window belongs to this process (e.g. `main`,
+/// `edge-capsule`, or a child WebView2 host) rather than a third-party app like a browser.
+pub(super) fn is_foreground_owned_by_current_process() -> bool {
+    unsafe {
+        let fg = GetForegroundWindow();
+        if fg.is_null() {
+            return false;
+        }
+        let mut pid = 0;
+        GetWindowThreadProcessId(fg, &mut pid);
+        pid != 0 && pid == std::process::id()
+    }
+}
+
+/// Returns true if the window's current top-left corner lies inside the given physical work area.
+pub(super) fn is_window_inside_work_area(
+    hwnd: HWND,
+    area_x: i32,
+    area_y: i32,
+    area_w: i32,
+    area_h: i32,
+) -> bool {
+    use winapi::shared::windef::RECT;
+    use winapi::um::winuser::GetWindowRect;
+    if hwnd.is_null() {
         return false;
     }
-    unsafe { GetForegroundWindow() == hwnd }
+    let mut rect = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    if unsafe { GetWindowRect(hwnd, &mut rect) } == 0 {
+        return false;
+    }
+    rect.left >= area_x - 40
+        && rect.top >= area_y - 20
+        && rect.left < area_x + area_w - 80
+        && rect.top < area_y + area_h - 60
 }
 
 /// Reliably restores and focuses a normal window (such as `main`) even after Win+D

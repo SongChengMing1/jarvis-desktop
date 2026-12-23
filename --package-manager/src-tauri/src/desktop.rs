@@ -328,9 +328,7 @@ pub(crate) async fn toggle_main_workbench(
 pub(crate) async fn hide_main_workbench(app: AppHandle) -> Result<WorkbenchStateSnapshot, String> {
     let handle = app.clone();
     run_on_main_sync(&app, move || {
-        if let Some(main) = handle.get_webview_window(MAIN_LABEL) {
-            let _ = main.hide();
-        }
+        hide_main_window(&handle);
         Ok(emit_workbench_state(&handle))
     })
 }
@@ -355,6 +353,8 @@ pub(crate) async fn toggle_maximize_main_workbench(
     let handle = app.clone();
     run_on_main_sync(&app, move || {
         if let Some(main) = handle.get_webview_window(MAIN_LABEL) {
+            // Ensure Tauri/Tao considers the window visible before maximizing/unmaximizing.
+            let _ = main.show();
             if main.is_maximized().unwrap_or(false) {
                 let _ = main.unmaximize();
             } else {
@@ -662,6 +662,15 @@ fn apply_hotkey_on_main(app: &AppHandle, enabled: bool) -> Result<bool, String> 
     }
 }
 
+fn hide_main_window(app: &AppHandle) {
+    if let Some(main) = app.get_webview_window(MAIN_LABEL) {
+        let _ = main.hide();
+        if let Ok(hwnd) = main.hwnd() {
+            win32::hide_window(hwnd.0.cast());
+        }
+    }
+}
+
 fn restore_main_window(
     app: &AppHandle,
     tab: Option<&str>,
@@ -671,11 +680,12 @@ fn restore_main_window(
     let Some(main) = app.get_webview_window(MAIN_LABEL) else {
         return Err("找不到主工作台窗口".into());
     };
+    // Always sync Tauri/Tao internal visibility state first so hide()/maximize() work reliably.
+    let _ = main.unminimize();
+    let _ = main.show();
     if let Ok(hwnd) = main.hwnd() {
         win32::restore_and_focus_window(hwnd.0.cast());
     } else {
-        let _ = main.unminimize();
-        let _ = main.show();
         let _ = main.set_focus();
     }
     let _ = main.emit("trove:main-shown", ());
@@ -698,12 +708,13 @@ fn toggle_main_window(app: &AppHandle) -> Result<(), String> {
     let Some(main) = app.get_webview_window(MAIN_LABEL) else {
         return Err("找不到主工作台窗口".into());
     };
-    let is_active_foreground = main
+    let is_shown = main
         .hwnd()
         .ok()
-        .is_some_and(|h| win32::is_window_foreground(h.0.cast()));
-    if is_active_foreground {
-        let _ = main.hide();
+        .is_some_and(|h| win32::is_window_effectively_shown(h.0.cast()));
+    let fg_is_own = win32::is_foreground_owned_by_current_process();
+    if is_shown && fg_is_own {
+        hide_main_window(app);
         Ok(())
     } else {
         restore_main_window(app, None, None, None)
@@ -741,12 +752,29 @@ fn position_quick_chat_window(app: &AppHandle, win: &WebviewWindow) -> Result<()
 
 fn show_quick_chat_window(app: &AppHandle) -> Result<(), String> {
     if let Some(existing) = app.get_webview_window(QUICK_CHAT_LABEL) {
-        position_quick_chat_window(app, &existing)?;
+        // Keep the user's dragged position as long as it remains inside the primary work area.
+        let needs_reposition = match (
+            existing.hwnd().ok(),
+            app.get_webview_window(MAIN_LABEL)
+                .and_then(|m| primary_work_area(&m).ok().flatten()),
+        ) {
+            (Some(hwnd), Some((area, _))) => !win32::is_window_inside_work_area(
+                hwnd.0.cast(),
+                area.x,
+                area.y,
+                area.width as i32,
+                area.height as i32,
+            ),
+            _ => true,
+        };
+        if needs_reposition {
+            position_quick_chat_window(app, &existing)?;
+        }
         QUICK_CHAT_SHOWN_AT_MS.store(now_ms(), Ordering::Relaxed);
+        let _ = existing.show();
         if let Ok(hwnd) = existing.hwnd() {
             win32::show_topmost_and_focus(hwnd.0.cast());
         } else {
-            let _ = existing.show();
             let _ = existing.set_focus();
         }
         let _ = existing.emit("trove:quick-chat-shown", ());
@@ -785,21 +813,27 @@ fn show_quick_chat_window(app: &AppHandle) -> Result<(), String> {
                 return;
             }
             let _ = win_clone.hide();
+            if let Ok(hwnd) = win_clone.hwnd() {
+                win32::hide_window(hwnd.0.cast());
+            }
             let _ = emit_workbench_state(&app_clone);
         }
         WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
             let _ = win_clone.hide();
+            if let Ok(hwnd) = win_clone.hwnd() {
+                win32::hide_window(hwnd.0.cast());
+            }
             let _ = emit_workbench_state(&app_clone);
         }
         _ => {}
     });
 
     QUICK_CHAT_SHOWN_AT_MS.store(now_ms(), Ordering::Relaxed);
+    let _ = created.show();
     if let Ok(hwnd) = created.hwnd() {
         win32::show_topmost_and_focus(hwnd.0.cast());
     } else {
-        let _ = created.show();
         let _ = created.set_focus();
     }
     let _ = created.emit("trove:quick-chat-shown", ());
@@ -809,6 +843,9 @@ fn show_quick_chat_window(app: &AppHandle) -> Result<(), String> {
 fn hide_quick_chat_window(app: &AppHandle) {
     if let Some(win) = app.get_webview_window(QUICK_CHAT_LABEL) {
         let _ = win.hide();
+        if let Ok(hwnd) = win.hwnd() {
+            win32::hide_window(hwnd.0.cast());
+        }
     }
 }
 
@@ -819,7 +856,7 @@ fn toggle_quick_chat_window(app: &AppHandle) -> Result<(), String> {
             .ok()
             .is_some_and(|h| win32::is_window_effectively_shown(h.0.cast()))
     {
-        let _ = existing.hide();
+        hide_quick_chat_window(app);
         return Ok(());
     }
     show_quick_chat_window(app)
@@ -972,6 +1009,9 @@ pub fn setup(app: &App, main: &WebviewWindow, autostart_launch: bool) -> tauri::
         WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
             let _ = main_close.hide();
+            if let Ok(hwnd) = main_close.hwnd() {
+                win32::hide_window(hwnd.0.cast());
+            }
             let _ = emit_workbench_state(&app_events);
         }
         WindowEvent::ScaleFactorChanged { .. } => {

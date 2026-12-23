@@ -294,6 +294,13 @@ async function bootNativeQuickChat() {
   }
   syncHeight();
 
+  // Allow dragging the Quick Chat popover by its bar handle or reply header.
+  bindNativeTitlebarDrag(document.getElementById('cmd'));
+  bindNativeTitlebarDrag(document.querySelector('#reply .rh'));
+  document.getElementById('qcCloseBtn')?.addEventListener('click', () => {
+    void invoke('hide_quick_chat').catch(() => {});
+  });
+
   window.addEventListener('keydown', event => {
     if (event.key !== 'Escape' || event.isComposing) return;
     if (modelPop?.classList.contains('open')) {
@@ -320,8 +327,8 @@ async function bootNativeQuickChat() {
     if (Array.isArray(e.payload)) chat.syncExternalModels(e.payload);
   }).catch(() => {});
 
-  void listen<{ activeId?: string }>('jarvis:chat-updated', e => {
-    void chat.reloadHistory(e.payload?.activeId);
+  void listen<{ activeId?: string; sender?: string }>('jarvis:chat-updated', e => {
+    void chat.reloadHistory(e.payload?.activeId, e.payload?.sender);
   }).catch(() => {});
 }
 
@@ -721,8 +728,8 @@ async function bootNativeMain() {
     }
   }).catch(() => {});
 
-  void listen<{ activeId?: string }>('jarvis:chat-updated', e => {
-    void chat.reloadHistory(e.payload?.activeId);
+  void listen<{ activeId?: string; sender?: string }>('jarvis:chat-updated', e => {
+    void chat.reloadHistory(e.payload?.activeId, e.payload?.sender);
   }).catch(() => {});
 
   void listen<unknown>('trove:preferences-updated', e => {
@@ -1016,6 +1023,10 @@ async function bootPreviewSimulator() {
 
   bindDrag(workbenchEl, document.getElementById('wbTitlebar'), () => { wbFocused = true; syncPreviewWindows(); });
   bindDrag(simBrowser, document.getElementById('simBrowserHead'), () => { wbFocused = false; syncPreviewWindows(); });
+  bindDrag(quickChatRoot, document.getElementById('cmd'), () => {});
+  bindDrag(quickChatRoot, document.querySelector('#reply .rh'), () => {});
+
+  document.getElementById('qcCloseBtn')?.addEventListener('click', () => closeQuickChat());
 
   document.getElementById('wbQuickBtn')?.addEventListener('click', () => openQuickChat());
   document.getElementById('wbMinBtn')?.addEventListener('click', () => {

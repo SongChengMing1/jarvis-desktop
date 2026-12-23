@@ -104,7 +104,7 @@ test('bottom chat dock sends messages in Mode A, notifies dock layout resize, an
 
 test('custom chat history popover switches, filters, and deletes conversations', async t => {
   const models = [{ id: 'm1', name: 'JARVIS', model: 'deepseek-flash', baseUrl: 'https://api.deepseek.com' }];
-  const { n } = await mount(t, true, models, { standaloneHistory: true });
+  const { n, chat, broadcasts } = await mount(t, true, models, { standaloneHistory: true });
   const oldConfirm = Object.getOwnPropertyDescriptor(globalThis, 'confirm');
   t.after(() => {
     if (oldConfirm) Object.defineProperty(globalThis, 'confirm', oldConfirm);
@@ -124,6 +124,17 @@ test('custom chat history popover switches, filters, and deletes conversations',
   assert.equal(n.chatHistoryTitle.textContent, '第二段历史对话');
   assert.match(n.chatHistoryMeta.textContent, /1 轮/);
   assert.equal(n.chatHistoryPop.hidden, true);
+
+  // Clicking newChat creates a fresh draft and self-broadcast echo does not revert it.
+  n.newChat.onclick();
+  assert.equal(n.chatHistoryTitle.textContent, '新对话');
+  const lastBroadcast = broadcasts[broadcasts.length - 1];
+  await chat.reloadHistory(lastBroadcast?.payload?.activeId, lastBroadcast?.payload?.sender);
+  assert.equal(n.chatHistoryTitle.textContent, '新对话');
+  // Switch back to the second conversation to continue testing history popover.
+  n.chatHistoryTrigger.onclick({ stopPropagation() {} });
+  n.chatHistoryList.children[1].children[0].onclick();
+  assert.equal(n.chatHistoryTitle.textContent, '第二段历史对话');
 
   n.chatHistoryTrigger.onclick({ stopPropagation() {} });
   assert.equal(n.chatHistoryPop.hidden, false);

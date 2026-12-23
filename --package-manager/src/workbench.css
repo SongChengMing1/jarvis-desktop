@@ -254,12 +254,42 @@ dialog.wb-panel[hidden], .wb-panel[hidden] { display: none !important; }
 
 /* ---- Chat View inside Main Workbench ---- */
 #chatPanel .chatTools {
-  padding: 9px 18px;
+  position: relative;
+  padding: 10px 18px;
   border-bottom: 1px solid var(--ov-line-soft);
   background: var(--ov-base);
   display: flex; align-items: center; gap: 8px; flex: none;
 }
-#chatPanel .chatTools .spacer { flex: 1; }
+#chatPanel #chatHistoryTrigger {
+  flex: 1 1 auto !important;
+  min-width: 0 !important;
+  width: 0;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 10px;
+  overflow: hidden;
+  display: flex; align-items: center; gap: 8px;
+}
+#chatPanel #chatHistoryTitle {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ov-ink);
+}
+#chatPanel #chatHistoryMeta {
+  flex: none;
+  white-space: nowrap;
+  font-size: 11.5px;
+  color: var(--ov-muted);
+}
+#chatPanel #chatHistoryPop {
+  left: 18px; right: 18px; top: calc(100% + 4px);
+}
 #chatPanel #chatLog {
   flex: 1; min-height: 0; overflow-y: auto;
   padding: 16px 22px;
@@ -284,7 +314,9 @@ dialog.wb-panel[hidden], .wb-panel[hidden] { display: none !important; }
   box-shadow: none !important; clip-path: none !important;
 }
 #wbChatComposerSlot #cmd.focus { border-color: var(--ov-accent) !important; }
-#wbChatComposerSlot #toggleChat { display: none !important; }
+#wbChatComposerSlot #toggleChat,
+#wbChatComposerSlot #qcDragHandle,
+#wbChatComposerSlot #qcCloseBtn { display: none !important; }
 #wbChatComposerSlot #dockModelPop {
   position: absolute !important;
   right: 76px !important; bottom: 54px !important; top: auto !important; left: auto !important;
@@ -380,11 +412,23 @@ html[data-view="preview"] #quickChatRoot {
   transform: none !important; margin: 0 !important;
 }
 #dockRoot #cmd {
-  height: 56px; padding: 0 10px 0 16px;
+  height: 56px; padding: 0 10px 0 12px;
   display: flex; align-items: center; gap: 8px;
   background: transparent !important; border: 0 !important;
   border-radius: 0 !important; box-shadow: none !important; clip-path: none !important;
+  cursor: grab;
 }
+#dockRoot #cmd:active { cursor: grabbing; }
+.qc-drag-handle {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 18px; height: 28px; flex: none; border-radius: 6px;
+  color: var(--ov-muted); opacity: .72; cursor: grab;
+  transition: opacity .14s var(--ease), background .14s var(--ease);
+}
+.qc-drag-handle:hover { opacity: 1; background: var(--ov-hover); }
+.qc-drag-handle svg { fill: currentColor; }
+#dockRoot #reply .rh { cursor: grab; }
+#dockRoot #reply .rh:active { cursor: grabbing; }
 #cmd .core-glyph { color: var(--ov-accent); flex: none; }
 #cmdIn {
   flex: 1; min-width: 0; height: 36px; border: 0; background: transparent;

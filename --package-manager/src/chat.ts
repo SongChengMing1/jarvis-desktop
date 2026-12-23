@@ -168,12 +168,16 @@ export function setupChat(
   let panelOpen = Boolean(hostOptions.standaloneHistory);
   let historyPopOpen = false;
   let configuring = false;
+  const senderId = crypto.randomUUID();
 
   const notifyDockLayout = () => hostOptions.onDockLayoutChange?.();
   const broadcastChatSync = (activeId: string) => {
     try { localStorage.setItem(ACTIVE_CHAT_KEY, activeId); } catch {}
     if (native) {
-      void invoke('broadcast_event', { event: 'jarvis:chat-updated', payload: { activeId } }).catch(() => {});
+      void invoke('broadcast_event', {
+        event: 'jarvis:chat-updated',
+        payload: { activeId, sender: senderId },
+      }).catch(() => {});
     }
   };
 
@@ -988,7 +992,8 @@ export function setupChat(
     }
   });
 
-  async function reloadHistory(preferredId?: string) {
+  async function reloadHistory(preferredId?: string, sender?: string) {
+    if (sender && sender === senderId) return;
     if (!db) return;
     try {
       chats = await historyRequest(db, 'readonly', store => store.getAll());
@@ -996,6 +1001,12 @@ export function setupChat(
       const targetId = preferredId || (() => {
         try { return localStorage.getItem(ACTIVE_CHAT_KEY) || ''; } catch { return ''; }
       })();
+      // Preserve an active unsaved blank draft instead of overwriting it with an older chat.
+      if (targetId && current?.id === targetId && !current.turns.length) {
+        refreshHistory();
+        remove.disabled = !!active || !current.turns.length;
+        return;
+      }
       const next = chats.find(c => c.id === targetId) ?? chats.find(c => c.baseUrl === saved?.baseUrl) ?? chats[0];
       current = next ?? { id: crypto.randomUUID(), updated: 0, turns: [], baseUrl: '' };
       if (current.turns.length && panelOpen) void loadMarkdown();
