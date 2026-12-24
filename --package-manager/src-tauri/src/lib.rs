@@ -142,6 +142,8 @@ pub fn run() {
             cloud::drive_ops::cloud_trash_item,
             cloud::drive_ops::cloud_cancel_transfer,
             cloud::drive_ops::cloud_pick_and_upload_files,
+            cloud::drive_ops::cloud_pick_and_upload_folder,
+            cloud::drive_ops::cloud_upload_local_paths,
             cloud::drive_ops::cloud_upload_dropped_file,
             cloud::drive_ops::cloud_download_file,
             cloud::drive_ops::cloud_reveal_local_file,

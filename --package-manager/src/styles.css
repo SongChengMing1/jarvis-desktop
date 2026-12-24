@@ -1293,6 +1293,28 @@ body:has(#newsDialog[open]) #news ul { animation-play-state: paused; }
   color: var(--c); flex: none;
 }
 .cfBar .cfSearch { width: 176px; flex: none; height: 32px; }
+.cfUploadWrap { position: relative; flex: none; }
+.cfUploadBtn { display: inline-flex; align-items: center; gap: 5px; }
+.cfUploadPop {
+  position: absolute;
+  right: 0; top: calc(100% + 6px);
+  min-width: 148px;
+  z-index: 30;
+  padding: 4px;
+  border: 1px solid var(--line-strong);
+  background: var(--deck-bg);
+  box-shadow: 0 12px 28px rgba(0, 6, 16, .72);
+  display: flex; flex-direction: column; gap: 2px;
+}
+.cfUploadPop button {
+  display: flex; align-items: center; gap: 8px;
+  padding: 7px 10px;
+  border: 0; background: transparent;
+  color: var(--c2); font: 12.5px var(--sans);
+  text-align: left; white-space: nowrap; cursor: pointer;
+}
+.cfUploadPop button:hover { background: rgba(95, 244, 255, .14); color: #fff; }
+.cfUploadPop button svg { width: 14px; height: 14px; flex: none; color: var(--c); }
 .cfInlinePrompt {
   flex: none;
   display: flex; align-items: center; gap: 8px;
@@ -3093,11 +3115,15 @@ html[data-theme="ivory"] .cnBusyBar {
   border-bottom-color: var(--iv-accent-line); background: var(--iv-accent-soft); color: var(--iv-accent-strong);
 }
 html[data-theme="ivory"] .cnTreeRow.is-busy { background: var(--iv-hover); }
+html[data-theme="ivory"] .cfUploadPop,
 html[data-theme="ivory"] .cnUploadPop {
   border-radius: 12px; border-color: var(--line); background: #FFFDF9; box-shadow: var(--iv-shadow-float);
 }
+html[data-theme="ivory"] .cfUploadPop button,
 html[data-theme="ivory"] .cnUploadPop button { border-radius: 8px; color: var(--c2); }
+html[data-theme="ivory"] .cfUploadPop button:hover,
 html[data-theme="ivory"] .cnUploadPop button:hover { background: var(--iv-accent-soft); color: var(--iv-accent-strong); }
+html[data-theme="ivory"] .cfUploadPop button svg,
 html[data-theme="ivory"] .cnUploadPop button svg { color: var(--c); }
 html[data-theme="ivory"] .cnTreeRow,
 html[data-theme="ivory"] .cvCard,

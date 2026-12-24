@@ -9,7 +9,7 @@ import {
   type VaultKnowledgeIndex,
 } from './cloudNotesIndex.ts';
 
-export type NotesAiAction = 'organize' | 'rewrite' | 'draft' | 'summary' | 'custom';
+export type NotesAiAction = 'organize' | 'tags' | 'rewrite' | 'draft' | 'summary' | 'custom';
 
 export interface NotesAiSelection {
   start: number;
@@ -77,6 +77,10 @@ export function buildNotesAiPrompt(req: NotesAiRequest): string {
       taskInstruction =
         '任务：对当前笔记做「知识网络整理」——保留作者原意与全部关键信息，规范 YAML Frontmatter 的 tags（优先复用已有标签），在正文自然处植入指向库内相关笔记的 [[双链]]，并将零散待办规整为 - [ ]，必要时使用简洁标题层级与 Callout。返回整理后的完整笔记 Markdown。';
       break;
+    case 'tags':
+      taskInstruction =
+        '任务：仅根据当前笔记标题、正文与 vaultContext.existingTags 推荐 3–6 个最精准的标签（优先复用库内已有标签避免同义词碎片，仅在主题未被覆盖时少量补充新标签，尽量不重复笔记已有的标签）。不要修改或重复笔记正文，仅输出 YAML Frontmatter 标签块，例如：\n---\ntags: [标签1, 标签2, 标签3]\n---';
+      break;
     case 'rewrite':
       taskInstruction = req.selection
         ? '任务：仅润色并精简 selection 中的选中段落，使其逻辑更清晰、表达更凝练；保留其中的 [[双链]]、#标签、代码与公式，不要编造事实。仅返回改写后的选中段落文本。'
@@ -105,24 +109,56 @@ export function buildNotesAiPrompt(req: NotesAiRequest): string {
   return `${rules.join('\n')}\n\n${taskInstruction}\n\n数据 JSON：\n${JSON.stringify(payload)}`;
 }
 
+function parseLooseTagCandidates(raw: string): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const lines = raw.split(/\r?\n/);
+  for (const line of lines) {
+    const cleanedLine = line.replace(/^\s*(?:tags\s*[:：]|[-*•]|\d+[.)、])\s*/i, '').trim();
+    if (!cleanedLine || cleanedLine === '---') continue;
+    const stripped = cleanedLine.replace(/^\[|\]$/g, '');
+    for (const part of stripped.split(/[,，、;；]+/)) {
+      const tag = part.trim().replace(/^#/, '').replace(/^['"`]|['"`]$/g, '').trim();
+      if (!tag || tag.length > 24 || /\s{2,}/.test(tag)) continue;
+      const key = tag.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(tag);
+    }
+  }
+  return out;
+}
+
 export function extractAiSuggestions(
   resultMarkdown: string,
   index: VaultKnowledgeIndex,
   currentTags: string[],
+  tagOnlyMode = false,
 ): { suggestedTags: SuggestedTag[]; suggestedLinks: string[] } {
   const fm = parseFrontmatter(resultMarkdown);
   const inline = extractInlineTags(fm.body);
-  const merged = [...new Set([...fm.tags, ...inline])];
+  let merged = [...new Set([...fm.tags, ...inline])];
+  if (tagOnlyMode && merged.length === 0) {
+    merged = parseLooseTagCandidates(resultMarkdown);
+  }
   const currentSet = new Set(currentTags.map(t => t.toLowerCase()));
   const existingVaultTags = new Set([...index.tagMap.keys()].map(t => t.toLowerCase()));
 
-  const suggestedTags: SuggestedTag[] = merged.slice(0, 12).map(name => ({
-    name,
-    isNew: !existingVaultTags.has(name.toLowerCase()) && !currentSet.has(name.toLowerCase()),
-    checked: true,
-  }));
+  if (tagOnlyMode) {
+    const fresh = merged.filter(name => !currentSet.has(name.toLowerCase()));
+    if (fresh.length > 0) merged = fresh;
+  }
 
-  const links = [...new Set(extractWikilinks(fm.body).map(l => l.target))].slice(0, 12);
+  const suggestedTags: SuggestedTag[] = merged.slice(0, 12).map(name => {
+    const alreadyOnNote = currentSet.has(name.toLowerCase());
+    return {
+      name,
+      isNew: !existingVaultTags.has(name.toLowerCase()) && !alreadyOnNote,
+      checked: tagOnlyMode ? !alreadyOnNote : true,
+    };
+  });
+
+  const links = tagOnlyMode ? [] : [...new Set(extractWikilinks(fm.body).map(l => l.target))].slice(0, 12);
   return { suggestedTags, suggestedLinks: links };
 }
 
@@ -200,6 +236,17 @@ export function simulatePreviewAiResponse(req: NotesAiRequest): string {
       const hasLink = /\[\[[^\]]+\]\]/.test(baseBody);
       const linkLine = hasLink ? '' : `\n\n> [!TIP] 知识关联\n> 建议与 [[${fallbackLink}]] 建立关联，便于反向链接追踪。`;
       return setFrontmatterTags(`${baseBody}${linkLine}\n`, pickedTags);
+    }
+    case 'tags': {
+      const currentSet = new Set(fm.tags.map(t => t.toLowerCase()));
+      const candidates = [
+        ...existingTagNames.filter(t => !currentSet.has(t.toLowerCase())),
+        '知识整理',
+        '工作流',
+        '复盘',
+      ];
+      const recommended = [...new Set(candidates.filter(t => !currentSet.has(t.toLowerCase())))].slice(0, 4);
+      return `---\ntags: [${(recommended.length ? recommended : pickedTags.slice(0, 3)).join(', ')}]\n---`;
     }
     case 'rewrite':
       if (req.selection) {

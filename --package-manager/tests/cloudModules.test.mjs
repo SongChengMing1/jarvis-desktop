@@ -144,15 +144,22 @@ test('bundle hygiene and excluded scope guardrails hold', () => {
   assert.doesNotMatch(vaultTs, /visibility === 'paused'[\s\S]*?lockNow/);
 
   // Ensure cloudFiles supports opening Drive links in browser, double-click folder entry,
-  // spinner feedback on mutations, and breadcrumbs not squished by .hud-input.
+  // folder upload menu, native & browser folder drag-and-drop, spinner feedback on mutations,
+  // and breadcrumbs not squished by .hud-input.
   const filesTs = readFileSync(new URL('../src/cloudFiles.ts', import.meta.url), 'utf8');
   assert.match(filesTs, /driveFileWebUrl/);
   assert.match(filesTs, /openUrl/);
   assert.match(filesTs, /addEventListener\('dblclick', enterFolder\)/);
+  assert.match(filesTs, /cloud_pick_and_upload_folder/);
+  assert.match(filesTs, /cloud_upload_local_paths/);
+  assert.match(filesTs, /onDragDropEvent/);
+  assert.match(filesTs, /webkitGetAsEntry/);
+  assert.match(filesTs, /cfUploadPop/);
   assert.match(filesTs, /cvSpinner/);
   assert.match(filesTs, /创建中…/);
   assert.match(filesTs, /删除中/);
   assert.match(css, /\.cfBar \.cfSearch\s*\{[^}]*width:\s*176px;\s*flex:\s*none;/);
+  assert.match(css, /\.cfUploadPop\s*\{/);
   assert.match(css, /\.hudDialog \.cfCrumbs button\.current:disabled\s*\{[^}]*opacity:\s*1;/);
   const notesTs = readFileSync(new URL('../src/cloudNotes.ts', import.meta.url), 'utf8');
   assert.match(notesTs, /cloud_notes_upload_md_files/);

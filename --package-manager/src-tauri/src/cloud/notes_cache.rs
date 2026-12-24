@@ -440,9 +440,17 @@ pub struct ScannedFolderEntry {
 const MAX_FOLDER_IMPORT_DEPTH: usize = 10;
 const MAX_FOLDER_IMPORT_ENTRIES: usize = 500;
 const MAX_MARKDOWN_FILE_BYTES: u64 = 2 * 1024 * 1024;
+const MAX_CLOUD_UPLOAD_DEPTH: usize = 16;
+const MAX_CLOUD_UPLOAD_ENTRIES: usize = 500;
 
 fn is_skipped_import_dir(name: &str) -> bool {
     name.starts_with('.') || name.eq_ignore_ascii_case("node_modules")
+}
+
+fn is_skipped_cloud_file(name: &str) -> bool {
+    name.starts_with('.')
+        || name.eq_ignore_ascii_case("thumbs.db")
+        || name.eq_ignore_ascii_case("desktop.ini")
 }
 
 fn is_markdown_file_name(name: &str) -> bool {
@@ -543,6 +551,113 @@ pub fn collect_markdown_folder_tree(root: &Path) -> Result<Vec<ScannedFolderEntr
     }
 
     walk(root, &root_key, 0, &mut entries)?;
+    Ok(entries)
+}
+
+/// Recursively collects arbitrary local files and folders for Cloud Files upload
+/// in strict parent-before-child order, preserving empty subdirectories while
+/// skipping symlinks and hidden/dependency directories (e.g. `.git`, `node_modules`).
+pub fn collect_upload_paths_tree(paths: &[PathBuf]) -> Result<Vec<ScannedFolderEntry>, String> {
+    fn walk_dir(
+        dir: &Path,
+        parent_key: &str,
+        depth: usize,
+        out: &mut Vec<ScannedFolderEntry>,
+    ) -> Result<(), String> {
+        if depth >= MAX_CLOUD_UPLOAD_DEPTH {
+            return Ok(());
+        }
+        let rd = fs::read_dir(dir).map_err(|_| "读取文件夹内容失败")?;
+        let mut children: Vec<(bool, String, PathBuf)> = Vec::new();
+        for item in rd.flatten() {
+            let path = item.path();
+            let Ok(meta) = fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            let Some(raw_name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if meta.is_dir() {
+                if is_skipped_import_dir(raw_name) {
+                    continue;
+                }
+                if let Ok(safe) = sanitize_entry_name(raw_name, false) {
+                    children.push((true, safe, path));
+                }
+            } else if meta.is_file() {
+                if is_skipped_cloud_file(raw_name) {
+                    continue;
+                }
+                if let Ok(safe) = sanitize_entry_name(raw_name, false) {
+                    children.push((false, safe, path));
+                }
+            }
+        }
+        children.sort_by(|a, b| {
+            b.0.cmp(&a.0)
+                .then_with(|| a.1.to_lowercase().cmp(&b.1.to_lowercase()))
+        });
+
+        for (is_dir, name, path) in children {
+            if out.len() >= MAX_CLOUD_UPLOAD_ENTRIES {
+                return Err(format!(
+                    "单次上传最多包含 {MAX_CLOUD_UPLOAD_ENTRIES} 个目录与文件"
+                ));
+            }
+            let key = out.len().to_string();
+            out.push(ScannedFolderEntry {
+                local_key: key.clone(),
+                parent_key: Some(parent_key.to_owned()),
+                name,
+                is_folder: is_dir,
+                path: path.clone(),
+            });
+            if is_dir {
+                walk_dir(&path, &key, depth + 1, out)?;
+            }
+        }
+        Ok(())
+    }
+
+    let mut entries = Vec::new();
+    for path in paths {
+        let meta = fs::symlink_metadata(path).map_err(|_| "无法访问所选文件或文件夹")?;
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        let raw_name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or("文件或文件夹名称无效")?;
+        let safe_name = sanitize_entry_name(raw_name, false)?;
+        if entries.len() >= MAX_CLOUD_UPLOAD_ENTRIES {
+            return Err(format!(
+                "单次上传最多包含 {MAX_CLOUD_UPLOAD_ENTRIES} 个目录与文件"
+            ));
+        }
+        let key = entries.len().to_string();
+        if meta.is_dir() {
+            entries.push(ScannedFolderEntry {
+                local_key: key.clone(),
+                parent_key: None,
+                name: safe_name,
+                is_folder: true,
+                path: path.clone(),
+            });
+            walk_dir(path, &key, 0, &mut entries)?;
+        } else if meta.is_file() {
+            entries.push(ScannedFolderEntry {
+                local_key: key,
+                parent_key: None,
+                name: safe_name,
+                is_folder: false,
+                path: path.clone(),
+            });
+        }
+    }
     Ok(entries)
 }
 
@@ -700,6 +815,58 @@ mod tests {
             !entries
                 .iter()
                 .any(|e| e.name.contains("obsidian") || e.name.contains("ignore"))
+        );
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn collect_upload_paths_tree_supports_mixed_files_nested_and_empty_folders() {
+        let base = std::env::temp_dir().join(format!(
+            "jarvis-cloud-files-upload-tree-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&base);
+        let root_dir = base.join("资料包");
+        let sub_dir = root_dir.join("设计稿");
+        let empty_dir = root_dir.join("空目录");
+        let hidden_dir = root_dir.join(".git");
+        let deps_dir = root_dir.join("node_modules");
+        fs::create_dir_all(&sub_dir).unwrap();
+        fs::create_dir_all(&empty_dir).unwrap();
+        fs::create_dir_all(&hidden_dir).unwrap();
+        fs::create_dir_all(&deps_dir).unwrap();
+
+        let standalone = base.join("独立说明.pdf");
+        fs::write(&standalone, b"%PDF-1.4").unwrap();
+        fs::write(root_dir.join("概览.txt"), "hello").unwrap();
+        fs::write(root_dir.join(".DS_Store"), "junk").unwrap();
+        fs::write(sub_dir.join("封面.png"), b"png").unwrap();
+        fs::write(hidden_dir.join("HEAD"), "ref").unwrap();
+        fs::write(deps_dir.join("pkg.json"), "{}").unwrap();
+
+        let entries =
+            collect_upload_paths_tree(&[root_dir.clone(), standalone.clone()]).expect("scan paths");
+        let summary: Vec<(bool, &str, bool)> = entries
+            .iter()
+            .map(|e| (e.is_folder, e.name.as_str(), e.parent_key.is_some()))
+            .collect();
+
+        assert_eq!(
+            summary,
+            vec![
+                (true, "资料包", false),
+                (true, "空目录", true),
+                (true, "设计稿", true),
+                (false, "封面.png", true),
+                (false, "概览.txt", true),
+                (false, "独立说明.pdf", false),
+            ]
+        );
+        assert!(
+            !entries
+                .iter()
+                .any(|e| { e.name == ".git" || e.name == "node_modules" || e.name == ".DS_Store" })
         );
 
         let _ = fs::remove_dir_all(&base);

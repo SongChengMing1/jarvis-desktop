@@ -231,3 +231,43 @@ test('resolveSelectedTargetFolder targets highlighted folder, file parent folder
   // Deleted/missing node -> safely fall back to root (null)
   assert.equal(resolveSelectedTargetFolder(nodes, 'missing-id'), null);
 });
+
+test('AI tags quick action builds focused prompt, parses frontmatter or loose lists, and excludes duplicate existing tags', () => {
+  const { nodes, contents } = sampleVault();
+  const idx = buildVaultIndex(nodes, contents);
+  const vaultContext = buildVaultAiContext(idx, 'n1', contents, false);
+
+  const req = {
+    action: 'tags',
+    noteTitle: '云匣架构速记',
+    noteContent: contents.n1,
+    selection: null,
+    customPrompt: '',
+    vaultContext,
+  };
+
+  const prompt = buildNotesAiPrompt(req);
+  assert.match(prompt, /推荐 3–6 个最精准的标签/);
+  assert.match(prompt, /不要修改或重复笔记正文/);
+
+  const sim = simulatePreviewAiResponse(req);
+  const { suggestedTags, suggestedLinks } = extractAiSuggestions(sim, idx, ['架构', '云匣'], true);
+  assert.equal(suggestedLinks.length, 0);
+  assert.ok(suggestedTags.length >= 1);
+  assert.equal(suggestedTags.some(t => t.name === '架构' || t.name === '云匣'), false);
+  assert.ok(suggestedTags.every(t => t.checked));
+
+  // Loose bulleted / comma-separated fallback when LLM omits YAML frontmatter
+  const loose = extractAiSuggestions('- 调试\n- 架构\n- 性能优化', idx, ['架构'], true);
+  assert.deepEqual(
+    loose.suggestedTags.map(t => [t.name, t.isNew, t.checked]),
+    [
+      ['调试', false, true],
+      ['性能优化', true, true],
+    ],
+  );
+
+  const notesTs = readFileSync(new URL('../src/cloudNotes.ts', import.meta.url), 'utf8');
+  assert.match(notesTs, /\['tags',\s*'添加标签',\s*false\]/);
+  assert.match(notesTs, /写入勾选标签/);
+});

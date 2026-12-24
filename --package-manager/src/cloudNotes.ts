@@ -1878,6 +1878,7 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
 
     const titleMap: Record<NotesAiAction, string> = {
       organize: '知识网络整理建议',
+      tags: '智能标签推荐',
       rewrite: selection ? '选区润色建议' : '全文润色建议',
       draft: '续写起草建议',
       summary: '核心要点总结',
@@ -1929,8 +1930,13 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
         const cleaned = stripOuterMarkdownFence(fullText);
         aiProposal.text = cleaned;
         aiProposal.streamText = cleaned;
-        const { suggestedTags, suggestedLinks } = extractAiSuggestions(cleaned, vaultIndex, currentTags);
-        aiProposal.suggestedTags = action === 'organize' || action === 'custom' ? suggestedTags : [];
+        const { suggestedTags, suggestedLinks } = extractAiSuggestions(
+          cleaned,
+          vaultIndex,
+          currentTags,
+          action === 'tags',
+        );
+        aiProposal.suggestedTags = action === 'organize' || action === 'tags' || action === 'custom' ? suggestedTags : [];
         aiProposal.suggestedLinks = suggestedLinks;
         renderDrawer();
       },
@@ -2005,6 +2011,7 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
     chips.className = 'cnAiChips';
     const quickActions: [NotesAiAction, string, boolean][] = [
       ['organize', '整理并关联', true],
+      ['tags', '添加标签', false],
       ['rewrite', editorSel.text ? '润色选区' : '润色精简', false],
       ['draft', '续写起草', false],
       ['summary', '总结要点', false],
@@ -2084,7 +2091,7 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
     titleWrap.append(strong);
     head.append(titleWrap);
 
-    if (!aiStreaming && entry && prop.action !== 'summary' && prop.action !== 'draft') {
+    if (!aiStreaming && entry && prop.action !== 'summary' && prop.action !== 'draft' && prop.action !== 'tags') {
       const diffBtn = document.createElement('button');
       diffBtn.type = 'button';
       diffBtn.className = 'micro-btn';
@@ -2132,20 +2139,23 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
       card.append(linksWrap);
     }
 
-    const diffBox = document.createElement('div');
-    diffBox.className = 'cnAiDiffBox';
-    if (prop.diffMode && !aiStreaming && entry) {
-      const base = prop.selection ? prop.selection.text : textarea.value;
-      for (const line of buildLineDiff(base, prop.text)) {
-        const span = document.createElement('span');
-        span.className = `cnDiffLine ${line.type}`;
-        span.textContent = line.text;
-        diffBox.append(span);
+    const showDiffBox = aiStreaming || prop.action !== 'tags' || prop.suggestedTags.length === 0;
+    if (showDiffBox) {
+      const diffBox = document.createElement('div');
+      diffBox.className = 'cnAiDiffBox';
+      if (prop.diffMode && !aiStreaming && entry) {
+        const base = prop.selection ? prop.selection.text : textarea.value;
+        for (const line of buildLineDiff(base, prop.text)) {
+          const span = document.createElement('span');
+          span.className = `cnDiffLine ${line.type}`;
+          span.textContent = line.text;
+          diffBox.append(span);
+        }
+      } else {
+        diffBox.textContent = prop.streamText || (aiStreaming ? '正在生成建议…' : '');
       }
-    } else {
-      diffBox.textContent = prop.streamText || (aiStreaming ? '正在生成建议…' : '');
+      card.append(diffBox);
     }
-    card.append(diffBox);
 
     if (!aiStreaming) {
       const acts = document.createElement('div');
@@ -2159,7 +2169,20 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
         renderAll();
       };
 
-      if (prop.action === 'organize' && entry) {
+      if (prop.action === 'tags' && entry) {
+        const picked = prop.suggestedTags.filter(t => t.checked).map(t => t.name);
+        const b1 = document.createElement('button');
+        b1.type = 'button';
+        b1.className = 'micro-btn accent';
+        b1.disabled = picked.length === 0;
+        b1.textContent = picked.length ? `写入勾选标签 (${picked.length})` : '写入勾选标签';
+        b1.addEventListener('click', () => {
+          const nextPicked = prop.suggestedTags.filter(t => t.checked).map(t => t.name);
+          if (!nextPicked.length) return;
+          applyWithUndo(setFrontmatterTags(textarea.value, [...entry.frontmatterTags, ...nextPicked]), '已添加 AI 推荐标签');
+        });
+        acts.append(b1);
+      } else if (prop.action === 'organize' && entry) {
         const b1 = document.createElement('button');
         b1.type = 'button';
         b1.className = 'micro-btn accent';

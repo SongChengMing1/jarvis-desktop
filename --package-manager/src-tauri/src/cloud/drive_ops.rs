@@ -8,8 +8,8 @@ use super::{
     },
     notes_cache::{
         CloudNoteDocument, CloudNoteNode, CloudNotesTree, NoteSyncState, NotesCache,
-        RemoteNoteMeta, collect_markdown_folder_tree, sanitize_entry_name, sanitize_note_id,
-        sort_nodes,
+        RemoteNoteMeta, collect_markdown_folder_tree, collect_upload_paths_tree,
+        sanitize_entry_name, sanitize_note_id, sort_nodes,
     },
     percent_encode_query_component,
     vault_crypto::{
@@ -481,6 +481,160 @@ pub(crate) fn cloud_cancel_transfer(state: State<'_, CloudState>) {
     state.transfer_cancel_gen.fetch_add(1, Ordering::Relaxed);
 }
 
+fn upload_local_paths_to_drive(
+    app: &AppHandle,
+    state: &CloudState,
+    parent_id: Option<String>,
+    paths: Vec<PathBuf>,
+) -> Result<UploadResult, String> {
+    if paths.is_empty() {
+        return Ok(UploadResult {
+            uploaded: Vec::new(),
+            cancelled: false,
+        });
+    }
+
+    let scanned = collect_upload_paths_tree(&paths)?;
+    if scanned.is_empty() {
+        return Ok(UploadResult {
+            uploaded: Vec::new(),
+            cancelled: false,
+        });
+    }
+
+    let start_gen = state.transfer_cancel_gen.fetch_add(1, Ordering::Relaxed) + 1;
+    let cancel_gen = Arc::clone(&state.transfer_cancel_gen);
+    let emitter = app.clone();
+    let total_files = scanned.iter().filter(|e| !e.is_folder).count();
+
+    let result = with_valid_token_and_workspace(app, state, move |token, ws| {
+        let base_parent = parent_id
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(&ws.files_id)
+            .to_owned();
+        let mut key_to_id: std::collections::HashMap<String, String> =
+            std::collections::HashMap::new();
+        let mut uploaded = Vec::with_capacity(scanned.len());
+        let mut file_idx = 0usize;
+
+        for entry in scanned {
+            if cancel_gen.load(Ordering::Relaxed) != start_gen {
+                break;
+            }
+            let target_parent = match entry.parent_key.as_deref() {
+                Some(pkey) => key_to_id
+                    .get(pkey)
+                    .map(String::as_str)
+                    .unwrap_or(base_parent.as_str()),
+                None => base_parent.as_str(),
+            };
+
+            if entry.is_folder {
+                let _ = emitter.emit(
+                    "cloud-transfer-progress",
+                    TransferProgressPayload {
+                        kind: "upload".into(),
+                        file_name: format!("创建目录 {}", entry.name),
+                        transferred: 0,
+                        total: 0,
+                        done: false,
+                    },
+                );
+                let id = create_drive_folder_raw(token, &entry.name, Some(target_parent))?;
+                let item = fetch_file_meta(token, &id)?;
+                key_to_id.insert(entry.local_key, item.id.clone());
+                uploaded.push(item);
+            } else {
+                file_idx += 1;
+                let file_name = entry.name.clone();
+                let display_name = if total_files > 1 {
+                    format!("({file_idx}/{total_files}) {file_name}")
+                } else {
+                    file_name.clone()
+                };
+                let total = fs::metadata(&entry.path)
+                    .map_err(|_| format!("无法读取文件：{file_name}"))?
+                    .len();
+                let _ = emitter.emit(
+                    "cloud-transfer-progress",
+                    TransferProgressPayload {
+                        kind: "upload".into(),
+                        file_name: display_name.clone(),
+                        transferred: 0,
+                        total,
+                        done: false,
+                    },
+                );
+                let item = if total <= MULTIPART_THRESHOLD {
+                    let bytes =
+                        fs::read(&entry.path).map_err(|_| format!("无法读取文件：{file_name}"))?;
+                    let res = upload_bytes_multipart(
+                        token,
+                        None,
+                        &file_name,
+                        Some(target_parent),
+                        "application/octet-stream",
+                        &bytes,
+                    )?;
+                    let _ = emitter.emit(
+                        "cloud-transfer-progress",
+                        TransferProgressPayload {
+                            kind: "upload".into(),
+                            file_name: display_name,
+                            transferred: total,
+                            total,
+                            done: false,
+                        },
+                    );
+                    res
+                } else {
+                    let progress_app = emitter.clone();
+                    let progress_name = display_name.clone();
+                    upload_file_resumable(
+                        token,
+                        &entry.path,
+                        &file_name,
+                        target_parent,
+                        total,
+                        &cancel_gen,
+                        start_gen,
+                        move |sent| {
+                            let _ = progress_app.emit(
+                                "cloud-transfer-progress",
+                                TransferProgressPayload {
+                                    kind: "upload".into(),
+                                    file_name: progress_name.clone(),
+                                    transferred: sent,
+                                    total,
+                                    done: false,
+                                },
+                            );
+                        },
+                    )?
+                };
+                uploaded.push(item);
+            }
+        }
+        Ok(UploadResult {
+            uploaded,
+            cancelled: cancel_gen.load(Ordering::Relaxed) != start_gen,
+        })
+    });
+
+    let _ = app.emit(
+        "cloud-transfer-progress",
+        TransferProgressPayload {
+            kind: "upload".into(),
+            file_name: String::new(),
+            transferred: 0,
+            total: 0,
+            done: true,
+        },
+    );
+    result
+}
+
 #[tauri::command]
 pub(crate) async fn cloud_pick_and_upload_files(
     app: AppHandle,
@@ -502,92 +656,46 @@ pub(crate) async fn cloud_pick_and_upload_files(
         });
     }
 
-    let start_gen = state.transfer_cancel_gen.fetch_add(1, Ordering::Relaxed) + 1;
-    let cancel_gen = Arc::clone(&state.transfer_cancel_gen);
-    let emitter = app.clone();
+    upload_local_paths_to_drive(&app, state.inner(), parent_id, paths)
+}
 
-    with_valid_token_and_workspace(&app, state.inner(), move |token, ws| {
-        let target_parent = parent_id
-            .as_deref()
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or(&ws.files_id);
-        let mut uploaded = Vec::with_capacity(paths.len());
-        for path in paths {
-            if cancel_gen.load(Ordering::Relaxed) != start_gen {
-                break;
-            }
-            let file_name = path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .ok_or("文件名包含无效编码")?
-                .to_owned();
-            let total = fs::metadata(&path)
-                .map_err(|_| format!("无法读取文件：{file_name}"))?
-                .len();
-            let _ = emitter.emit(
-                "cloud-transfer-progress",
-                TransferProgressPayload {
-                    kind: "upload".into(),
-                    file_name: file_name.clone(),
-                    transferred: 0,
-                    total,
-                    done: false,
-                },
-            );
-            let item = if total <= MULTIPART_THRESHOLD {
-                let bytes = fs::read(&path).map_err(|_| format!("无法读取文件：{file_name}"))?;
-                let res = upload_bytes_multipart(
-                    token,
-                    None,
-                    &file_name,
-                    Some(target_parent),
-                    "application/octet-stream",
-                    &bytes,
-                )?;
-                let _ = emitter.emit(
-                    "cloud-transfer-progress",
-                    TransferProgressPayload {
-                        kind: "upload".into(),
-                        file_name: file_name.clone(),
-                        transferred: total,
-                        total,
-                        done: true,
-                    },
-                );
-                res
-            } else {
-                let progress_app = emitter.clone();
-                let progress_name = file_name.clone();
-                let res = upload_file_resumable(
-                    token,
-                    &path,
-                    &file_name,
-                    target_parent,
-                    total,
-                    &cancel_gen,
-                    start_gen,
-                    move |sent| {
-                        let _ = progress_app.emit(
-                            "cloud-transfer-progress",
-                            TransferProgressPayload {
-                                kind: "upload".into(),
-                                file_name: progress_name.clone(),
-                                transferred: sent,
-                                total,
-                                done: sent >= total,
-                            },
-                        );
-                    },
-                )?;
-                res
-            };
-            uploaded.push(item);
-        }
-        Ok(UploadResult {
-            uploaded,
-            cancelled: cancel_gen.load(Ordering::Relaxed) != start_gen,
-        })
+#[tauri::command]
+pub(crate) async fn cloud_pick_and_upload_folder(
+    app: AppHandle,
+    window: WebviewWindow,
+    state: State<'_, CloudState>,
+    parent_id: Option<String>,
+) -> Result<UploadResult, String> {
+    let owner = window.hwnd().map_err(|e| e.to_string())?.0 as usize;
+    let Some(root_path) = tauri::async_runtime::spawn_blocking(move || {
+        pick_local_folder(HWND(owner as _), "选择要上传的文件夹")
     })
+    .await
+    .map_err(|_| "打开文件夹选择器失败".to_owned())??
+    else {
+        return Ok(UploadResult {
+            uploaded: Vec::new(),
+            cancelled: true,
+        });
+    };
+
+    upload_local_paths_to_drive(&app, state.inner(), parent_id, vec![root_path])
+}
+
+#[tauri::command]
+pub(crate) async fn cloud_upload_local_paths(
+    app: AppHandle,
+    state: State<'_, CloudState>,
+    parent_id: Option<String>,
+    paths: Vec<String>,
+) -> Result<UploadResult, String> {
+    let local_paths: Vec<PathBuf> = paths
+        .into_iter()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .collect();
+    upload_local_paths_to_drive(&app, state.inner(), parent_id, local_paths)
 }
 
 #[tauri::command]
