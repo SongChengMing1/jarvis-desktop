@@ -27,7 +27,7 @@ function node() {
   });
 }
 
-async function mount(t, native = true, models = [], hostOptions = {}) {
+async function mount(t, native = true, models = [], hostOptions = {}, beforeReady = null) {
   const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
   const n = Object.fromEntries([...html.matchAll(/id="(\w+)"/g)].map(([, id]) => [id, node()]));
   const requests = [];
@@ -73,6 +73,7 @@ async function mount(t, native = true, models = [], hostOptions = {}) {
   }
   const { setupChat } = await import(`../src/chat.ts?t=${Date.now()}-${Math.random()}`);
   const chat = setupChat(native, () => {}, () => {}, hostOptions);
+  if (typeof beforeReady === 'function') beforeReady(chat, n);
   await tick();
   return { n, chat, requests, broadcasts, bridge };
 }
@@ -168,4 +169,14 @@ test('model switch updates active profile and external model sync updates dock l
 
   chat.syncExternalModels([models[1], models[0]]);
   assert.equal(n.dockModelLabel.textContent, '模型 B');
+});
+
+test('setHistoryOpen before async chat init finishes does not throw on undefined current.turns', async t => {
+  const models = [{ id: 'a', name: '模型 A', model: 'm-a', baseUrl: 'https://a.example.org' }];
+  let calledBeforeReady = false;
+  await mount(t, true, models, { standaloneHistory: true }, chat => {
+    calledBeforeReady = true;
+    assert.doesNotThrow(() => chat.setHistoryOpen(true));
+  });
+  assert.equal(calledBeforeReady, true);
 });

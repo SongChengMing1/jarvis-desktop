@@ -162,7 +162,7 @@ export function setupChat(
   let saved: Settings | null = null;
   let db: IDBDatabase;
   let chats: Conversation[] = [];
-  let current: Conversation;
+  let current: Conversation = { id: crypto.randomUUID(), updated: 0, turns: [], baseUrl: '' };
   let active = 0;
   let ready = false;
   let panelOpen = Boolean(hostOptions.standaloneHistory);
@@ -527,6 +527,7 @@ export function setupChat(
   }
 
   function renderHistory() {
+    if (!current) return;
     if (!panelOpen && current.turns.length) {
       historyDirty = true;
       return;
@@ -996,7 +997,8 @@ export function setupChat(
     if (sender && sender === senderId) return;
     if (!db) return;
     try {
-      chats = await historyRequest(db, 'readonly', store => store.getAll());
+      const loaded = await historyRequest(db, 'readonly', store => store.getAll());
+      chats = Array.isArray(loaded) ? loaded.filter(c => c && Array.isArray(c.turns)) : [];
       chats.sort((a, b) => b.updated - a.updated);
       const targetId = preferredId || (() => {
         try { return localStorage.getItem(ACTIVE_CHAT_KEY) || ''; } catch { return ''; }
@@ -1024,7 +1026,8 @@ export function setupChat(
       catch (error) { toast(String(error)); }
       try {
         db = await openHistory();
-        chats = await historyRequest(db, 'readonly', store => store.getAll());
+        const loaded = await historyRequest(db, 'readonly', store => store.getAll());
+        chats = Array.isArray(loaded) ? loaded.filter(c => c && Array.isArray(c.turns)) : [];
         chats.sort((a, b) => b.updated - a.updated);
       } catch { toast('无法读取本地对话记录'); }
     }
