@@ -1,17 +1,17 @@
 use super::{
-    CloudWorkspaceFolders, escape_drive_query_literal,
+    CloudFilesListing, CloudWorkspaceFolders, DriveFileItem, ensure_item_parent_id,
+    escape_drive_query_literal,
     native::{
         CloudState, FilePickerFilter, app_data_cloud_dir, create_drive_folder_raw,
-        google_download_to_file, google_http_exchange, google_http_request, now_unix_millis,
-        now_unix_secs, pick_local_files, pick_local_folder, pick_save_path, random_array,
-        random_bytes, with_valid_token_and_workspace,
+        google_http_request, now_unix_millis, now_unix_secs, pick_local_files, pick_local_folder,
+        pick_save_path, random_array, random_bytes, with_valid_token_and_workspace,
     },
     notes_cache::{
         CloudNoteDocument, CloudNoteNode, CloudNotesTree, NoteSyncState, NotesCache,
-        RemoteNoteMeta, collect_markdown_folder_tree, collect_upload_paths_tree,
-        sanitize_entry_name, sanitize_note_id, sort_nodes,
+        RemoteNoteMeta, collect_markdown_folder_tree, sanitize_entry_name, sanitize_note_id,
+        sort_nodes,
     },
-    percent_encode_query_component,
+    percent_encode_query_component, sanitize_drive_id,
     vault_crypto::{
         MAX_ENCRYPTED_SNAPSHOTS, VAULT_FILE_NAME, VaultCustomField, VaultEntry, VaultEntryKind,
         VaultEntrySummary, VaultEnvelope, VaultKdfParams, VaultPayload, VaultSession,
@@ -21,49 +21,15 @@ use super::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    fs::{self, File},
-    io::Read,
+    fs,
     path::{Path, PathBuf},
-    process::Command,
-    sync::{Arc, atomic::Ordering},
+    sync::atomic::Ordering,
 };
-use tauri::{AppHandle, Emitter, State, WebviewWindow, Window};
+use tauri::{AppHandle, State, WebviewWindow, Window};
 use windows::Win32::Foundation::HWND;
 
 const FOLDER_MIME: &str = "application/vnd.google-apps.folder";
-const MULTIPART_THRESHOLD: u64 = 4 * 1024 * 1024;
-const RESUMABLE_CHUNK_SIZE: usize = 2 * 1024 * 1024;
-const MAX_DROPPED_FILE_BYTES: usize = 32 * 1024 * 1024;
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DriveFileItem {
-    pub id: String,
-    pub name: String,
-    pub mime_type: String,
-    pub is_folder: bool,
-    pub size: u64,
-    pub modified_time: Option<String>,
-    pub parents: Vec<String>,
-    pub web_view_link: Option<String>,
-}
-
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TransferProgressPayload {
-    pub kind: String,
-    pub file_name: String,
-    pub transferred: u64,
-    pub total: u64,
-    pub done: bool,
-}
-
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UploadResult {
-    pub uploaded: Vec<DriveFileItem>,
-    pub cancelled: bool,
-}
+const MAX_DRIVE_LIST_PAGES: usize = 5;
 
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -121,8 +87,10 @@ struct RawDriveFile {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct RawDriveList {
     files: Option<Vec<RawDriveFile>>,
+    next_page_token: Option<String>,
 }
 
 fn to_drive_item(raw: RawDriveFile) -> DriveFileItem {
@@ -165,19 +133,35 @@ fn list_children_raw(
         let escaped_q = escape_drive_query_literal(q);
         query.push_str(&format!(" and name contains '{escaped_q}'"));
     }
-    let url = format!(
-        "https://www.googleapis.com/drive/v3/files?q={}&fields=files(id,name,mimeType,size,modifiedTime,parents,webViewLink)&pageSize=200&orderBy=folder,name_natural&spaces=drive",
-        percent_encode_query_component(&query)
-    );
-    let body = google_http_request("GET", &url, Some(access_token), None, None, 20_000)?;
-    let parsed: RawDriveList =
-        serde_json::from_slice(&body).map_err(|_| "解析 Google Drive 文件列表失败")?;
-    Ok(parsed
-        .files
-        .unwrap_or_default()
-        .into_iter()
-        .map(to_drive_item)
-        .collect())
+    let encoded_query = percent_encode_query_component(&query);
+    let mut items = Vec::new();
+    let mut page_token: Option<String> = None;
+
+    for _ in 0..MAX_DRIVE_LIST_PAGES {
+        let mut url = format!(
+            "https://www.googleapis.com/drive/v3/files?q={encoded_query}&fields=nextPageToken,files(id,name,mimeType,size,modifiedTime,parents,webViewLink)&pageSize=200&orderBy=folder,name_natural&spaces=drive"
+        );
+        if let Some(token) = page_token.as_deref() {
+            url.push_str(&format!(
+                "&pageToken={}",
+                percent_encode_query_component(token)
+            ));
+        }
+        let body = google_http_request("GET", &url, Some(access_token), None, None, 20_000)?;
+        let parsed: RawDriveList =
+            serde_json::from_slice(&body).map_err(|_| "解析 Google Drive 文件列表失败")?;
+        if let Some(files) = parsed.files {
+            items.extend(files.into_iter().map(to_drive_item));
+        }
+        page_token = parsed
+            .next_page_token
+            .map(|t| t.trim().to_owned())
+            .filter(|t| !t.is_empty());
+        if page_token.is_none() {
+            break;
+        }
+    }
+    Ok(items)
 }
 
 fn fetch_file_meta(access_token: &str, file_id: &str) -> Result<DriveFileItem, String> {
@@ -189,19 +173,6 @@ fn fetch_file_meta(access_token: &str, file_id: &str) -> Result<DriveFileItem, S
     let raw: RawDriveFile =
         serde_json::from_slice(&body).map_err(|_| "解析 Google Drive 文件信息失败")?;
     Ok(to_drive_item(raw))
-}
-
-fn sanitize_drive_id(id: &str) -> Result<String, String> {
-    let trimmed = id.trim();
-    if trimmed.is_empty()
-        || trimmed.len() > 160
-        || !trimmed
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
-    {
-        return Err("无效的云端文件 ID".into());
-    }
-    Ok(trimmed.to_owned())
 }
 
 fn build_multipart_body(
@@ -266,79 +237,6 @@ fn upload_bytes_multipart(
     )?;
     let raw: RawDriveFile = serde_json::from_slice(&resp).map_err(|_| "解析上传响应失败")?;
     Ok(to_drive_item(raw))
-}
-
-fn upload_file_resumable(
-    access_token: &str,
-    path: &Path,
-    file_name: &str,
-    parent_id: &str,
-    total_size: u64,
-    cancel_gen: &std::sync::atomic::AtomicU64,
-    start_gen: u64,
-    mut on_progress: impl FnMut(u64),
-) -> Result<DriveFileItem, String> {
-    let init_meta = serde_json::json!({ "name": file_name, "parents": [parent_id] });
-    let meta_bytes = serde_json::to_vec(&init_meta).map_err(|_| "构建上传任务失败")?;
-    let total_str = total_size.to_string();
-    let init_resp = google_http_exchange(
-        "POST",
-        "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,name,mimeType,size,modifiedTime,parents,webViewLink",
-        Some(access_token),
-        Some("application/json; charset=UTF-8"),
-        &[
-            ("X-Upload-Content-Type", "application/octet-stream"),
-            ("X-Upload-Content-Length", &total_str),
-        ],
-        Some(&meta_bytes),
-        20_000,
-        false,
-    )?;
-    let upload_url = init_resp
-        .location
-        .ok_or("Google Drive 未返回断点续传地址")?;
-
-    let mut file = File::open(path).map_err(|_| "无法读取待上传文件")?;
-    let mut chunk = vec![0u8; RESUMABLE_CHUNK_SIZE];
-    let mut offset = 0u64;
-
-    loop {
-        if cancel_gen.load(Ordering::Relaxed) != start_gen {
-            return Err("已取消上传".into());
-        }
-        let mut filled = 0usize;
-        while filled < chunk.len() {
-            let n = file
-                .read(&mut chunk[filled..])
-                .map_err(|_| "读取上传文件分块失败")?;
-            if n == 0 {
-                break;
-            }
-            filled += n;
-        }
-        if filled == 0 {
-            return Err("上传提前结束，未收到云端确认".into());
-        }
-        let end = offset + filled as u64 - 1;
-        let range = format!("bytes {offset}-{end}/{total_size}");
-        let resp = google_http_exchange(
-            "PUT",
-            &upload_url,
-            Some(access_token),
-            Some("application/octet-stream"),
-            &[("Content-Range", &range)],
-            Some(&chunk[..filled]),
-            120_000,
-            true,
-        )?;
-        offset += filled as u64;
-        on_progress(offset);
-        if resp.status == 200 || resp.status == 201 {
-            let raw: RawDriveFile =
-                serde_json::from_slice(&resp.body).map_err(|_| "解析上传完成响应失败")?;
-            return Ok(to_drive_item(raw));
-        }
-    }
 }
 
 fn download_file_bytes(access_token: &str, file_id: &str) -> Result<Vec<u8>, String> {
@@ -410,7 +308,7 @@ fn move_drive_file(
 }
 
 /* =========================================================================
- * 12.2 云端文件（Files）
+ * 12.2 云端文件（Files — 只读浏览 + 跳转 Google Drive 管理）
  * ========================================================================= */
 
 #[tauri::command]
@@ -419,411 +317,26 @@ pub(crate) async fn cloud_list_files(
     state: State<'_, CloudState>,
     folder_id: Option<String>,
     query: Option<String>,
-) -> Result<Vec<DriveFileItem>, String> {
+) -> Result<CloudFilesListing, String> {
     let app_clone = app.clone();
     let state_clone = state.inner();
     let folder = folder_id.clone();
     let q = query.clone();
-    let items = with_valid_token_and_workspace(&app_clone, state_clone, move |token, ws| {
-        let target = folder
-            .as_deref()
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or(&ws.files_id);
-        list_children_raw(token, target, q.as_deref())
-    })?;
-    Ok(items)
-}
-
-#[tauri::command]
-pub(crate) async fn cloud_create_folder(
-    app: AppHandle,
-    state: State<'_, CloudState>,
-    parent_id: Option<String>,
-    name: String,
-) -> Result<DriveFileItem, String> {
-    let safe_name = sanitize_entry_name(&name, false)?;
-    with_valid_token_and_workspace(&app, state.inner(), move |token, ws| {
-        let parent = parent_id
-            .as_deref()
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or(&ws.files_id);
-        let id = create_drive_folder_raw(token, &safe_name, Some(parent))?;
-        fetch_file_meta(token, &id)
-    })
-}
-
-#[tauri::command]
-pub(crate) async fn cloud_rename_item(
-    app: AppHandle,
-    state: State<'_, CloudState>,
-    file_id: String,
-    new_name: String,
-) -> Result<DriveFileItem, String> {
-    let safe_name = sanitize_entry_name(&new_name, false)?;
-    with_valid_token_and_workspace(&app, state.inner(), move |token, _ws| {
-        rename_drive_file(token, &file_id, &safe_name)
-    })
-}
-
-#[tauri::command]
-pub(crate) async fn cloud_trash_item(
-    app: AppHandle,
-    state: State<'_, CloudState>,
-    file_id: String,
-) -> Result<(), String> {
-    with_valid_token_and_workspace(&app, state.inner(), move |token, _ws| {
-        trash_drive_file(token, &file_id)
-    })
-}
-
-#[tauri::command]
-pub(crate) fn cloud_cancel_transfer(state: State<'_, CloudState>) {
-    state.transfer_cancel_gen.fetch_add(1, Ordering::Relaxed);
-}
-
-fn upload_local_paths_to_drive(
-    app: &AppHandle,
-    state: &CloudState,
-    parent_id: Option<String>,
-    paths: Vec<PathBuf>,
-) -> Result<UploadResult, String> {
-    if paths.is_empty() {
-        return Ok(UploadResult {
-            uploaded: Vec::new(),
-            cancelled: false,
-        });
-    }
-
-    let scanned = collect_upload_paths_tree(&paths)?;
-    if scanned.is_empty() {
-        return Ok(UploadResult {
-            uploaded: Vec::new(),
-            cancelled: false,
-        });
-    }
-
-    let start_gen = state.transfer_cancel_gen.fetch_add(1, Ordering::Relaxed) + 1;
-    let cancel_gen = Arc::clone(&state.transfer_cancel_gen);
-    let emitter = app.clone();
-    let total_files = scanned.iter().filter(|e| !e.is_folder).count();
-
-    let result = with_valid_token_and_workspace(app, state, move |token, ws| {
-        let base_parent = parent_id
-            .as_deref()
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or(&ws.files_id)
-            .to_owned();
-        let mut key_to_id: std::collections::HashMap<String, String> =
-            std::collections::HashMap::new();
-        let mut uploaded = Vec::with_capacity(scanned.len());
-        let mut file_idx = 0usize;
-
-        for entry in scanned {
-            if cancel_gen.load(Ordering::Relaxed) != start_gen {
-                break;
-            }
-            let target_parent = match entry.parent_key.as_deref() {
-                Some(pkey) => key_to_id
-                    .get(pkey)
-                    .map(String::as_str)
-                    .unwrap_or(base_parent.as_str()),
-                None => base_parent.as_str(),
-            };
-
-            if entry.is_folder {
-                let _ = emitter.emit(
-                    "cloud-transfer-progress",
-                    TransferProgressPayload {
-                        kind: "upload".into(),
-                        file_name: format!("创建目录 {}", entry.name),
-                        transferred: 0,
-                        total: 0,
-                        done: false,
-                    },
-                );
-                let id = create_drive_folder_raw(token, &entry.name, Some(target_parent))?;
-                let item = fetch_file_meta(token, &id)?;
-                key_to_id.insert(entry.local_key, item.id.clone());
-                uploaded.push(item);
-            } else {
-                file_idx += 1;
-                let file_name = entry.name.clone();
-                let display_name = if total_files > 1 {
-                    format!("({file_idx}/{total_files}) {file_name}")
-                } else {
-                    file_name.clone()
-                };
-                let total = fs::metadata(&entry.path)
-                    .map_err(|_| format!("无法读取文件：{file_name}"))?
-                    .len();
-                let _ = emitter.emit(
-                    "cloud-transfer-progress",
-                    TransferProgressPayload {
-                        kind: "upload".into(),
-                        file_name: display_name.clone(),
-                        transferred: 0,
-                        total,
-                        done: false,
-                    },
-                );
-                let item = if total <= MULTIPART_THRESHOLD {
-                    let bytes =
-                        fs::read(&entry.path).map_err(|_| format!("无法读取文件：{file_name}"))?;
-                    let res = upload_bytes_multipart(
-                        token,
-                        None,
-                        &file_name,
-                        Some(target_parent),
-                        "application/octet-stream",
-                        &bytes,
-                    )?;
-                    let _ = emitter.emit(
-                        "cloud-transfer-progress",
-                        TransferProgressPayload {
-                            kind: "upload".into(),
-                            file_name: display_name,
-                            transferred: total,
-                            total,
-                            done: false,
-                        },
-                    );
-                    res
-                } else {
-                    let progress_app = emitter.clone();
-                    let progress_name = display_name.clone();
-                    upload_file_resumable(
-                        token,
-                        &entry.path,
-                        &file_name,
-                        target_parent,
-                        total,
-                        &cancel_gen,
-                        start_gen,
-                        move |sent| {
-                            let _ = progress_app.emit(
-                                "cloud-transfer-progress",
-                                TransferProgressPayload {
-                                    kind: "upload".into(),
-                                    file_name: progress_name.clone(),
-                                    transferred: sent,
-                                    total,
-                                    done: false,
-                                },
-                            );
-                        },
-                    )?
-                };
-                uploaded.push(item);
-            }
+    with_valid_token_and_workspace(&app_clone, state_clone, move |token, ws| {
+        let target = match folder.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            Some(id) => sanitize_drive_id(id)?,
+            None => ws.files_id.clone(),
+        };
+        let mut items = list_children_raw(token, &target, q.as_deref())?;
+        for item in &mut items {
+            ensure_item_parent_id(item, &target);
         }
-        Ok(UploadResult {
-            uploaded,
-            cancelled: cancel_gen.load(Ordering::Relaxed) != start_gen,
+        Ok(CloudFilesListing {
+            current_folder_id: target,
+            files_root_id: ws.files_id.clone(),
+            items,
         })
-    });
-
-    let _ = app.emit(
-        "cloud-transfer-progress",
-        TransferProgressPayload {
-            kind: "upload".into(),
-            file_name: String::new(),
-            transferred: 0,
-            total: 0,
-            done: true,
-        },
-    );
-    result
-}
-
-#[tauri::command]
-pub(crate) async fn cloud_pick_and_upload_files(
-    app: AppHandle,
-    window: WebviewWindow,
-    state: State<'_, CloudState>,
-    parent_id: Option<String>,
-) -> Result<UploadResult, String> {
-    let owner = window.hwnd().map_err(|e| e.to_string())?.0 as usize;
-    let paths = tauri::async_runtime::spawn_blocking(move || {
-        pick_local_files(HWND(owner as _), true, FilePickerFilter::Any)
     })
-    .await
-    .map_err(|_| "打开文件选择器失败".to_owned())??;
-
-    if paths.is_empty() {
-        return Ok(UploadResult {
-            uploaded: Vec::new(),
-            cancelled: true,
-        });
-    }
-
-    upload_local_paths_to_drive(&app, state.inner(), parent_id, paths)
-}
-
-#[tauri::command]
-pub(crate) async fn cloud_pick_and_upload_folder(
-    app: AppHandle,
-    window: WebviewWindow,
-    state: State<'_, CloudState>,
-    parent_id: Option<String>,
-) -> Result<UploadResult, String> {
-    let owner = window.hwnd().map_err(|e| e.to_string())?.0 as usize;
-    let Some(root_path) = tauri::async_runtime::spawn_blocking(move || {
-        pick_local_folder(HWND(owner as _), "选择要上传的文件夹")
-    })
-    .await
-    .map_err(|_| "打开文件夹选择器失败".to_owned())??
-    else {
-        return Ok(UploadResult {
-            uploaded: Vec::new(),
-            cancelled: true,
-        });
-    };
-
-    upload_local_paths_to_drive(&app, state.inner(), parent_id, vec![root_path])
-}
-
-#[tauri::command]
-pub(crate) async fn cloud_upload_local_paths(
-    app: AppHandle,
-    state: State<'_, CloudState>,
-    parent_id: Option<String>,
-    paths: Vec<String>,
-) -> Result<UploadResult, String> {
-    let local_paths: Vec<PathBuf> = paths
-        .into_iter()
-        .map(|s| s.trim().to_owned())
-        .filter(|s| !s.is_empty())
-        .map(PathBuf::from)
-        .collect();
-    upload_local_paths_to_drive(&app, state.inner(), parent_id, local_paths)
-}
-
-#[tauri::command]
-pub(crate) async fn cloud_upload_dropped_file(
-    app: AppHandle,
-    state: State<'_, CloudState>,
-    parent_id: Option<String>,
-    file_name: String,
-    bytes: Vec<u8>,
-) -> Result<DriveFileItem, String> {
-    if bytes.len() > MAX_DROPPED_FILE_BYTES {
-        return Err("拖放上传单文件上限为 32 MB，大文件请使用「上传文件」按钮走断点续传".into());
-    }
-    let safe_name = sanitize_entry_name(&file_name, false)?;
-    let total = bytes.len() as u64;
-    let emitter = app.clone();
-    let emit_name = safe_name.clone();
-    let res = with_valid_token_and_workspace(&app, state.inner(), move |token, ws| {
-        let target_parent = parent_id
-            .as_deref()
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or(&ws.files_id);
-        let _ = emitter.emit(
-            "cloud-transfer-progress",
-            TransferProgressPayload {
-                kind: "upload".into(),
-                file_name: emit_name.clone(),
-                transferred: 0,
-                total,
-                done: false,
-            },
-        );
-        let item = upload_bytes_multipart(
-            token,
-            None,
-            &safe_name,
-            Some(target_parent),
-            "application/octet-stream",
-            &bytes,
-        )?;
-        let _ = emitter.emit(
-            "cloud-transfer-progress",
-            TransferProgressPayload {
-                kind: "upload".into(),
-                file_name: emit_name,
-                transferred: total,
-                total,
-                done: true,
-            },
-        );
-        Ok(item)
-    })?;
-    Ok(res)
-}
-
-#[tauri::command]
-pub(crate) async fn cloud_download_file(
-    app: AppHandle,
-    window: WebviewWindow,
-    state: State<'_, CloudState>,
-    file_id: String,
-    file_name: String,
-) -> Result<Option<String>, String> {
-    let safe_name = sanitize_entry_name(&file_name, false)?;
-    let owner = window.hwnd().map_err(|e| e.to_string())?.0 as usize;
-    let default_name = safe_name.clone();
-    let target_opt = tauri::async_runtime::spawn_blocking(move || {
-        pick_save_path(HWND(owner as _), &default_name)
-    })
-    .await
-    .map_err(|_| "打开保存对话框失败".to_owned())??;
-    let Some(target) = target_opt else {
-        return Ok(None);
-    };
-
-    let start_gen = state.transfer_cancel_gen.fetch_add(1, Ordering::Relaxed) + 1;
-    let cancel_gen = Arc::clone(&state.transfer_cancel_gen);
-    let emitter = app.clone();
-    let display_target = target.to_string_lossy().to_string();
-
-    with_valid_token_and_workspace(&app, state.inner(), move |token, _ws| {
-        let safe_id = sanitize_drive_id(&file_id)?;
-        let meta = fetch_file_meta(token, &safe_id).ok();
-        let total = meta.map_or(0, |m| m.size);
-        let url = format!("https://www.googleapis.com/drive/v3/files/{safe_id}?alt=media");
-        let progress_app = emitter.clone();
-        let progress_name = safe_name.clone();
-        let mut last_emit = 0u64;
-        google_download_to_file(&url, token, &target, &cancel_gen, start_gen, move |got| {
-            if got - last_emit >= 128 * 1024 || (total > 0 && got >= total) {
-                last_emit = got;
-                let _ = progress_app.emit(
-                    "cloud-transfer-progress",
-                    TransferProgressPayload {
-                        kind: "download".into(),
-                        file_name: progress_name.clone(),
-                        transferred: got,
-                        total,
-                        done: total > 0 && got >= total,
-                    },
-                );
-            }
-        })?;
-        let _ = emitter.emit(
-            "cloud-transfer-progress",
-            TransferProgressPayload {
-                kind: "download".into(),
-                file_name: safe_name,
-                transferred: total,
-                total,
-                done: true,
-            },
-        );
-        Ok(Some(display_target))
-    })
-}
-
-#[tauri::command]
-pub(crate) fn cloud_reveal_local_file(path: String) -> Result<(), String> {
-    let target = PathBuf::from(&path);
-    if !target.exists() {
-        return Err("本地文件不存在或已移动".into());
-    }
-    Command::new("explorer.exe")
-        .arg(format!("/select,{}", target.to_string_lossy()))
-        .spawn()
-        .map_err(|_| "无法打开资源管理器".to_owned())?;
-    Ok(())
 }
 
 /* =========================================================================

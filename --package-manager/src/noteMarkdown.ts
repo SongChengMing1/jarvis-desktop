@@ -149,6 +149,8 @@ function appendInline(parent: HTMLElement, text: string, index: VaultKnowledgeIn
         const a = document.createElement('a');
         a.className = 'cnExtLink';
         a.href = lm[2];
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
         a.dataset.extUrl = lm[2];
         a.title = lm[2];
         a.textContent = lm[1];
@@ -207,6 +209,9 @@ function appendInline(parent: HTMLElement, text: string, index: VaultKnowledgeIn
           const span = document.createElement('span');
           span.className = 'cnInlineTag';
           span.dataset.tag = tag;
+          span.setAttribute('role', 'button');
+          span.tabIndex = 0;
+          span.title = `按标签 #${tag} 筛选`;
           span.textContent = `#${tag}`;
           parent.append(span);
           i += tag.length + 1;
@@ -364,22 +369,27 @@ export function renderNoteDocument(raw: string, index: VaultKnowledgeIndex): HTM
       const wrap = document.createElement('div');
       wrap.className = 'tableScroll';
       const table = document.createElement('table');
+      const thead = document.createElement('thead');
       const trHead = document.createElement('tr');
       for (const cell of headers) {
         const th = document.createElement('th');
         appendInline(th, cell, index);
         trHead.append(th);
       }
-      table.append(trHead);
+      thead.append(trHead);
+      table.append(thead);
+      const tbody = document.createElement('tbody');
+      const colCount = headers.length;
       for (const row of rows) {
         const tr = document.createElement('tr');
-        for (const cell of row) {
+        for (let c = 0; c < colCount; c++) {
           const td = document.createElement('td');
-          appendInline(td, cell, index);
+          appendInline(td, row[c] ?? '', index);
           tr.append(td);
         }
-        table.append(tr);
+        tbody.append(tr);
       }
+      table.append(tbody);
       wrap.append(table);
       root.append(wrap);
       continue;
@@ -398,6 +408,7 @@ export function renderNoteDocument(raw: string, index: VaultKnowledgeIndex): HTM
           cb.type = 'checkbox';
           cb.checked = checked;
           cb.dataset.taskLine = String(fm.bodyLineOffset + i);
+          cb.setAttribute('aria-label', '切换待办状态');
           const span = document.createElement('span');
           appendInline(span, taskM[2], index);
           li.append(cb, span);

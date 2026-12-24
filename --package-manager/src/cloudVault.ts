@@ -87,6 +87,8 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
   let previewConnectReject: ((reason?: unknown) => void) | null = null;
 
   const SPINNER_SVG = `<svg class="cvSpinner" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3.2-6.9"/></svg>`;
+  const CHEVRON_DOWN_SVG = `<svg class="cvChevron" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>`;
+  const CHEVRON_UP_SVG = `<svg class="cvChevron" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="18 15 12 9 6 15"/></svg>`;
   const setBtnSpin = (btn: HTMLButtonElement | null, loading: boolean, loadingText: string, idleText: string) => {
     if (!btn) return;
     if (loading) btn.innerHTML = `${SPINNER_SVG}<span>${loadingText}</span>`;
@@ -107,7 +109,12 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
 
   const syncDrawerToggleLabel = () => {
     if (!toggleDrawerBtn || !oauthDrawer) return;
-    toggleDrawerBtn.textContent = oauthDrawer.hidden ? '手动填写 ▾' : '收起填写 ▴';
+    const expanded = !oauthDrawer.hidden;
+    toggleDrawerBtn.setAttribute('aria-expanded', String(expanded));
+    toggleDrawerBtn.setAttribute('aria-controls', 'cloudOauthDrawer');
+    toggleDrawerBtn.innerHTML = expanded
+      ? `<span>收起填写</span>${CHEVRON_UP_SVG}`
+      : `<span>手动填写</span>${CHEVRON_DOWN_SVG}`;
   };
 
   const openCloudSettings = () => {
@@ -244,6 +251,7 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
     if (status.credentialSource === 'unconfigured') {
       if (advancedCreds) advancedCreds.open = true;
       if (oauthDrawer) oauthDrawer.hidden = false;
+      syncDrawerToggleLabel();
       setNotice('请先导入 credentials.json 或填写 Client ID / Secret。', 'warn');
       return;
     }
@@ -268,7 +276,7 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
       }
       status = next;
       setNotice('Google Drive 已连接', 'ok');
-      options.onToast?.('Google Drive 已连接', '云匣 · ONLINE');
+      options.onToast?.('Google Drive 已连接', '云匣');
       filesController?.refresh();
       notesController?.refresh();
       secretsController?.refresh();
@@ -346,6 +354,7 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
       setCustomNotice(err instanceof Error ? err.message : String(err), 'err');
       return;
     }
+    const wasConnected = status.connected;
     busy = true;
     busyOp = 'save_custom';
     renderStatus();
@@ -359,6 +368,11 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
       setCustomNotice('');
       setNotice('连接凭据已保存', 'ok');
       options.onToast?.('连接凭据已保存', '云匣');
+      if (wasConnected && !status.connected) {
+        secretsController?.lockNow();
+        filesController?.refresh();
+        notesController?.refresh();
+      }
     } catch (err) {
       setCustomNotice(String(err), 'err');
     } finally {
@@ -370,6 +384,7 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
 
   const handleClearCustom = async () => {
     if (busy || connecting) return;
+    const wasConnected = status.connected;
     busy = true;
     busyOp = 'clear_custom';
     renderStatus();
@@ -382,6 +397,11 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
       if (clientSecretInput) clientSecretInput.value = '';
       setCustomNotice('');
       setNotice('已恢复默认凭据', 'ok');
+      if (wasConnected && !status.connected) {
+        secretsController?.lockNow();
+        filesController?.refresh();
+        notesController?.refresh();
+      }
     } catch (err) {
       setCustomNotice(String(err), 'err');
     } finally {
@@ -416,6 +436,16 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
   });
   clearCustomBtn?.addEventListener('click', () => void handleClearCustom());
 
+  const oauthImportLabel = document.querySelector<HTMLElement>('label[for="cloudOauthFile"]');
+  oauthImportLabel?.addEventListener('keydown', e => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      oauthFileInput?.click();
+    }
+  });
+  const oauthImportBtn = document.getElementById('cloudImportOauthBtn') as HTMLButtonElement | null;
+  oauthImportBtn?.addEventListener('click', () => oauthFileInput?.click());
+
   oauthFileInput?.addEventListener('change', async () => {
     const file = oauthFileInput.files?.[0];
     if (!file) return;
@@ -444,6 +474,7 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
 
   return {
     open(section?: CloudSection) {
+      const switched = Boolean(section);
       if (section) switchSection(section);
       if (!options.standalone && !dialog.open && typeof dialog.showModal === 'function') {
         dialog.showModal();
@@ -452,9 +483,11 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
         void refreshStatus();
       } else {
         renderStatus();
-        if (currentSection === 'files') filesController?.refresh();
-        else if (currentSection === 'notes') notesController?.refresh();
-        else if (currentSection === 'vault') secretsController?.refresh();
+        if (!switched) {
+          if (currentSection === 'files') filesController?.refresh();
+          else if (currentSection === 'notes') notesController?.refresh();
+          else if (currentSection === 'vault') secretsController?.refresh();
+        }
       }
     },
     ensureLoaded() {

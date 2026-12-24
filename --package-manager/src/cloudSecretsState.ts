@@ -313,7 +313,7 @@ function defaultPreviewEntries(): VaultEntry[] {
       baseUrl: 'https://api.deepseek.com',
       host: '',
       port: '',
-      notes: 'HUD 对话模型演示密钥',
+      notes: '案匣对话模型演示密钥',
       tags: ['ai'],
       favorite: true,
       customFields: [],
@@ -383,7 +383,7 @@ export class PreviewVaultStore {
   }
 
   init(masterPassword: string): VaultPublicStatus {
-    if (masterPassword.length < 6) throw new Error('主密码长度至少需要 6 个字符');
+    if (Array.from(masterPassword).length < 6) throw new Error('主密码长度至少需要 6 个字符');
     this.write({
       masterPassword,
       idleLockMinutes: 3,
@@ -457,7 +457,7 @@ export class PreviewVaultStore {
   changeMasterPassword(currentPw: string, newPw: string): VaultPublicStatus {
     const data = this.read();
     if (!data || data.masterPassword !== currentPw) throw new Error('当前主密码错误');
-    if (newPw.length < 6) throw new Error('新主密码至少需要 6 个字符');
+    if (Array.from(newPw).length < 6) throw new Error('新主密码至少需要 6 个字符');
     data.masterPassword = newPw;
     this.write(data);
     return this.status();

@@ -12,8 +12,7 @@ pub const FOLDER_FILES_NAME: &str = "Files";
 pub const FOLDER_NOTES_NAME: &str = "Notes";
 pub const FOLDER_VAULT_NAME: &str = "Vault";
 pub const OAUTH_CALLBACK_PATH: &str = "/oauth/callback";
-pub const GOOGLE_OAUTH_SCOPES: &str =
-    "https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/userinfo.email";
+pub const GOOGLE_OAUTH_SCOPES: &str = "https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/userinfo.email";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -31,6 +30,27 @@ pub struct CloudWorkspaceFolders {
     pub files_id: String,
     pub notes_id: String,
     pub vault_id: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DriveFileItem {
+    pub id: String,
+    pub name: String,
+    pub mime_type: String,
+    pub is_folder: bool,
+    pub size: u64,
+    pub modified_time: Option<String>,
+    pub parents: Vec<String>,
+    pub web_view_link: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudFilesListing {
+    pub current_folder_id: String,
+    pub files_root_id: String,
+    pub items: Vec<DriveFileItem>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -424,6 +444,32 @@ pub fn escape_drive_query_literal(value: &str) -> String {
     value.replace('\\', "\\\\").replace('\'', "\\'")
 }
 
+pub fn sanitize_drive_id(id: &str) -> Result<String, String> {
+    let trimmed = id.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 160
+        || !trimmed
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+    {
+        return Err("无效的云端文件 ID".into());
+    }
+    Ok(trimmed.to_owned())
+}
+
+pub fn ensure_item_parent_id(item: &mut DriveFileItem, fallback_parent_id: &str) {
+    let has_valid_parent = item.parents.iter().any(|p| sanitize_drive_id(p).is_ok());
+    if !has_valid_parent && let Ok(safe_parent) = sanitize_drive_id(fallback_parent_id) {
+        item.parents = vec![safe_parent];
+    }
+}
+
+#[allow(dead_code)]
+pub fn drive_folder_url(folder_id: &str) -> Result<String, String> {
+    let safe_id = sanitize_drive_id(folder_id)?;
+    Ok(format!("https://drive.google.com/drive/folders/{safe_id}"))
+}
+
 fn escape_html(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -560,7 +606,7 @@ mod tests {
     }
 
     #[test]
-    fn build_google_auth_url_contains_pkce_and_drive_file_scope() {
+    fn build_google_auth_url_contains_pkce_and_drive_scopes() {
         let url = build_google_auth_url(
             "123.apps.googleusercontent.com",
             "http://127.0.0.1:54321/oauth/callback",
@@ -572,6 +618,7 @@ mod tests {
         assert!(url.contains("code_challenge=challenge-xyz"));
         assert!(url.contains("access_type=offline"));
         assert!(url.contains("drive.file"));
+        assert!(url.contains("drive.readonly"));
         assert!(url.contains("userinfo.email"));
     }
 
@@ -582,5 +629,58 @@ mod tests {
             mask_client_id("1234567890-abcdef.apps.googleusercontent.com"),
             "123456…cdef.apps.googleusercontent.com"
         );
+    }
+
+    #[test]
+    fn sanitize_drive_id_and_folder_url_guard_against_invalid_ids() {
+        assert_eq!(
+            sanitize_drive_id("  1AbC_def-987  ").expect("valid id"),
+            "1AbC_def-987"
+        );
+        assert!(sanitize_drive_id("").is_err());
+        assert!(sanitize_drive_id("   ").is_err());
+        assert!(sanitize_drive_id("../escape").is_err());
+        assert!(sanitize_drive_id("id?foo=bar").is_err());
+        assert!(sanitize_drive_id("id/sub").is_err());
+
+        assert_eq!(
+            drive_folder_url("1AbC_def-987").expect("folder url"),
+            "https://drive.google.com/drive/folders/1AbC_def-987"
+        );
+        assert!(drive_folder_url("bad/id").is_err());
+    }
+
+    #[test]
+    fn ensure_item_parent_id_backfills_missing_parent_and_serializes_listing() {
+        let mut item = DriveFileItem {
+            id: "file-1".into(),
+            name: "01.pptx".into(),
+            mime_type: "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+                .into(),
+            is_folder: false,
+            size: 1024,
+            modified_time: Some("2026-12-24T08:36:00Z".into()),
+            parents: vec![],
+            web_view_link: Some("https://drive.google.com/file/d/file-1/view".into()),
+        };
+        ensure_item_parent_id(&mut item, "folder-root-files");
+        assert_eq!(item.parents, vec!["folder-root-files"]);
+
+        let mut nested = DriveFileItem {
+            parents: vec!["folder-ppt-33".into()],
+            ..item.clone()
+        };
+        ensure_item_parent_id(&mut nested, "folder-root-files");
+        assert_eq!(nested.parents, vec!["folder-ppt-33"]);
+
+        let listing = CloudFilesListing {
+            current_folder_id: "folder-ppt-33".into(),
+            files_root_id: "folder-root-files".into(),
+            items: vec![nested],
+        };
+        let json = serde_json::to_value(&listing).expect("serialize listing");
+        assert_eq!(json["currentFolderId"], "folder-ppt-33");
+        assert_eq!(json["filesRootId"], "folder-root-files");
+        assert_eq!(json["items"][0]["parents"][0], "folder-ppt-33");
     }
 }

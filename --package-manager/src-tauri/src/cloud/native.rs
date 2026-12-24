@@ -9,7 +9,7 @@ use super::{
 use serde::{Deserialize, Serialize};
 use std::{
     ffi::c_void,
-    fs::{self, File},
+    fs,
     io::{ErrorKind, Read, Write},
     net::{TcpListener, TcpStream},
     path::{Path, PathBuf},
@@ -49,7 +49,6 @@ const ALLOWED_GOOGLE_HOSTS: &[&str] = &["oauth2.googleapis.com", "www.googleapis
 pub(crate) struct CloudState {
     pub(crate) auth_lock: Mutex<()>,
     pub(crate) oauth_cancel_gen: Arc<AtomicU64>,
-    pub(crate) transfer_cancel_gen: Arc<AtomicU64>,
     pub(crate) vault_session: Mutex<Option<VaultSession>>,
     pub(crate) vault_idle_minutes: AtomicU32,
 }
@@ -59,7 +58,6 @@ impl Default for CloudState {
         Self {
             auth_lock: Mutex::new(()),
             oauth_cancel_gen: Arc::new(AtomicU64::new(0)),
-            transfer_cancel_gen: Arc::new(AtomicU64::new(0)),
             vault_session: Mutex::new(None),
             vault_idle_minutes: AtomicU32::new(DEFAULT_IDLE_LOCK_MINUTES),
         }
@@ -104,9 +102,7 @@ struct DriveFileMeta {
 }
 
 pub(crate) struct HttpResponse {
-    pub(crate) status: u32,
     pub(crate) body: Vec<u8>,
-    pub(crate) location: Option<String>,
 }
 
 struct WinHttpHandle(*mut c_void);
@@ -328,44 +324,6 @@ pub(crate) fn google_http_error(status: u32) -> String {
     format!("{reason}（HTTP {status}）")
 }
 
-fn query_location_header(req: *mut c_void) -> Option<String> {
-    let mut size = 0u32;
-    unsafe {
-        let _ = WinHttpQueryHeaders(
-            req,
-            WINHTTP_QUERY_LOCATION,
-            PCWSTR::null(),
-            None,
-            &mut size,
-            null_mut(),
-        );
-        if size == 0 {
-            return None;
-        }
-        let mut buf = vec![0u16; (size as usize).div_ceil(2) + 1];
-        if WinHttpQueryHeaders(
-            req,
-            WINHTTP_QUERY_LOCATION,
-            PCWSTR::null(),
-            Some(buf.as_mut_ptr().cast()),
-            &mut size,
-            null_mut(),
-        )
-        .is_err()
-        {
-            return None;
-        }
-        let len = (size as usize / 2).min(buf.len());
-        let text = String::from_utf16_lossy(&buf[..len]);
-        let trimmed = text.trim_end_matches('\0').trim();
-        if trimmed.is_empty() {
-            None
-        } else {
-            Some(trimmed.to_owned())
-        }
-    }
-}
-
 pub(crate) fn google_http_exchange(
     method: &str,
     url_str: &str,
@@ -470,7 +428,6 @@ pub(crate) fn google_http_exchange(
             null_mut(),
         )
         .map_err(winhttp_error)?;
-        let location = query_location_header(req.0);
 
         loop {
             if started.elapsed() > max_duration {
@@ -496,11 +453,7 @@ pub(crate) fn google_http_exchange(
         if !((200..300).contains(&status) || (allow_308 && status == 308)) {
             return Err(google_http_error(status));
         }
-        Ok(HttpResponse {
-            status,
-            body: response,
-            location,
-        })
+        Ok(HttpResponse { body: response })
     }
 }
 
@@ -525,129 +478,7 @@ pub(crate) fn google_http_request(
     .map(|r| r.body)
 }
 
-pub(crate) fn google_download_to_file(
-    url_str: &str,
-    bearer_token: &str,
-    target_path: &Path,
-    cancel_gen: &AtomicU64,
-    start_gen: u64,
-    mut on_progress: impl FnMut(u64),
-) -> Result<u64, String> {
-    let endpoint = Url::parse(url_str).map_err(|_| "下载地址无效")?;
-    if endpoint.scheme() != "https" {
-        return Err("仅允许 HTTPS 下载".into());
-    }
-    let host_str = endpoint.host_str().ok_or("缺少下载主机地址")?;
-    if !ALLOWED_GOOGLE_HOSTS.contains(&host_str) {
-        return Err("已阻止向非授权域名下载".into());
-    }
-    let header_text = format!("Authorization: Bearer {bearer_token}\r\n");
-    let headers: Vec<u16> = header_text.encode_utf16().collect();
-    let host: Vec<u16> = host_str.encode_utf16().chain([0]).collect();
-    let mut path_and_query = endpoint.path().to_owned();
-    if let Some(q) = endpoint.query() {
-        path_and_query.push('?');
-        path_and_query.push_str(q);
-    }
-    let path_wide: Vec<u16> = path_and_query.encode_utf16().chain([0]).collect();
-
-    let tmp_path = target_path.with_extension("jarvis-part");
-    let mut file = File::create(&tmp_path).map_err(|_| "无法创建本地下载文件")?;
-    let mut buffer = [0u8; 32 * 1024];
-    let mut total = 0u64;
-    let started = Instant::now();
-
-    let result = unsafe {
-        let session = WinHttpHandle::new(WinHttpOpen(
-            w!("JARVIS-CloudVault/1"),
-            WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-            PCWSTR::null(),
-            PCWSTR::null(),
-            0,
-        ))?;
-        WinHttpSetTimeouts(session.0, 10_000, 15_000, 15_000, 60_000).map_err(winhttp_error)?;
-        let connection = WinHttpHandle::new(WinHttpConnect(
-            session.0,
-            PCWSTR(host.as_ptr()),
-            endpoint.port().unwrap_or(443),
-            0,
-        ))?;
-        let req = WinHttpHandle::new(WinHttpOpenRequest(
-            connection.0,
-            w!("GET"),
-            PCWSTR(path_wide.as_ptr()),
-            PCWSTR::null(),
-            PCWSTR::null(),
-            null(),
-            WINHTTP_FLAG_SECURE,
-        ))?;
-        WinHttpSetOption(
-            Some(req.0),
-            WINHTTP_OPTION_REDIRECT_POLICY,
-            Some(&WINHTTP_OPTION_REDIRECT_POLICY_NEVER.to_ne_bytes()),
-        )
-        .map_err(winhttp_error)?;
-        WinHttpSendRequest(req.0, Some(&headers), None, 0, 0, 0).map_err(winhttp_error)?;
-        WinHttpReceiveResponse(req.0, null_mut()).map_err(winhttp_error)?;
-
-        let mut status = 0u32;
-        let mut size = size_of::<u32>() as u32;
-        WinHttpQueryHeaders(
-            req.0,
-            WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-            PCWSTR::null(),
-            Some((&raw mut status).cast()),
-            &mut size,
-            null_mut(),
-        )
-        .map_err(winhttp_error)?;
-        if !(200..300).contains(&status) {
-            return Err(google_http_error(status));
-        }
-
-        loop {
-            if cancel_gen.load(Ordering::Relaxed) != start_gen {
-                return Err("已取消下载".into());
-            }
-            if started.elapsed() > Duration::from_secs(900) {
-                return Err("下载超时，请重试".into());
-            }
-            let mut count = 0u32;
-            WinHttpReadData(
-                req.0,
-                buffer.as_mut_ptr().cast(),
-                buffer.len() as u32,
-                &mut count,
-            )
-            .map_err(winhttp_error)?;
-            if count == 0 {
-                break;
-            }
-            file.write_all(&buffer[..count as usize])
-                .map_err(|_| "写入本地文件失败")?;
-            total += count as u64;
-            on_progress(total);
-        }
-        file.flush().map_err(|_| "刷新本地文件失败")?;
-        Ok::<(), String>(())
-    };
-    drop(file);
-    if let Err(err) = result {
-        let _ = fs::remove_file(&tmp_path);
-        return Err(err);
-    }
-    if target_path.exists() {
-        let _ = fs::remove_file(target_path);
-    }
-    fs::rename(&tmp_path, target_path).map_err(|_| {
-        let _ = fs::remove_file(&tmp_path);
-        "保存下载文件失败".to_owned()
-    })?;
-    Ok(total)
-}
-
 pub(crate) enum FilePickerFilter {
-    Any,
     Jcv,
     Markdown,
 }
@@ -681,9 +512,6 @@ pub(crate) fn pick_local_files(
                 }];
                 let _ = dialog.SetFileTypes(&spec);
                 dialog.SetTitle(w!("选择要上传的 Markdown 文档"))?;
-            }
-            FilePickerFilter::Any => {
-                dialog.SetTitle(w!("选择要上传到云匣的文件"))?;
             }
         }
         match dialog.Show(Some(owner)) {
@@ -896,6 +724,8 @@ fn find_drive_folder(
     if let Some(parent) = parent_id {
         let escaped_parent = escape_drive_query_literal(parent);
         query.push_str(&format!(" and '{escaped_parent}' in parents"));
+    } else {
+        query.push_str(" and 'root' in parents and 'me' in owners");
     }
     let url = format!(
         "https://www.googleapis.com/drive/v3/files?q={}&fields=files(id,name)&pageSize=5&spaces=drive",

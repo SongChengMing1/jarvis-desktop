@@ -440,13 +440,16 @@ pub struct ScannedFolderEntry {
 const MAX_FOLDER_IMPORT_DEPTH: usize = 10;
 const MAX_FOLDER_IMPORT_ENTRIES: usize = 500;
 const MAX_MARKDOWN_FILE_BYTES: u64 = 2 * 1024 * 1024;
+#[cfg(test)]
 const MAX_CLOUD_UPLOAD_DEPTH: usize = 16;
+#[cfg(test)]
 const MAX_CLOUD_UPLOAD_ENTRIES: usize = 500;
 
 fn is_skipped_import_dir(name: &str) -> bool {
     name.starts_with('.') || name.eq_ignore_ascii_case("node_modules")
 }
 
+#[cfg(test)]
 fn is_skipped_cloud_file(name: &str) -> bool {
     name.starts_with('.')
         || name.eq_ignore_ascii_case("thumbs.db")
@@ -557,6 +560,7 @@ pub fn collect_markdown_folder_tree(root: &Path) -> Result<Vec<ScannedFolderEntr
 /// Recursively collects arbitrary local files and folders for Cloud Files upload
 /// in strict parent-before-child order, preserving empty subdirectories while
 /// skipping symlinks and hidden/dependency directories (e.g. `.git`, `node_modules`).
+#[cfg(test)]
 pub fn collect_upload_paths_tree(paths: &[PathBuf]) -> Result<Vec<ScannedFolderEntry>, String> {
     fn walk_dir(
         dir: &Path,

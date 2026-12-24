@@ -12,6 +12,7 @@ import {
   resolveSelectedTargetFolder,
   resolveTabOpen,
   rewriteWikilinksOnRename,
+  sanitizeNoteSegment,
   searchVault,
   setFrontmatterTags,
   toggleTaskLine,
@@ -188,7 +189,7 @@ test('notebook implementation wires rename/move/AI commands and omits excluded f
   assert.match(css, /\.cnHeadIconBtn\s*\{[\s\S]*?flex:\s*none;/);
   assert.match(css, /\.cnTreeChildren\s*\{[\s\S]*?border-left:/);
   assert.match(css, /\.cnResizer\s*\{[\s\S]*?cursor:\s*col-resize;/);
-  assert.match(css, /html\[data-theme="ivory"\]\s+\.cnRowActBtn\s*\{[\s\S]*?#C47239/);
+  assert.match(css, /html\[data-theme="ivory"\]\s+\.cnRowActBtn\s*\{[\s\S]*?(?:#C47239|var\(--iv-accent-strong\))/);
   assert.match(css, /\.cnTab\.preview\s+\.cnTabTitle\s*\{[\s\S]*?font-style:\s*italic;/);
 });
 
@@ -270,4 +271,45 @@ test('AI tags quick action builds focused prompt, parses frontmatter or loose li
   const notesTs = readFileSync(new URL('../src/cloudNotes.ts', import.meta.url), 'utf8');
   assert.match(notesTs, /\['tags',\s*'添加标签',\s*false\]/);
   assert.match(notesTs, /写入勾选标签/);
+});
+
+test('sanitizeNoteSegment strips illegal path characters and edge dots cleanly', () => {
+  assert.equal(sanitizeNoteSegment('  设计/架构:草稿*v1?  '), '设计 架构 草稿 v1');
+  assert.equal(sanitizeNoteSegment('...hidden...'), 'hidden');
+  assert.equal(sanitizeNoteSegment('///...///'), '');
+});
+
+test('Loop 1 polish invariants hold for Cloud Notes and Password Vault', () => {
+  const notesAiTs = readFileSync(new URL('../src/cloudNotesAi.ts', import.meta.url), 'utf8');
+  assert.match(notesAiTs, /Trove（案匣）/);
+  assert.doesNotMatch(notesAiTs, /你是 JARVIS/);
+
+  const notesTs = readFileSync(new URL('../src/cloudNotes.ts', import.meta.url), 'utf8');
+  assert.match(notesTs, /flushPendingAutosave/);
+  assert.match(notesTs, /openSeq/);
+  assert.match(notesTs, /aiProposalNoteId/);
+  assert.match(notesTs, /setAttribute\('role', 'tab'\)/);
+  assert.match(notesTs, /cnEmptyBtn/);
+  assert.match(notesTs, /cnTagLabel/);
+  assert.match(notesTs, /M3 6h18/);
+  assert.match(notesTs, /const seq = \+\+openSeq;[\s\S]*?await flushPendingAutosave\(\);[\s\S]*?if \(seq !== openSeq \|\| disposed\) return;/);
+  assert.match(notesTs, /if \(strategy === 'use_remote'\)[\s\S]*?pendingSave = null;[\s\S]*?else \{\s*await flushPendingAutosave\(\);/);
+  assert.match(notesTs, /if \(disposed\) return;\s*rebuildIndex\(\);/);
+  assert.match(notesTs, /if \(\(e\.target as HTMLElement \| null\)\?\.closest\('button'\)\) return;/);
+
+  const secretsTs = readFileSync(new URL('../src/cloudSecrets.ts', import.meta.url), 'utf8');
+  assert.doesNotMatch(secretsTs, /⚡|◈|⚿|▣|▤|★|•••|按住窥视|点击左侧 ＋/);
+  assert.match(secretsTs, /确认删除/);
+  assert.match(secretsTs, /按住查看/);
+  assert.match(secretsTs, /details\.cvMore\[open\]/);
+  assert.match(secretsTs, /editingDraft/);
+  assert.match(secretsTs, /entryLoadSeq/);
+  assert.match(secretsTs, /cvConflictPw/);
+  assert.match(secretsTs, /Array\.from\(password\)\.length < 6/);
+  assert.match(secretsTs, /if \(changingPassword \|\| editingMode\) \{\s*if \(busy\) return;/);
+  assert.match(secretsTs, /if \(status\.unlocked && \(editingMode \|\| changingPassword \|\| busy\)\) return;/);
+  assert.match(secretsTs, /if \(succeeded\) render\(\)/);
+
+  const secretsStateTs = readFileSync(new URL('../src/cloudSecretsState.ts', import.meta.url), 'utf8');
+  assert.doesNotMatch(secretsStateTs, /HUD 对话模型/);
 });

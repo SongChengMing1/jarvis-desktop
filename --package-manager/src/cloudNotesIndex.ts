@@ -78,6 +78,15 @@ export function noteTitleFromName(name: string): string {
   return name.replace(/\.md$/i, '');
 }
 
+export function sanitizeNoteSegment(raw: string): string {
+  return raw
+    .replace(/[\u0000-\u001f\\/:*?"<>|]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^\.+|\.+$/g, '')
+    .trim();
+}
+
 export function parseFrontmatter(raw: string): ParsedFrontmatter {
   const m = raw.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
   if (!m) {

@@ -39,6 +39,21 @@ type CategoryFilter = 'all' | 'favorite' | VaultEntryKind;
 const SPINNER_SVG = `<svg class="cvSpinner" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3.2-6.9"/></svg>`;
 const ADD_ICON_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>`;
 const LOCK_ICON_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="1.5"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>`;
+const SHIELD_LOCK_SVG = `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/><circle cx="12" cy="16" r="1.2" fill="currentColor" stroke="none"/></svg>`;
+const STAR_ICON_SVG = `<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2.5 15.1 8.8 22 9.8 17 14.6 18.2 21.5 12 18.2 5.8 21.5 7 14.6 2 9.8 8.9 8.8 12 2.5"/></svg>`;
+const SPARKLE_ICON_SVG = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/></svg>`;
+const MORE_ICON_SVG = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="5" cy="12" r="1.4" fill="currentColor"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/><circle cx="19" cy="12" r="1.4" fill="currentColor"/></svg>`;
+const EXT_LINK_ICON_SVG = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 5h5v5"/><path d="M10 14 19 5"/><path d="M19 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h4"/></svg>`;
+const EYE_ICON_SVG = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>`;
+const EYE_OFF_ICON_SVG = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.9 4.2A10.6 10.6 0 0 1 12 4c6.4 0 10 8 10 8a18.5 18.5 0 0 1-2.2 3.2"/><path d="M6.6 6.6A18.3 18.3 0 0 0 2 12s3.6 8 10 8a10.4 10.4 0 0 0 5.4-1.6"/><path d="M14.1 14.1a3 3 0 0 1-4.2-4.2"/><path d="m2 2 20 20"/></svg>`;
+const CLOSE_ICON_SVG = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>`;
+
+const KIND_ICON_SVG: Record<VaultEntryKind, string> = {
+  website: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8"/><path d="M3.6 15h16.8"/><path d="M12 3a13 13 0 0 1 0 18"/><path d="M12 3a13 13 0 0 0 0 18"/></svg>`,
+  api_key: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/></svg>`,
+  server: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13" width="18" height="7" rx="1.5"/><circle cx="7" cy="7.5" r="1" fill="currentColor" stroke="none"/><circle cx="7" cy="16.5" r="1" fill="currentColor" stroke="none"/></svg>`,
+  note: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 13h6"/><path d="M9 17h4"/></svg>`,
+};
 
 function setButtonLoading(btn: HTMLButtonElement, loading: boolean, idleLabel: string) {
   btn.disabled = loading;
@@ -76,7 +91,7 @@ function renderColorizedSecret(target: HTMLElement, secret: string) {
 async function copyPlainText(text: string, btn: HTMLButtonElement, baseLabel = '复制') {
   try {
     await navigator.clipboard.writeText(text);
-    btn.textContent = '已复制 ✓';
+    btn.textContent = '已复制';
     btn.classList.add('copied');
     window.setTimeout(() => {
       btn.textContent = baseLabel;
@@ -107,10 +122,14 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
   let summaries: VaultEntrySummary[] = [];
   let activeEntry: VaultEntry | null = null;
   let editingMode = false;
+  let changingPassword = false;
   let editingDraftKind: VaultEntryKind = 'website';
+  let editingDraft: Partial<VaultEntryInput> | null = null;
   let filter: CategoryFilter = 'all';
   let searchQuery = '';
   let busy = false;
+  let entryLoadSeq = 0;
+  let deleteConfirmTimer: number | null = null;
   let genMode: 'random' | 'phrase' = 'random';
   let genOptions: PasswordGenOptions = {
     length: 18,
@@ -132,10 +151,20 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
 
   container.append(airlockView, unlockedView);
 
+  const clearDeleteConfirmTimer = () => {
+    if (deleteConfirmTimer !== null) {
+      window.clearTimeout(deleteConfirmTimer);
+      deleteConfirmTimer = null;
+    }
+  };
+
   const wipeSensitiveDom = () => {
+    clearDeleteConfirmTimer();
     activeEntry = null;
     summaries = [];
     editingMode = false;
+    changingPassword = false;
+    editingDraft = null;
     unlockedView.innerHTML = '';
   };
 
@@ -157,7 +186,7 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'h-btn primary';
-      btn.textContent = '前往云端连接 →';
+      btn.textContent = '前往云端连接';
       btn.addEventListener('click', onNavigateConnect);
       gateCard.append(title, btn);
       airlockView.append(gateCard);
@@ -169,7 +198,7 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
 
     const ring = document.createElement('div');
     ring.className = 'cvLockRing';
-    ring.textContent = '◈';
+    ring.innerHTML = SHIELD_LOCK_SVG;
 
     const title = document.createElement('h3');
     title.textContent = status.initialized ? '解锁密码本' : '创建密码本';
@@ -182,12 +211,14 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
     pw1.className = 'hud-input';
     pw1.type = 'password';
     pw1.placeholder = status.initialized ? '输入主密码…' : '设置主密码（至少 6 位）';
+    pw1.setAttribute('aria-label', status.initialized ? '主密码' : '设置主密码');
     pw1.autocomplete = 'new-password';
 
     const pw2 = document.createElement('input');
     pw2.className = 'hud-input';
     pw2.type = 'password';
     pw2.placeholder = '再次确认主密码';
+    pw2.setAttribute('aria-label', '确认主密码');
     pw2.autocomplete = 'new-password';
     pw2.hidden = status.initialized;
 
@@ -195,7 +226,8 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
     submitBtn.type = 'submit';
     submitBtn.className = 'h-btn primary';
     submitBtn.disabled = busy;
-    submitBtn.textContent = status.initialized ? '解锁' : '创建';
+    const submitIdleLabel = status.initialized ? '解锁' : '创建';
+    submitBtn.textContent = submitIdleLabel;
 
     const errLine = document.createElement('p');
     errLine.className = 'cloudInlineStatus';
@@ -217,23 +249,27 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
       if (!password) {
         errLine.textContent = '请输入主密码';
         errLine.dataset.tone = 'warn';
+        pw1.focus();
         return;
       }
       if (!status.initialized) {
-        if (password.length < 6) {
+        if (Array.from(password).length < 6) {
           errLine.textContent = '主密码至少需要 6 位';
           errLine.dataset.tone = 'warn';
+          pw1.focus();
           return;
         }
         if (password !== pw2.value) {
           errLine.textContent = '两次输入的主密码不一致';
           errLine.dataset.tone = 'err';
+          pw2.focus();
           return;
         }
       }
       busy = true;
       setButtonLoading(submitBtn, true, status.initialized ? '解锁中' : '创建中');
       errLine.textContent = '';
+      let succeeded = false;
       try {
         if (nativeWindows) {
           status = status.initialized
@@ -252,14 +288,18 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
             ? await invoke<VaultEntry>('cloud_vault_get_entry', { entryId: summaries[0].id })
             : previewStore.getEntry(summaries[0].id);
         }
+        succeeded = true;
         onToast?.('密码本已解锁', '云匣');
       } catch (err) {
         errLine.textContent = err instanceof Error ? err.message : String(err);
         errLine.dataset.tone = 'err';
+        setButtonLoading(submitBtn, false, submitIdleLabel);
+        pw1.focus();
+        pw1.select();
       } finally {
         busy = false;
         notifyLockState();
-        render();
+        if (succeeded) render();
       }
     });
 
@@ -270,7 +310,7 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
       links.className = 'cvLockLinks';
       const importBtn = document.createElement('button');
       importBtn.type = 'button';
-      importBtn.textContent = '导入 .jcv 备份';
+      importBtn.textContent = '导入加密备份';
       importBtn.disabled = busy;
       importBtn.addEventListener('click', async () => {
         const pw = pw1.value;
@@ -283,22 +323,31 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
         busy = true;
         setButtonLoading(importBtn, true, '导入中…');
         submitBtn.disabled = true;
+        let succeeded = false;
         try {
           status = await invoke<VaultPublicStatus>('cloud_vault_import_encrypted', { masterPassword: pw });
           pw1.value = '';
           if (status.unlocked) {
             await loadSummaries();
+            if (!activeEntry && summaries.length) {
+              activeEntry = await invoke<VaultEntry>('cloud_vault_get_entry', { entryId: summaries[0].id });
+            }
+            succeeded = true;
             onToast?.('已导入并解锁加密备份', '云匣');
+          } else {
+            setButtonLoading(importBtn, false, '导入加密备份');
+            submitBtn.disabled = false;
           }
         } catch (err) {
           errLine.textContent = String(err);
           errLine.dataset.tone = 'err';
-          setButtonLoading(importBtn, false, '导入 .jcv 备份');
+          setButtonLoading(importBtn, false, '导入加密备份');
           submitBtn.disabled = false;
+          pw1.focus();
         } finally {
           busy = false;
           notifyLockState();
-          render();
+          if (succeeded) render();
         }
       });
       links.append(importBtn);
@@ -327,9 +376,21 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
     search.type = 'search';
     search.value = searchQuery;
     search.placeholder = '搜索密钥…';
+    search.setAttribute('aria-label', '搜索密钥');
     search.addEventListener('input', () => {
       searchQuery = search.value;
       renderCardsOnly(cardsHost);
+    });
+    search.addEventListener('keydown', e => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        if (searchQuery) {
+          e.preventDefault();
+          searchQuery = '';
+          search.value = '';
+          renderCardsOnly(cardsHost);
+        }
+      }
     });
 
     const addBtn = document.createElement('button');
@@ -340,8 +401,11 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
     addBtn.innerHTML = ADD_ICON_SVG;
     addBtn.addEventListener('click', () => {
       editingMode = true;
+      changingPassword = false;
       editingDraftKind = 'website';
+      editingDraft = null;
       activeEntry = null;
+      renderCardsOnly(cardsHost);
       renderDetailOnly(detailCol);
     });
 
@@ -357,23 +421,35 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
 
     const pills = document.createElement('div');
     pills.className = 'cvFilterPills';
-    const cats: [CategoryFilter, string][] = [
-      ['all', `全部 ${summaries.length}`],
-      ['favorite', '★'],
-      ['website', '网站'],
-      ['api_key', 'API'],
-      ['server', '服务器'],
-      ['note', '备忘'],
+    const cats: { val: CategoryFilter; label?: string; svg?: string; ariaLabel?: string }[] = [
+      { val: 'all', label: `全部 ${summaries.length}` },
+      { val: 'favorite', svg: STAR_ICON_SVG, ariaLabel: '仅看收藏' },
+      { val: 'website', label: '网站' },
+      { val: 'api_key', label: 'API' },
+      { val: 'server', label: '服务器' },
+      { val: 'note', label: '备忘' },
     ];
-    for (const [val, label] of cats) {
+    for (const cat of cats) {
       const b = document.createElement('button');
       b.type = 'button';
-      if (val === filter) b.classList.add('active');
-      b.textContent = label;
+      const isActive = cat.val === filter;
+      if (isActive) b.classList.add('active');
+      b.setAttribute('aria-pressed', String(isActive));
+      if (cat.svg) {
+        b.innerHTML = cat.svg;
+        b.title = cat.ariaLabel ?? '收藏';
+        b.setAttribute('aria-label', cat.ariaLabel ?? '仅看收藏');
+      } else {
+        b.textContent = cat.label ?? '';
+      }
       b.addEventListener('click', () => {
-        filter = val;
-        for (const el of pills.querySelectorAll('button')) el.classList.remove('active');
+        filter = cat.val;
+        for (const el of pills.querySelectorAll('button')) {
+          el.classList.remove('active');
+          el.setAttribute('aria-pressed', 'false');
+        }
         b.classList.add('active');
+        b.setAttribute('aria-pressed', 'true');
         renderCardsOnly(cardsHost);
       });
       pills.append(b);
@@ -409,17 +485,31 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
   };
 
   const renderCardsOnly = (cardsHost: HTMLElement) => {
+    const prevScroll = cardsHost.scrollTop;
     cardsHost.innerHTML = '';
     const list = filteredSummaries();
     if (!list.length) {
       const empty = document.createElement('div');
       empty.className = 'cvEmpty';
-      empty.textContent = summaries.length ? '无匹配条目' : '暂无密钥';
+      const msg = document.createElement('span');
+      msg.textContent = summaries.length ? '无匹配条目' : '暂无密钥';
+      empty.append(msg);
+      if (summaries.length && (filter !== 'all' || searchQuery.trim())) {
+        const clearBtn = document.createElement('button');
+        clearBtn.type = 'button';
+        clearBtn.className = 'micro-btn';
+        clearBtn.textContent = '清除筛选';
+        clearBtn.addEventListener('click', () => {
+          filter = 'all';
+          searchQuery = '';
+          renderUnlocked();
+        });
+        empty.append(clearBtn);
+      }
       cardsHost.append(empty);
       return;
     }
     for (const item of list) {
-      const meta = VAULT_KIND_META[item.kind];
       const card = document.createElement('button');
       card.type = 'button';
       card.className = `cvCard kind-${item.kind}`;
@@ -427,32 +517,48 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
 
       const glyph = document.createElement('span');
       glyph.className = 'cvCardIcon';
-      glyph.textContent = meta.icon;
+      glyph.innerHTML = KIND_ICON_SVG[item.kind];
 
       const textWrap = document.createElement('span');
       textWrap.className = 'cvCardText';
       const t = document.createElement('strong');
-      t.textContent = `${item.favorite ? '★ ' : ''}${item.title}`;
+      if (item.favorite) {
+        const star = document.createElement('span');
+        star.className = 'cvFavStar';
+        star.setAttribute('aria-label', '已收藏');
+        star.innerHTML = STAR_ICON_SVG;
+        t.append(star);
+      }
+      t.append(document.createTextNode(item.title));
+      t.title = item.title;
       const sub = document.createElement('small');
       sub.textContent = item.subtitleMasked;
+      sub.title = item.subtitleMasked;
       textWrap.append(t, sub);
 
       card.append(glyph, textWrap);
       card.addEventListener('click', async () => {
         editingMode = false;
+        changingPassword = false;
+        editingDraft = null;
+        const seq = ++entryLoadSeq;
         try {
-          activeEntry = nativeWindows
+          const loaded = nativeWindows
             ? await invoke<VaultEntry>('cloud_vault_get_entry', { entryId: item.id })
             : previewStore.getEntry(item.id);
+          if (seq !== entryLoadSeq) return;
+          activeEntry = loaded;
           renderCardsOnly(cardsHost);
           const detail = unlockedView.querySelector('.cvDetailCol') as HTMLElement | null;
           if (detail) renderDetailOnly(detail);
         } catch (err) {
+          if (seq !== entryLoadSeq) return;
           onToast?.(String(err), '密码本');
         }
       });
       cardsHost.append(card);
     }
+    cardsHost.scrollTop = prevScroll;
   };
 
   const addDetailRow = (
@@ -483,8 +589,12 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
       else valBox.textContent = value;
     };
 
-    if (opts?.secret) renderMasked();
-    else valBox.textContent = value;
+    if (opts?.secret) {
+      renderMasked();
+    } else {
+      valBox.textContent = value;
+      valBox.title = value;
+    }
 
     const btns = document.createElement('div');
     btns.className = 'cvFieldActions';
@@ -493,7 +603,8 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
       const holdBtn = document.createElement('button');
       holdBtn.type = 'button';
       holdBtn.className = 'cfGhostBtn';
-      holdBtn.textContent = '按住窥视';
+      holdBtn.textContent = '按住查看';
+      holdBtn.setAttribute('aria-label', `按住查看${label}`);
       const show = () => renderClear();
       const hide = () => {
         if (!pinnedReveal) renderMasked();
@@ -503,11 +614,21 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
       holdBtn.addEventListener('pointerleave', hide);
       holdBtn.addEventListener('pointercancel', hide);
       holdBtn.addEventListener('blur', hide);
+      holdBtn.addEventListener('keydown', e => {
+        if (e.key === ' ' || e.key === 'Enter') {
+          e.preventDefault();
+          show();
+        }
+      });
+      holdBtn.addEventListener('keyup', e => {
+        if (e.key === ' ' || e.key === 'Enter') hide();
+      });
 
       const pinBtn = document.createElement('button');
       pinBtn.type = 'button';
       pinBtn.className = 'cfGhostBtn';
       pinBtn.textContent = '显示';
+      pinBtn.setAttribute('aria-label', `切换${label}明文显示`);
       pinBtn.setAttribute('aria-pressed', 'false');
       pinBtn.addEventListener('click', () => {
         pinnedReveal = !pinnedReveal;
@@ -522,8 +643,10 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
     if (opts?.openUrl && /^https?:\/\//i.test(value)) {
       const openBtn = document.createElement('button');
       openBtn.type = 'button';
-      openBtn.className = 'cfGhostBtn';
-      openBtn.textContent = '打开 ↗';
+      openBtn.className = 'cfGhostBtn cvInlineIconBtn';
+      openBtn.innerHTML = `<span>打开</span>${EXT_LINK_ICON_SVG}`;
+      openBtn.title = `在浏览器中打开 ${value}`;
+      openBtn.setAttribute('aria-label', `在浏览器中打开 ${label}`);
       openBtn.addEventListener('click', () => {
         if (nativeWindows) void openUrl(value).catch(() => onToast?.('无法打开网址', '密码本'));
         else window.open(value, '_blank', 'noopener,noreferrer');
@@ -536,6 +659,7 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
     cpBtn.className = 'cfGhostBtn';
     const copyLabel = opts?.copyLabel ?? '复制';
     cpBtn.textContent = copyLabel;
+    cpBtn.setAttribute('aria-label', `复制${label}`);
     cpBtn.addEventListener('click', () => void copyPlainText(opts?.copyText ?? value, cpBtn, copyLabel));
     btns.append(cpBtn);
 
@@ -544,6 +668,7 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
   };
 
   const renderDetailOnly = (detailCol: HTMLElement) => {
+    clearDeleteConfirmTimer();
     detailCol.innerHTML = '';
 
     if (status.hasConflict) {
@@ -552,10 +677,10 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
       const tip = document.createElement('span');
       tip.textContent = '云端密码库已在其他设备更新：';
       const pwInput = document.createElement('input');
-      pwInput.className = 'hud-input';
+      pwInput.className = 'hud-input cvConflictPw';
       pwInput.type = 'password';
       pwInput.placeholder = '输入主密码';
-      pwInput.style.width = '140px';
+      pwInput.setAttribute('aria-label', '主密码');
       const mergeBtn = document.createElement('button');
       mergeBtn.type = 'button';
       mergeBtn.className = 'micro-btn accent';
@@ -575,6 +700,10 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
       detailCol.append(conflictBar);
     }
 
+    if (changingPassword) {
+      renderChangePasswordForm(detailCol);
+      return;
+    }
     if (editingMode) {
       renderEditorForm(detailCol, activeEntry);
       return;
@@ -582,7 +711,26 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
     if (!activeEntry) {
       const empty = document.createElement('div');
       empty.className = 'cvEmpty';
-      empty.textContent = summaries.length ? '选择左侧卡片查看' : '暂无密钥，点击左侧 ＋ 存入';
+      const msg = document.createElement('span');
+      msg.textContent = summaries.length ? '选择左侧卡片查看' : '暂无密钥';
+      empty.append(msg);
+      if (!summaries.length) {
+        const cta = document.createElement('button');
+        cta.type = 'button';
+        cta.className = 'h-btn primary';
+        cta.textContent = '存入新密钥';
+        cta.addEventListener('click', () => {
+          editingMode = true;
+          changingPassword = false;
+          editingDraftKind = 'website';
+          editingDraft = null;
+          activeEntry = null;
+          const cards = unlockedView.querySelector<HTMLElement>('.cvCards');
+          if (cards) renderCardsOnly(cards);
+          renderDetailOnly(detailCol);
+        });
+        empty.append(cta);
+      }
       detailCol.append(empty);
       return;
     }
@@ -596,9 +744,16 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
     const titleWrap = document.createElement('div');
     const kindBadge = document.createElement('span');
     kindBadge.className = `badge cvKindBadge kind-${entry.kind}`;
-    kindBadge.textContent = `${meta.icon} ${meta.label}`;
+    kindBadge.innerHTML = `${KIND_ICON_SVG[entry.kind]}<span>${meta.label}</span>`;
     const h = document.createElement('h4');
-    h.textContent = `${entry.favorite ? '★ ' : ''}${entry.title}`;
+    if (entry.favorite) {
+      const star = document.createElement('span');
+      star.className = 'cvFavStar';
+      star.setAttribute('aria-label', '已收藏');
+      star.innerHTML = STAR_ICON_SVG;
+      h.append(star);
+    }
+    h.append(document.createTextNode(entry.title));
     titleWrap.append(kindBadge, h);
 
     const headActs = document.createElement('div');
@@ -610,7 +765,9 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
     editBtn.textContent = '编辑';
     editBtn.addEventListener('click', () => {
       editingMode = true;
+      changingPassword = false;
       editingDraftKind = entry.kind;
+      editingDraft = null;
       renderDetailOnly(detailCol);
     });
 
@@ -618,13 +775,37 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
     delBtn.type = 'button';
     delBtn.className = 'h-btn danger';
     delBtn.textContent = '删除';
-    delBtn.addEventListener('click', () => void handleDelete(entry.id, delBtn));
+    let armedDelete = false;
+    const disarmDelete = () => {
+      armedDelete = false;
+      clearDeleteConfirmTimer();
+      delBtn.textContent = '删除';
+      delBtn.classList.remove('armed');
+    };
+    delBtn.addEventListener('blur', () => {
+      if (armedDelete) disarmDelete();
+    });
+    delBtn.addEventListener('click', () => {
+      if (busy) return;
+      if (!armedDelete) {
+        armedDelete = true;
+        delBtn.textContent = '确认删除';
+        delBtn.classList.add('armed');
+        clearDeleteConfirmTimer();
+        deleteConfirmTimer = window.setTimeout(disarmDelete, 3500);
+        return;
+      }
+      disarmDelete();
+      void handleDelete(entry.id, delBtn);
+    });
 
     const moreMenu = document.createElement('details');
     moreMenu.className = 'cvMore';
     const moreSum = document.createElement('summary');
-    moreSum.className = 'cfGhostBtn';
-    moreSum.textContent = '•••';
+    moreSum.className = 'cfGhostBtn cvMoreBtn';
+    moreSum.title = '更多操作';
+    moreSum.setAttribute('aria-label', '更多操作');
+    moreSum.innerHTML = MORE_ICON_SVG;
     const morePop = document.createElement('div');
     morePop.className = 'cvMorePop';
 
@@ -633,14 +814,15 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
     changePwBtn.textContent = '修改主密码';
     changePwBtn.addEventListener('click', () => {
       moreMenu.open = false;
-      renderChangePasswordForm(detailCol);
+      changingPassword = true;
+      renderDetailOnly(detailCol);
     });
     morePop.append(changePwBtn);
 
     if (nativeWindows) {
       const exportBtn = document.createElement('button');
       exportBtn.type = 'button';
-      exportBtn.textContent = '导出加密备份 (.jcv)';
+      exportBtn.textContent = '导出加密备份';
       exportBtn.addEventListener('click', async () => {
         moreMenu.open = false;
         try {
@@ -708,39 +890,50 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
     head.innerHTML = `<div><h4>修改主密码</h4></div>`;
     const form = document.createElement('form');
     form.className = 'cvEditorForm';
-    const cur = document.createElement('input');
-    cur.className = 'hud-input';
-    cur.type = 'password';
-    cur.placeholder = '当前主密码';
-    const next1 = document.createElement('input');
-    next1.className = 'hud-input';
-    next1.type = 'password';
-    next1.placeholder = '新主密码（至少 6 位）';
-    const next2 = document.createElement('input');
-    next2.className = 'hud-input';
-    next2.type = 'password';
-    next2.placeholder = '确认新主密码';
+    const mkPwField = (label: string, placeholder: string) => {
+      const wrap = document.createElement('label');
+      wrap.className = 'field';
+      const fl = document.createElement('span');
+      fl.className = 'fl';
+      fl.textContent = label;
+      const inp = document.createElement('input');
+      inp.className = 'hud-input';
+      inp.type = 'password';
+      inp.placeholder = placeholder;
+      inp.setAttribute('aria-label', label);
+      wrap.append(fl, inp);
+      return { wrap, inp };
+    };
+    const curF = mkPwField('当前主密码', '输入当前主密码');
+    const next1F = mkPwField('新主密码', '至少 6 位字符');
+    const next2F = mkPwField('确认新主密码', '再次输入新主密码');
     const acts = document.createElement('div');
     acts.className = 'cvEditorActs';
     const cancel = document.createElement('button');
     cancel.type = 'button';
     cancel.className = 'h-btn';
     cancel.textContent = '取消';
-    cancel.addEventListener('click', () => renderDetailOnly(detailCol));
+    cancel.addEventListener('click', () => {
+      if (busy) return;
+      changingPassword = false;
+      renderDetailOnly(detailCol);
+    });
     const save = document.createElement('button');
     save.type = 'submit';
     save.className = 'h-btn primary';
     save.textContent = '确认修改';
     acts.append(cancel, save);
-    form.append(cur, next1, next2, acts);
+    form.append(curF.wrap, next1F.wrap, next2F.wrap, acts);
     form.addEventListener('submit', async e => {
       e.preventDefault();
-      if (next1.value.length < 6) {
+      if (Array.from(next1F.inp.value).length < 6) {
         onToast?.('新主密码至少需要 6 位', '密码本');
+        next1F.inp.focus();
         return;
       }
-      if (next1.value !== next2.value) {
+      if (next1F.inp.value !== next2F.inp.value) {
         onToast?.('两次输入的新主密码不一致', '密码本');
+        next2F.inp.focus();
         return;
       }
       if (busy) return;
@@ -749,10 +942,11 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
       try {
         status = nativeWindows
           ? await invoke<VaultPublicStatus>('cloud_vault_change_master_password', {
-              currentPassword: cur.value,
-              newPassword: next1.value,
+              currentPassword: curF.inp.value,
+              newPassword: next1F.inp.value,
             })
-          : previewStore.changeMasterPassword(cur.value, next1.value);
+          : previewStore.changeMasterPassword(curF.inp.value, next1F.inp.value);
+        changingPassword = false;
         onToast?.('主密码已更新', '密码本');
         renderDetailOnly(detailCol);
       } catch (err) {
@@ -763,6 +957,7 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
       }
     });
     detailCol.append(head, form);
+    curF.inp.focus();
   };
 
   const renderEditorForm = (detailCol: HTMLElement, existing: VaultEntry | null) => {
@@ -775,7 +970,9 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
     backBtn.className = 'h-btn';
     backBtn.textContent = '返回';
     backBtn.addEventListener('click', () => {
+      if (busy) return;
       editingMode = false;
+      editingDraft = null;
       renderDetailOnly(detailCol);
     });
     head.append(h, backBtn);
@@ -785,23 +982,10 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
     form.className = 'cvEditorForm';
     form.autocomplete = 'off';
 
+    const seed = existing ?? editingDraft;
     const kind: VaultEntryKind = existing?.kind ?? editingDraftKind;
     const kindPicker = document.createElement('div');
     kindPicker.className = 'cvKindPicker';
-    if (!existing) {
-      for (const k of ['website', 'api_key', 'server', 'note'] as VaultEntryKind[]) {
-        const meta = VAULT_KIND_META[k];
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = `cvKindTile ${k === kind ? 'active' : ''}`;
-        btn.innerHTML = `<span>${meta.icon}</span><small>${meta.short}</small>`;
-        btn.addEventListener('click', () => {
-          editingDraftKind = k;
-          renderDetailOnly(detailCol);
-        });
-        kindPicker.append(btn);
-      }
-    }
 
     const mkInput = (label: string, val: string, placeholder: string, type = 'text') => {
       const wrap = document.createElement('label');
@@ -819,14 +1003,14 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
       return { wrap, input };
     };
 
-    const titleF = mkInput('名称', existing?.title ?? '', '如 GitHub / DeepSeek / 家庭 NAS');
-    const urlF = mkInput('网址', existing?.url ?? '', 'https://...');
-    const baseUrlF = mkInput('接口地址', existing?.baseUrl ?? '', 'https://api.example.com');
-    const hostF = mkInput('Host / IP', existing?.host ?? '', '192.168.1.10');
-    const portF = mkInput('端口', existing?.port ?? '', '22');
-    const userF = mkInput(kind === 'api_key' ? '账号 / 组织' : '账号', existing?.username ?? '', '');
-    const contactF = mkInput('绑定联系', existing?.contact ?? '', '选填');
-    const tagsF = mkInput('标签（逗号分隔）', existing?.tags.join(', ') ?? '', 'work, ai');
+    const titleF = mkInput('名称', seed?.title ?? '', '如 GitHub / DeepSeek / 家庭 NAS');
+    const urlF = mkInput('网址', seed?.url ?? '', 'https://...');
+    const baseUrlF = mkInput('接口地址', seed?.baseUrl ?? '', 'https://api.example.com');
+    const hostF = mkInput('Host / IP', seed?.host ?? '', '192.168.1.10');
+    const portF = mkInput('端口', seed?.port ?? '', '22');
+    const userF = mkInput(kind === 'api_key' ? '账号 / 组织' : '账号', seed?.username ?? '', '');
+    const contactF = mkInput('绑定联系', seed?.contact ?? '', '选填');
+    const tagsF = mkInput('标签（逗号分隔）', seed?.tags?.join(', ') ?? '', 'work, ai');
 
     const pwWrap = document.createElement('div');
     pwWrap.className = 'field';
@@ -838,12 +1022,14 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
     const pwInput = document.createElement('input');
     pwInput.className = 'hud-input';
     pwInput.type = 'text';
-    pwInput.value = existing?.password ?? '';
+    pwInput.value = seed?.password ?? '';
+    pwInput.setAttribute('aria-label', kind === 'api_key' ? 'API Key' : '密码');
     pwInput.spellcheck = false;
     const genBtn = document.createElement('button');
     genBtn.type = 'button';
-    genBtn.className = 'h-btn';
-    genBtn.textContent = '⚡ 生成';
+    genBtn.className = 'h-btn cvInlineIconBtn';
+    genBtn.innerHTML = `${SPARKLE_ICON_SVG}<span>生成</span>`;
+    genBtn.setAttribute('aria-expanded', 'false');
     pwRow.append(pwInput, genBtn);
     pwWrap.append(pwFl, pwRow);
 
@@ -883,6 +1069,7 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
     };
     genBtn.addEventListener('click', () => {
       genBox.hidden = !genBox.hidden;
+      genBtn.setAttribute('aria-expanded', String(!genBox.hidden));
       if (!genBox.hidden) refreshGen();
     });
 
@@ -894,30 +1081,21 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
     genControls.className = 'cvGenControls';
     const modeRand = document.createElement('button');
     modeRand.type = 'button';
-    modeRand.className = 'micro-btn accent';
+    modeRand.className = genMode === 'random' ? 'micro-btn accent' : 'micro-btn';
     modeRand.textContent = '随机';
+    modeRand.setAttribute('aria-pressed', String(genMode === 'random'));
     const modePhrase = document.createElement('button');
     modePhrase.type = 'button';
-    modePhrase.className = 'micro-btn';
+    modePhrase.className = genMode === 'phrase' ? 'micro-btn accent' : 'micro-btn';
     modePhrase.textContent = '词组';
-    modeRand.addEventListener('click', () => {
-      genMode = 'random';
-      modeRand.classList.add('accent');
-      modePhrase.classList.remove('accent');
-      refreshGen();
-    });
-    modePhrase.addEventListener('click', () => {
-      genMode = 'phrase';
-      modePhrase.classList.add('accent');
-      modeRand.classList.remove('accent');
-      refreshGen();
-    });
+    modePhrase.setAttribute('aria-pressed', String(genMode === 'phrase'));
 
     const lenSlider = document.createElement('input');
     lenSlider.type = 'range';
     lenSlider.min = '12';
     lenSlider.max = '32';
     lenSlider.value = String(genOptions.length);
+    lenSlider.setAttribute('aria-label', '密码长度');
     const lenLabel = document.createElement('span');
     lenLabel.className = 'num';
     lenLabel.textContent = `${genOptions.length} 位`;
@@ -938,6 +1116,29 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
     });
     avoidLabel.append(avoidBox, '避开 0O1lI');
 
+    const syncGenControls = () => {
+      const isRand = genMode === 'random';
+      modeRand.classList.toggle('accent', isRand);
+      modeRand.setAttribute('aria-pressed', String(isRand));
+      modePhrase.classList.toggle('accent', !isRand);
+      modePhrase.setAttribute('aria-pressed', String(!isRand));
+      lenSlider.hidden = !isRand;
+      lenLabel.hidden = !isRand;
+      avoidLabel.hidden = !isRand;
+    };
+    syncGenControls();
+
+    modeRand.addEventListener('click', () => {
+      genMode = 'random';
+      syncGenControls();
+      refreshGen();
+    });
+    modePhrase.addEventListener('click', () => {
+      genMode = 'phrase';
+      syncGenControls();
+      refreshGen();
+    });
+
     const regenBtn = document.createElement('button');
     regenBtn.type = 'button';
     regenBtn.className = 'micro-btn';
@@ -951,25 +1152,32 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
     applyGenBtn.addEventListener('click', () => {
       pwInput.value = generatedCandidate;
       genBox.hidden = true;
+      genBtn.setAttribute('aria-expanded', 'false');
     });
 
     genControls.append(modeRand, modePhrase, lenSlider, lenLabel, avoidLabel, regenBtn, applyGenBtn);
     genBox.append(genPreview, genTrack, genControls);
 
+    const notesWrap = document.createElement('label');
+    notesWrap.className = 'field';
+    const notesFl = document.createElement('span');
+    notesFl.className = 'fl';
+    notesFl.textContent = kind === 'note' ? '私密内容' : '备注';
     const notesArea = document.createElement('textarea');
     notesArea.className = 'hud-input cloudTextarea';
     notesArea.rows = kind === 'note' ? 5 : 2;
-    notesArea.placeholder = kind === 'note' ? '输入私密内容…' : '备注';
-    notesArea.value = existing?.notes ?? '';
+    notesArea.placeholder = kind === 'note' ? '输入私密内容…' : '选填备注信息…';
+    notesArea.value = seed?.notes ?? '';
+    notesWrap.append(notesFl, notesArea);
 
     const favLabel = document.createElement('label');
     favLabel.className = 'cvGenCheck';
     const favBox = document.createElement('input');
     favBox.type = 'checkbox';
-    favBox.checked = existing?.favorite ?? false;
+    favBox.checked = seed?.favorite ?? false;
     favLabel.append(favBox, '置顶收藏');
 
-    const customFields: VaultCustomField[] = existing ? existing.customFields.map(f => ({ ...f })) : [];
+    const customFields: VaultCustomField[] = seed?.customFields ? seed.customFields.map(f => ({ ...f })) : [];
     const moreDetails = document.createElement('details');
     moreDetails.className = 'cvMoreDetails';
     moreDetails.innerHTML = `<summary>更多字段</summary>`;
@@ -983,22 +1191,43 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
         const l = document.createElement('input');
         l.className = 'hud-input';
         l.placeholder = '字段名';
+        l.setAttribute('aria-label', '自定义字段名');
         l.value = cf.label;
         l.addEventListener('input', () => { cf.label = l.value; });
         const v = document.createElement('input');
         v.className = 'hud-input';
         v.placeholder = '字段值';
+        v.setAttribute('aria-label', '自定义字段值');
         v.value = cf.value;
         v.addEventListener('input', () => { cf.value = v.value; });
+        const rowActs = document.createElement('div');
+        rowActs.className = 'cvCustomRowActs';
+        const secToggle = document.createElement('button');
+        secToggle.type = 'button';
+        secToggle.className = 'micro-btn cvCustomIconBtn';
+        const syncSecBtn = () => {
+          secToggle.innerHTML = cf.secret ? EYE_OFF_ICON_SVG : EYE_ICON_SVG;
+          secToggle.title = cf.secret ? '默认遮罩（点击改为明文）' : '明文显示（点击改为遮罩）';
+          secToggle.setAttribute('aria-label', cf.secret ? '已启用遮罩保护' : '明文显示');
+          secToggle.setAttribute('aria-pressed', String(cf.secret));
+        };
+        syncSecBtn();
+        secToggle.addEventListener('click', () => {
+          cf.secret = !cf.secret;
+          syncSecBtn();
+        });
         const rm = document.createElement('button');
         rm.type = 'button';
-        rm.className = 'micro-btn danger';
-        rm.textContent = '×';
+        rm.className = 'micro-btn danger cvCustomIconBtn';
+        rm.innerHTML = CLOSE_ICON_SVG;
+        rm.title = '删除字段';
+        rm.setAttribute('aria-label', '删除字段');
         rm.addEventListener('click', () => {
           customFields.splice(idx, 1);
           renderCustomList();
         });
-        r.append(l, v, rm);
+        rowActs.append(secToggle, rm);
+        r.append(l, v, rowActs);
         customList.append(r);
       });
     };
@@ -1006,15 +1235,45 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
     const addCfBtn = document.createElement('button');
     addCfBtn.type = 'button';
     addCfBtn.className = 'micro-btn';
-    addCfBtn.textContent = '＋ 自定义字段';
+    addCfBtn.textContent = '+ 自定义字段';
     addCfBtn.addEventListener('click', () => {
       customFields.push({ label: '', value: '', secret: true });
       renderCustomList();
     });
     moreDetails.append(tagsF.wrap);
     if (kind === 'website') moreDetails.append(contactF.wrap);
-    if (kind !== 'note') moreDetails.append(notesArea);
+    if (kind !== 'note') moreDetails.append(notesWrap);
     moreDetails.append(customList, addCfBtn);
+
+    if (!existing) {
+      for (const k of ['website', 'api_key', 'server', 'note'] as VaultEntryKind[]) {
+        const meta = VAULT_KIND_META[k];
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `cvKindTile ${k === kind ? 'active' : ''}`;
+        btn.setAttribute('aria-pressed', String(k === kind));
+        btn.innerHTML = `<span>${KIND_ICON_SVG[k]}</span><small>${meta.short}</small>`;
+        btn.addEventListener('click', () => {
+          editingDraft = {
+            title: titleF.input.value,
+            url: urlF.input.value,
+            baseUrl: baseUrlF.input.value,
+            host: hostF.input.value,
+            port: portF.input.value,
+            username: userF.input.value,
+            password: pwInput.value,
+            contact: contactF.input.value,
+            notes: notesArea.value,
+            tags: tagsF.input.value.split(',').map(t => t.trim()).filter(Boolean),
+            favorite: favBox.checked,
+            customFields: customFields.map(f => ({ ...f })),
+          };
+          editingDraftKind = k;
+          renderDetailOnly(detailCol);
+        });
+        kindPicker.append(btn);
+      }
+    }
 
     const acts = document.createElement('div');
     acts.className = 'cvEditorActs';
@@ -1023,7 +1282,9 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
     cancel.className = 'h-btn';
     cancel.textContent = '取消';
     cancel.addEventListener('click', () => {
+      if (busy) return;
       editingMode = false;
+      editingDraft = null;
       renderDetailOnly(detailCol);
     });
     const save = document.createElement('button');
@@ -1037,7 +1298,7 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
     if (kind === 'website') form.append(urlF.wrap, userF.wrap, pwWrap, genBox);
     else if (kind === 'api_key') form.append(baseUrlF.wrap, pwWrap, genBox, userF.wrap);
     else if (kind === 'server') form.append(hostF.wrap, portF.wrap, userF.wrap, pwWrap, genBox);
-    else form.append(notesArea);
+    else form.append(notesWrap);
     form.append(moreDetails, acts);
 
     form.addEventListener('submit', async e => {
@@ -1056,7 +1317,7 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
         notes: notesArea.value,
         tags: tagsF.input.value.split(',').map(t => t.trim()).filter(Boolean),
         favorite: favBox.checked,
-        customFields,
+        customFields: customFields.filter(cf => cf.label.trim() || cf.value.trim()),
       };
       if (!input.title) {
         onToast?.('请填写名称', '密码本');
@@ -1080,6 +1341,7 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
           activeEntry = previewStore.getEntry(res.summary.id);
         }
         editingMode = false;
+        editingDraft = null;
         await loadSummaries();
         onToast?.(`已保存「${input.title}」`, '密码本');
         render();
@@ -1100,11 +1362,22 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
     busy = true;
     if (btn) setButtonLoading(btn, true, '删除中');
     try {
+      const prevIdx = summaries.findIndex(s => s.id === id);
       status = nativeWindows
         ? await invoke<VaultPublicStatus>('cloud_vault_delete_entry', { entryId: id })
         : previewStore.delete(id);
       activeEntry = null;
       await loadSummaries();
+      if (summaries.length) {
+        const nextItem = summaries[Math.min(Math.max(0, prevIdx), summaries.length - 1)];
+        try {
+          activeEntry = nativeWindows
+            ? await invoke<VaultEntry>('cloud_vault_get_entry', { entryId: nextItem.id })
+            : previewStore.getEntry(nextItem.id);
+        } catch {
+          activeEntry = null;
+        }
+      }
       onToast?.('已删除', '密码本');
       render();
     } catch (err) {
@@ -1176,6 +1449,7 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
   };
 
   const refreshStatus = async () => {
+    if (status.unlocked && (editingMode || changingPassword || busy)) return;
     try {
       status = nativeWindows
         ? await invoke<VaultPublicStatus>('cloud_vault_status')
@@ -1195,6 +1469,40 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
     }
   };
 
+  const onDocPointerDown = (e: PointerEvent) => {
+    const target = e.target as Node | null;
+    for (const details of unlockedView.querySelectorAll<HTMLDetailsElement>('details.cvMore[open]')) {
+      if (target && details.contains(target)) continue;
+      details.open = false;
+    }
+  };
+
+  const onContainerKeyDown = (e: KeyboardEvent) => {
+    if (e.key !== 'Escape') return;
+    const openMore = unlockedView.querySelector<HTMLDetailsElement>('details.cvMore[open]');
+    if (openMore) {
+      e.preventDefault();
+      e.stopPropagation();
+      openMore.open = false;
+      return;
+    }
+    if (changingPassword || editingMode) {
+      if (busy) return;
+      e.preventDefault();
+      e.stopPropagation();
+      changingPassword = false;
+      editingMode = false;
+      editingDraft = null;
+      const detail = unlockedView.querySelector<HTMLElement>('.cvDetailCol');
+      const cards = unlockedView.querySelector<HTMLElement>('.cvCards');
+      if (cards) renderCardsOnly(cards);
+      if (detail) renderDetailOnly(detail);
+    }
+  };
+
+  document.addEventListener('pointerdown', onDocPointerDown);
+  container.addEventListener('keydown', onContainerKeyDown);
+
   render();
 
   return {
@@ -1208,6 +1516,8 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
       return status.unlocked;
     },
     dispose() {
+      document.removeEventListener('pointerdown', onDocPointerDown);
+      container.removeEventListener('keydown', onContainerKeyDown);
       wipeSensitiveDom();
     },
   };

@@ -55,10 +55,32 @@ html[data-view="preview"] body {
   background: transparent !important;
 }
 
-button { cursor: pointer; }
-button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+button, label.h-btn, summary { cursor: pointer; }
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+summary:focus-visible,
+a:focus-visible,
+label.h-btn:focus-visible,
+[tabindex]:focus-visible {
   outline: 2px solid var(--ov-accent);
   outline-offset: 2px;
+}
+
+/* Subtle Warm Ivory scrollbars across Workbench & Cloud Vault */
+#wbStage * {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(108, 90, 70, .28) transparent;
+}
+#wbStage *::-webkit-scrollbar { width: 7px; height: 7px; }
+#wbStage *::-webkit-scrollbar-track { background: transparent; }
+#wbStage *::-webkit-scrollbar-thumb {
+  background: rgba(108, 90, 70, .24);
+  border-radius: 999px;
+}
+#wbStage *::-webkit-scrollbar-thumb:hover {
+  background: rgba(108, 90, 70, .42);
 }
 
 /* =========================================================

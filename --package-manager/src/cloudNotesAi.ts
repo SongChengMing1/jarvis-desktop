@@ -64,7 +64,7 @@ export function stripOuterMarkdownFence(raw: string): string {
 
 export function buildNotesAiPrompt(req: NotesAiRequest): string {
   const rules = [
-    '你是 JARVIS 云匣笔记本的 Markdown 知识整理与写作助手，使用简体中文回复。',
+    '你是 Trove（案匣）云匣笔记本的 Markdown 知识整理与写作助手，使用简体中文回复。',
     '格式规范：支持 YAML Frontmatter（如 ---\\ntags: [标签1, 标签2]\\n---）、双链 [[精确笔记名]]、Obsidian Callout（> [!NOTE] / > [!TIP] / > [!WARNING]）、任务清单 - [ ] 与 KaTeX 公式。',
     '知识网络原则：添加标签时优先复用 vaultContext.existingTags 中已有的标签，避免同义词碎片；添加 [[双链]] 时优先链接 vaultContext.noteCatalog 中已存在的笔记标题（精确拼写），仅在确有价值时少量新增。',
     '输出要求：直接输出纯 Markdown 内容，不要在最外层包裹 ```markdown 代码块，不要添加“好的/以下是修改结果”等寒暄。',

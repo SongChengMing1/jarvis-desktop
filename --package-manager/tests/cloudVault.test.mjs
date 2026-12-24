@@ -159,6 +159,18 @@ test('HTML, main.ts, and CSS respect single-workbench rail tab, 3-tab Cloud Vaul
   assert.ok(renderStatusStart >= 0 && renderStatusEnd > renderStatusStart);
   const renderStatusBlock = cloudVaultTs.slice(renderStatusStart, renderStatusEnd);
   assert.doesNotMatch(renderStatusBlock, /advancedCreds\.open\s*=\s*true|oauthDrawer\.hidden\s*=\s*false/);
+  assert.match(cloudVaultTs, /const switched = Boolean\(section\);[\s\S]*?if \(!switched\)/);
+  assert.match(cloudVaultTs, /if \(wasConnected && !status\.connected\)/);
+
+  // Verify Rust lib.rs registers read-only cloud_list_files and retires Cloud Files write commands.
+  const libRs = readFileSync(new URL('../src-tauri/src/lib.rs', import.meta.url), 'utf8');
+  assert.match(libRs, /cloud::drive_ops::cloud_list_files/);
+  assert.match(libRs, /cloud::drive_ops::cloud_notes_list/);
+  assert.match(libRs, /cloud::drive_ops::cloud_vault_status/);
+  assert.doesNotMatch(
+    libRs,
+    /cloud_create_folder|cloud_rename_item|cloud_trash_item|cloud_cancel_transfer|cloud_pick_and_upload_files|cloud_pick_and_upload_folder|cloud_upload_local_paths|cloud_upload_dropped_file|cloud_download_file|cloud_reveal_local_file/,
+  );
 
   const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
   const workbenchCss = readFileSync(new URL('../src/workbench.css', import.meta.url), 'utf8');
