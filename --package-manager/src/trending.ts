@@ -68,6 +68,7 @@ export function setupTrending(
   const settingsDialog = el<HTMLDialogElement>('settingsDialog');
   const period = el<HTMLSelectElement>('trendPeriod');
   const language = el<HTMLSelectElement>('trendLanguage');
+  const searchInput = el<HTMLInputElement>('trendSearch');
   const model = el<HTMLSelectElement>('trendModel');
   const translate = el<HTMLButtonElement>('trendTranslate');
   const message = el('trendMessage');
@@ -95,6 +96,7 @@ export function setupTrending(
   let running = false;
   let translating = false;
   let savingPrefs = false;
+  let searchQuery = '';
   let timer: number;
   if (native) {
     for (const p of Object.keys(periods) as Period[]) {
@@ -153,7 +155,7 @@ export function setupTrending(
     return JSON.stringify([m.id, m.baseUrl, m.protocol, m.model, text]);
   }
 
-  function renderList(id: string, rows: Repo[], empty: string) {
+  function renderList(id: string, rows: Repo[], empty: string, canClearFilter = false) {
     const box = el(id);
     const scroll = box.scrollTop;
     const expanded = id === 'trendList';
@@ -165,6 +167,22 @@ export function setupTrending(
       label.className = 'trendEmpty';
       label.textContent = empty;
       box.append(label);
+      if (expanded && canClearFilter) {
+        const wrap = document.createElement('div');
+        wrap.className = 'newsEmptyActions';
+        const clearBtn = document.createElement('button');
+        clearBtn.type = 'button';
+        clearBtn.className = 'h-btn';
+        clearBtn.textContent = '清除筛选';
+        clearBtn.onclick = () => {
+          language.value = '';
+          searchQuery = '';
+          if (searchInput) searchInput.value = '';
+          render();
+        };
+        wrap.append(clearBtn);
+        box.append(wrap);
+      }
       return;
     }
     for (const repo of rows) {
@@ -236,7 +254,16 @@ export function setupTrending(
 
   function filtered() {
     const rows = snapshots.get(current)?.repos ?? [];
-    return rows.filter(r => !language.value || r.language === language.value);
+    const chosen = selectedModel();
+    const q = searchQuery.trim().toLowerCase();
+    return rows.filter(r => {
+      if (language.value && r.language !== language.value) return false;
+      if (!q) return true;
+      const translated = (chosen && translations.get(key(chosen, r.description))) || '';
+      return r.path.toLowerCase().includes(q)
+        || (r.description || '').toLowerCase().includes(q)
+        || translated.toLowerCase().includes(q);
+    });
   }
 
   const isDialogVisible = (node: (HTMLElement & { open?: boolean }) | null) =>
@@ -274,8 +301,9 @@ export function setupTrending(
       else if (message.textContent === NO_MODEL_HINT) message.textContent = '';
     }
     const empty = busy ? '正在加载 GitHub 趋势…' : error || '暂无仓库';
+    const filterEmpty = !busy && rows.length > 0 && !visible.length && Boolean(language.value || searchQuery.trim());
     renderList('repos', rows.slice(0, 5), empty);
-    if (isExpandedOpen()) renderList('trendList', visible, empty);
+    if (isExpandedOpen()) renderList('trendList', visible, filterEmpty ? '没有匹配的仓库' : empty, filterEmpty);
     el('trendCount').textContent = '榜内 ' + visible.length + ' / ' + rows.length + ' 个仓库';
     translate.disabled = !native || !selectedModel() || translating || !visible.length;
     model.disabled = translating || !native;
@@ -380,6 +408,37 @@ export function setupTrending(
     el('trendList').scrollTop = 0;
     render();
   };
+  if (searchInput) {
+    searchInput.oninput = () => {
+      searchQuery = searchInput.value;
+      if (!translating) message.textContent = '';
+      el('trendList').scrollTop = 0;
+      render();
+    };
+    searchInput.onkeydown = event => {
+      if (event.key === 'Escape' && searchInput.value) {
+        event.preventDefault();
+        event.stopPropagation();
+        searchQuery = '';
+        searchInput.value = '';
+        if (!translating) message.textContent = '';
+        el('trendList').scrollTop = 0;
+        render();
+      }
+    };
+  }
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('keydown', event => {
+      if (event.defaultPrevented || event.isComposing) return;
+      if (!isDialogVisible(dialog) || !searchInput) return;
+      if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'f') {
+        event.preventDefault();
+        event.stopPropagation();
+        searchInput.focus();
+        if (typeof searchInput.select === 'function') searchInput.select();
+      }
+    });
+  }
   model.onchange = () => {
     defaultModelId = model.value;
     if (native) save('trending.model.v1', model.value);

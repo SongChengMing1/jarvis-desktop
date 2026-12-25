@@ -1664,18 +1664,47 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
             acts.append(moveBtn);
           }
 
+          const trashSvg = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>`;
           const delBtn = document.createElement('button');
           delBtn.type = 'button';
           delBtn.className = 'cnRowActBtn danger';
           delBtn.title = '移入回收站';
           delBtn.setAttribute('aria-label', '移入回收站');
           delBtn.disabled = isRowBusy;
-          delBtn.innerHTML =
-            isRowBusy && busyNodeAction === 'trash'
-              ? SPINNER_SVG
-              : `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>`;
+          delBtn.innerHTML = isRowBusy && busyNodeAction === 'trash' ? SPINNER_SVG : trashSvg;
+          let trashArmed = false;
+          let trashArmTimer: number | null = null;
+          const disarmTrash = () => {
+            if (!trashArmed && trashArmTimer === null) return;
+            trashArmed = false;
+            if (trashArmTimer !== null) {
+              window.clearTimeout(trashArmTimer);
+              trashArmTimer = null;
+            }
+            delBtn.classList.remove('is-armed');
+            delBtn.title = '移入回收站';
+            delBtn.setAttribute('aria-label', '移入回收站');
+            delBtn.innerHTML = isRowBusy && busyNodeAction === 'trash' ? SPINNER_SVG : trashSvg;
+          };
+          delBtn.addEventListener('blur', () => {
+            if (trashArmed) disarmTrash();
+          });
           delBtn.addEventListener('click', e => {
             e.stopPropagation();
+            if (busyNodeId) return;
+            if (!trashArmed) {
+              trashArmed = true;
+              delBtn.classList.add('is-armed');
+              delBtn.textContent = '确认';
+              const armedTitle = node.isFolder
+                ? '再次点击确认移入回收站（含子目录与笔记）'
+                : '再次点击确认移入回收站';
+              delBtn.title = armedTitle;
+              delBtn.setAttribute('aria-label', armedTitle);
+              trashArmTimer = window.setTimeout(disarmTrash, 3500);
+              return;
+            }
+            disarmTrash();
             void handleTrash(node);
           });
           acts.append(delBtn);
@@ -2593,10 +2622,12 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
     }
   };
 
-  const applyContentMutation = (nextContent: string, saveNow = false) => {
+  let suppressTextareaInputSync = false;
+
+  const syncAfterContentChange = (saveNow = false) => {
     if (!activeNote) return;
     if (previewTabId === activeNote.id) previewTabId = null;
-    textarea.value = nextContent;
+    const nextContent = textarea.value;
     contentsMap[activeNote.id] = nextContent;
     if (activeNote.syncState === 'synced') activeNote.syncState = 'dirty';
     rebuildIndex();
@@ -2615,6 +2646,52 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
     } else {
       scheduleAutosave();
     }
+  };
+
+  const replaceTextareaRange = (
+    start: number,
+    end: number,
+    replacement: string,
+    selStart: number,
+    selEnd = selStart,
+    saveNow = false,
+  ) => {
+    if (!activeNote) return;
+    const expected = textarea.value.slice(0, start) + replacement + textarea.value.slice(end);
+    textarea.focus();
+    suppressTextareaInputSync = true;
+    try {
+      if (typeof textarea.setSelectionRange === 'function') {
+        textarea.setSelectionRange(start, end);
+        let applied = false;
+        if (typeof document !== 'undefined' && typeof document.execCommand === 'function') {
+          try {
+            applied = Boolean(document.execCommand('insertText', false, replacement));
+          } catch {
+            applied = false;
+          }
+        }
+        if (!applied || textarea.value !== expected) {
+          if (typeof textarea.setRangeText === 'function') {
+            textarea.setRangeText(replacement, start, end, 'end');
+          } else {
+            textarea.value = expected;
+          }
+        }
+        textarea.setSelectionRange(selStart, selEnd);
+      } else {
+        textarea.value = expected;
+      }
+    } finally {
+      suppressTextareaInputSync = false;
+    }
+    syncAfterContentChange(saveNow);
+  };
+
+  const applyContentMutation = (nextContent: string, saveNow = false) => {
+    if (!activeNote) return;
+    textarea.value = nextContent;
+    syncAfterContentChange(saveNow);
   };
 
   const handleSync = async (strategy?: 'overwrite_remote' | 'use_remote' | 'save_copy') => {
@@ -3243,14 +3320,12 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
     const item = acState.items[idx];
     if (!item) return;
     const val = textarea.value;
+    const start = acState.start;
     const end = textarea.selectionStart;
     const skipClose = acState.type === 'link' && val.slice(end, end + 2) === ']]' ? 2 : 0;
-    const next = val.slice(0, acState.start) + item.insert + val.slice(end + skipClose);
-    const caret = acState.start + item.insert.length;
+    const caret = start + item.insert.length;
     hideAutocomplete();
-    applyContentMutation(next, false);
-    textarea.focus();
-    textarea.setSelectionRange(caret, caret);
+    replaceTextareaRange(start, end + skipClose, item.insert, caret, caret, false);
   };
 
   const renderAutocomplete = () => {
@@ -3322,10 +3397,7 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
     const e = textarea.selectionEnd;
     const val = textarea.value;
     const sel = val.slice(s, e) || '文本';
-    const next = val.slice(0, s) + left + sel + right + val.slice(e);
-    applyContentMutation(next, false);
-    textarea.focus();
-    textarea.setSelectionRange(s + left.length, s + left.length + sel.length);
+    replaceTextareaRange(s, e, left + sel + right, s + left.length, s + left.length + sel.length, false);
   };
 
   const scheduleAutosave = () => {
@@ -3351,7 +3423,7 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
   };
 
   textarea.addEventListener('input', () => {
-    if (!activeNote) return;
+    if (suppressTextareaInputSync || !activeNote) return;
     if (previewTabId === activeNote.id) previewTabId = null;
     contentsMap[activeNote.id] = textarea.value;
     if (activeNote.syncState === 'synced') activeNote.syncState = 'dirty';
@@ -3395,21 +3467,25 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
 
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
       e.preventDefault();
+      e.stopPropagation();
       void handleSync();
       return;
     }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') {
       e.preventDefault();
+      e.stopPropagation();
       wrapSelection('**');
       return;
     }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'i') {
       e.preventDefault();
+      e.stopPropagation();
       wrapSelection('*');
       return;
     }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
       e.preventDefault();
+      e.stopPropagation();
       wrapSelection('[', '](https://)');
       return;
     }
@@ -3423,20 +3499,18 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
       if (s === end) {
         if (e.shiftKey) {
           if (val.slice(lineStart, lineStart + 2) === '  ') {
-            applyContentMutation(val.slice(0, lineStart) + val.slice(lineStart + 2), false);
-            textarea.setSelectionRange(Math.max(lineStart, s - 2), Math.max(lineStart, s - 2));
+            const caret = Math.max(lineStart, s - 2);
+            replaceTextareaRange(lineStart, lineStart + 2, '', caret, caret, false);
           }
         } else {
-          applyContentMutation(`${val.slice(0, lineStart)}  ${val.slice(lineStart)}`, false);
-          textarea.setSelectionRange(s + 2, s + 2);
+          replaceTextareaRange(lineStart, lineStart, '  ', s + 2, s + 2, false);
         }
       } else {
         const block = val.slice(lineStart, end);
         const transformed = e.shiftKey
           ? block.replace(/^  /gm, '')
           : block.replace(/^/gm, '  ');
-        applyContentMutation(val.slice(0, lineStart) + transformed + val.slice(end), false);
-        textarea.setSelectionRange(lineStart, lineStart + transformed.length);
+        replaceTextareaRange(lineStart, end, transformed, lineStart, lineStart + transformed.length, false);
       }
       return;
     }
@@ -3454,23 +3528,19 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
       if (m) {
         e.preventDefault();
         if (!m[2].trim()) {
-          applyContentMutation(val.slice(0, lineStart) + val.slice(s), false);
-          textarea.setSelectionRange(lineStart, lineStart);
+          replaceTextareaRange(lineStart, s, '', lineStart, lineStart, false);
         } else {
           const prefix = taskM ? m[1].replace(/\[[xX]\]/, '[ ]') : m[1];
           const ins = `\n${prefix}`;
-          applyContentMutation(val.slice(0, s) + ins + val.slice(s), false);
-          textarea.setSelectionRange(s + ins.length, s + ins.length);
+          replaceTextareaRange(s, s, ins, s + ins.length, s + ins.length, false);
         }
       } else if (olM) {
         e.preventDefault();
         if (!olM[3].trim()) {
-          applyContentMutation(val.slice(0, lineStart) + val.slice(s), false);
-          textarea.setSelectionRange(lineStart, lineStart);
+          replaceTextareaRange(lineStart, s, '', lineStart, lineStart, false);
         } else {
           const ins = `\n${olM[1]}${Number(olM[2]) + 1}. `;
-          applyContentMutation(val.slice(0, s) + ins + val.slice(s), false);
-          textarea.setSelectionRange(s + ins.length, s + ins.length);
+          replaceTextareaRange(s, s, ins, s + ins.length, s + ins.length, false);
         }
       }
     }
@@ -3557,19 +3627,20 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
   /* ---------------- Inline Title / Controls / Drag-Drop / Shortcuts ---------------- */
   let cancelTitleEdit = false;
   const commitTitleRename = () => {
-    if (!activeNote) return;
+    const target = activeNote;
+    if (!target) return;
     if (cancelTitleEdit) {
       cancelTitleEdit = false;
-      titleInput.value = noteTitleFromName(activeNote.name);
+      titleInput.value = noteTitleFromName(target.name);
       return;
     }
-    if (previewTabId === activeNote.id) previewTabId = null;
+    if (previewTabId === target.id) previewTabId = null;
     const val = titleInput.value.trim();
     if (!val) {
-      titleInput.value = noteTitleFromName(activeNote.name);
+      titleInput.value = noteTitleFromName(target.name);
       return;
     }
-    void handleRenameNode(activeNote, val);
+    void handleRenameNode(target, val);
   };
   titleInput.addEventListener('blur', commitTitleRename);
   titleInput.addEventListener('keydown', e => {
@@ -3587,6 +3658,17 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
   searchInput.addEventListener('input', () => {
     searchQuery = searchInput.value;
     renderRail();
+  });
+  searchInput.addEventListener('keydown', e => {
+    if (e.key === 'Escape') {
+      e.stopPropagation();
+      if (searchInput.value) {
+        e.preventDefault();
+        searchQuery = '';
+        searchInput.value = '';
+        renderRail();
+      }
+    }
   });
   newNoteBtn.addEventListener('click', () => {
     promptInline('输入笔记标题', '', '新建', name => void handleCreateNote(name));
@@ -3675,8 +3757,27 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
   });
   syncBtn.addEventListener('click', () => void handleSync());
 
+  const isNotesVisible = (): boolean => {
+    if (container.hidden) return false;
+    let cur: HTMLElement | null = container;
+    while (cur) {
+      if (cur.hidden) return false;
+      cur = cur.parentElement ?? null;
+    }
+    return true;
+  };
+
+  const openNotesSearch = () => {
+    railCollapsed = false;
+    railMode = 'search';
+    persistUi();
+    renderRail();
+    searchInput.focus();
+    if (typeof searchInput.select === 'function') searchInput.select();
+  };
+
   const onKeyDown = (e: KeyboardEvent) => {
-    if (container.hidden) return;
+    if (!isNotesVisible()) return;
     if (e.key === 'Escape' && !uploadPop.hidden) {
       e.preventDefault();
       e.stopPropagation();
@@ -3690,7 +3791,11 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
       sidePrompt.innerHTML = '';
       return;
     }
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'e') {
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'f') {
+      e.preventDefault();
+      e.stopPropagation();
+      openNotesSearch();
+    } else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'e') {
       e.preventDefault();
       setViewMode(viewMode === 'preview' ? 'edit' : 'preview');
     } else if ((e.ctrlKey || e.metaKey) && e.key === '\\') {
@@ -3700,6 +3805,7 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
       renderRail();
     } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
       e.preventDefault();
+      e.stopPropagation();
       void handleSync();
     } else if (e.altKey && e.key === 'ArrowLeft' && histIdx > 0) {
       e.preventDefault();
@@ -3713,7 +3819,18 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
       if (node) void openNote(node, false, '', 'preview');
     }
   };
+  const onWindowKeyDown = (e: KeyboardEvent) => {
+    if (e.defaultPrevented || !isNotesVisible()) return;
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'f') {
+      e.preventDefault();
+      e.stopPropagation();
+      openNotesSearch();
+    }
+  };
   shell.addEventListener('keydown', onKeyDown);
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('keydown', onWindowKeyDown);
+  }
 
   setViewMode(viewMode);
   renderAll();
@@ -3737,6 +3854,9 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
       activeAiStream = null;
       document.removeEventListener('pointerdown', onDocPointerDown);
       shell.removeEventListener('keydown', onKeyDown);
+      if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+        window.removeEventListener('keydown', onWindowKeyDown);
+      }
     },
   };
 }

@@ -1054,3 +1054,164 @@ test('password vault toolbar omits master password change and Settings cloud sec
     globalThis.window = prevWin;
   }
 });
+
+test('Round 2 Cloud Files (.cfCount, Alt+ArrowLeft, Ctrl+F) and Password Vault (Airlock eye toggles, dirty edit guard, Ctrl+F)', async () => {
+  const mock = createMockDom();
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const winListeners = new Map();
+  globalThis.document = mock.document;
+  globalThis.window = {
+    setTimeout,
+    clearTimeout,
+    open() {},
+    addEventListener(type, fn) {
+      const list = winListeners.get(type) ?? [];
+      list.push(fn);
+      winListeners.set(type, list);
+    },
+    removeEventListener(type, fn) {
+      const list = winListeners.get(type);
+      if (!list) return;
+      const idx = list.indexOf(fn);
+      if (idx >= 0) list.splice(idx, 1);
+    },
+  };
+  const dispatchWinKey = ev => {
+    const event = {
+      key: '',
+      ctrlKey: false,
+      metaKey: false,
+      shiftKey: false,
+      altKey: false,
+      defaultPrevented: false,
+      preventDefault() { this.defaultPrevented = true; },
+      stopPropagation() {},
+      ...ev,
+    };
+    for (const fn of [...(winListeners.get('keydown') ?? [])]) fn(event);
+    return event;
+  };
+
+  try {
+    // 1. Cloud Files: .cfCount, Alt+ArrowLeft parent navigation, Ctrl+F search focus
+    const filesContainer = mock.document.createElement('div');
+    const filesCtrl = initCloudFiles({
+      container: filesContainer,
+      nativeWindows: false,
+      isConnected: () => true,
+      onNavigateConnect() {},
+    });
+    filesCtrl.refresh();
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    const countEl = filesContainer.querySelector('.cfCount');
+    assert.ok(countEl);
+    assert.match(countEl.textContent, /^\d+ 项$/);
+
+    const filterInput = filesContainer.querySelector('.cfSearch');
+    assert.ok(filterInput);
+    const fEv = dispatchWinKey({ key: 'f', ctrlKey: true });
+    assert.equal(fEv.defaultPrevented, true);
+    assert.equal(filterInput.focused, true);
+
+    filterInput.value = '设计';
+    filterInput.dispatch('input');
+    assert.match(countEl.textContent, /^\d+ \/ \d+ 项$/);
+    filterInput.value = '';
+    filterInput.dispatch('input');
+
+    // Drill into first folder, then press Alt+ArrowLeft to go back to root.
+    const folderBtn = filesContainer.querySelectorAll('.cfRow').find(r => r.textContent.includes('DIR'));
+    assert.ok(folderBtn);
+    folderBtn.dispatch('click');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.ok(filesContainer.querySelectorAll('.cfCrumbs button').length >= 2);
+
+    const backEv = dispatchWinKey({ key: 'ArrowLeft', altKey: true });
+    assert.equal(backEv.defaultPrevented, true);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.equal(filesContainer.querySelectorAll('.cfCrumbs button').length, 1);
+    filesCtrl.dispose();
+
+    // 2. Password Vault: Airlock eye toggles on pw1/pw2, dirty edit two-step confirm, and Ctrl+F focus
+    const secretsContainer = mock.document.createElement('div');
+    const toasts = [];
+    const storage = memoryStorage();
+    const secretsCtrl = initCloudSecrets({
+      container: secretsContainer,
+      nativeWindows: false,
+      isConnected: () => true,
+      onNavigateConnect() {},
+      onToast(message) { toasts.push(message); },
+      storage,
+    });
+
+    // Uninitialized Airlock has 2 wrapped password inputs with eye toggles.
+    const pwWraps = secretsContainer.querySelectorAll('.cvAirlockPwWrap');
+    assert.equal(pwWraps.length, 2);
+    const pw1 = pwWraps[0].querySelector('input');
+    const pw1Toggle = pwWraps[0].querySelector('button.cloudPwToggle');
+    const pw2 = pwWraps[1].querySelector('input');
+    const pw2Toggle = pwWraps[1].querySelector('button.cloudPwToggle');
+    assert.equal(pw1.type, 'password');
+    pw1Toggle.dispatch('click');
+    assert.equal(pw1.type, 'text');
+    assert.equal(pw1Toggle.getAttribute('aria-pressed'), 'true');
+    pw1Toggle.dispatch('click');
+    assert.equal(pw1.type, 'password');
+
+    pw2Toggle.dispatch('click');
+    assert.equal(pw2.type, 'text');
+
+    // Create vault
+    pw1.value = 'vault-pass-9';
+    pw2.value = 'vault-pass-9';
+    secretsContainer.querySelector('.cvLockForm').dispatch('submit');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.equal(secretsCtrl.isUnlocked(), true);
+
+    // Ctrl+F focuses vault search input
+    const searchInput = secretsContainer.querySelector('.cvSearchRow input');
+    assert.ok(searchInput);
+    searchInput.focused = false;
+    const vfEv = dispatchWinKey({ key: 'f', ctrlKey: true });
+    assert.equal(vfEv.defaultPrevented, true);
+    assert.equal(searchInput.focused, true);
+
+    // Enter create editor, type dirty value -> first cancel/Esc arms instead of silently discarding!
+    const addBtn = secretsContainer.querySelector('.cvSearchRow .cvIconBtn.primary');
+    addBtn.dispatch('click');
+    const titleInput = secretsContainer.querySelector('.cvEditorForm input');
+    assert.ok(titleInput);
+    titleInput.value = '未保存的新密钥';
+    titleInput.dispatch('input');
+
+    const cancelBtn = secretsContainer.querySelectorAll('.cvEditorActs button').find(b => b.textContent === '取消');
+    assert.ok(cancelBtn);
+    cancelBtn.dispatch('click');
+    assert.equal(cancelBtn.classList.contains('is-armed'), true);
+    assert.equal(cancelBtn.textContent, '再点一次放弃');
+    assert.ok(secretsContainer.querySelector('.cvEditorForm')); // still editing!
+    assert.ok(toasts.some(t => t.includes('未保存修改')));
+
+    // Second click on cancel confirms discard and exits editor.
+    cancelBtn.dispatch('click');
+    assert.equal(secretsContainer.querySelector('.cvEditorForm'), null);
+
+    // Also verify Escape two-step guard when dirty.
+    addBtn.dispatch('click');
+    const titleInput2 = secretsContainer.querySelector('.cvEditorForm input');
+    titleInput2.value = '草稿二';
+    titleInput2.dispatch('input');
+    secretsContainer.dispatch('keydown', { key: 'Escape' });
+    assert.ok(secretsContainer.querySelector('.cvEditorForm')); // 1st Esc only arms
+    secretsContainer.dispatch('keydown', { key: 'Escape' });
+    assert.equal(secretsContainer.querySelector('.cvEditorForm'), null); // 2nd Esc discards
+
+    secretsCtrl.dispose();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});

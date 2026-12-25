@@ -37,7 +37,8 @@ function mockNode(tag = 'div') {
     querySelectorAll() { return []; },
     showModal() { this.open = true; },
     close() { this.open = false; },
-    focus() {},
+    focus() { this.focused = true; },
+    select() {},
   });
 }
 
@@ -45,6 +46,8 @@ async function mountNews(t, native, getModels, onInvoke, hostOptions = {}) {
   const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
   const n = Object.fromEntries([...html.matchAll(/id="(\w+)"/g)].map(([, id]) => [id, mockNode()]));
   const storage = new Map();
+  const copied = [];
+  const winListeners = new Map();
   const mocks = {
     document: {
       getElementById: id => n[id],
@@ -60,6 +63,16 @@ async function mountNews(t, native, getModels, onInvoke, hostOptions = {}) {
       clearInterval() {},
       setTimeout: () => 1,
       clearTimeout() {},
+      addEventListener(type, fn) {
+        const list = winListeners.get(type) ?? [];
+        list.push(fn);
+        winListeners.set(type, list);
+      },
+    },
+    navigator: {
+      clipboard: {
+        writeText: text => { copied.push(text); return Promise.resolve(); },
+      },
     },
     localStorage: {
       getItem: k => storage.get(k) ?? null,
@@ -80,7 +93,21 @@ async function mountNews(t, native, getModels, onInvoke, hostOptions = {}) {
   }
   const { setupNews } = await import(`../src/news.ts?t=${Date.now()}-${Math.random()}`);
   const news = setupNews(native, getModels, () => {}, hostOptions);
-  return { n, news };
+  return {
+    n,
+    news,
+    copied,
+    dispatchWinKey(ev) {
+      const event = Object.assign({
+        key: '', ctrlKey: false, metaKey: false, shiftKey: false, altKey: false,
+        isComposing: false, defaultPrevented: false,
+        preventDefault() { this.defaultPrevented = true; },
+        stopPropagation() {},
+      }, ev);
+      for (const fn of winListeners.get('keydown') ?? []) fn(event);
+      return event;
+    },
+  };
 }
 
 test('setupNews: preview distributes enabled builtin sources, models-changed works when hidden=false, and failure shows recovery actions', async t => {
@@ -144,6 +171,80 @@ test('setupNews: preview distributes enabled builtin sources, models-changed wor
   assert.equal(settingsOpened, 1);
   // Settings sourceRows refreshed even though settingsDialog.open === false.
   assert.ok(n.feedSources.children.some(li => li.children[1].textContent === '网络不可用'));
+  news(false);
+});
+
+test('setupNews: source filter, keyword search (Esc, clear CTA, Ctrl+F), and hover copy-link button work cleanly', async t => {
+  const mounted = await mountNews(
+    t,
+    true,
+    () => [],
+    (cmd, args) => {
+      if (cmd === 'fetch_news') {
+        if (args.url === builtins[0].url) {
+          return Promise.resolve([
+            { title: 'AI 编程助手新突破', link: 'https://example.org/ai-code', date: new Date().toISOString() },
+          ]);
+        }
+        if (args.url === builtins[1].url) {
+          return Promise.resolve([
+            { title: 'OpenAI 模型推理优化', link: 'https://example.org/oai-opt', date: new Date().toISOString() },
+          ]);
+        }
+        return Promise.resolve([]);
+      }
+      return Promise.resolve();
+    },
+    { standalone: true },
+  );
+  const { n, news, copied, dispatchWinKey } = mounted;
+  n.newsDialog.hidden = false;
+  news(true);
+  await tick();
+  await tick();
+
+  assert.equal(n.expandedNews.children.length, 2);
+  // News row wraps button + copyBtn in .newsItemRow and copies link.
+  const firstWrap = n.expandedNews.children[0].children[0];
+  assert.equal(firstWrap.className, 'newsItemRow');
+  const copyBtn = firstWrap.children[1];
+  assert.ok(copyBtn.className.includes('newsCopyBtn'));
+  await copyBtn.onclick({ stopPropagation() {} });
+  assert.equal(copied.length, 1);
+  assert.match(copied[0], /^https:\/\/example\.org\//);
+
+  // Source filter narrows to OpenAI only.
+  assert.ok(n.newsSourceFilter.children.length >= 3);
+  n.newsSourceFilter.value = 'OpenAI';
+  n.newsSourceFilter.onchange();
+  assert.equal(n.expandedNews.children.length, 1);
+  assert.equal(n.newsCount.textContent, '1 / 2 条');
+
+  // Keyword search narrows to empty and shows 清除筛选 CTA.
+  n.newsSearch.value = '完全不匹配词';
+  n.newsSearch.oninput();
+  assert.equal(n.expandedNews.children[0].className, 'empty');
+  const clearBtn = n.expandedNews.children[0].children[1].children[0];
+  assert.equal(clearBtn.textContent, '清除筛选');
+  clearBtn.onclick();
+  assert.equal(n.newsSourceFilter.value, '');
+  assert.equal(n.newsSearch.value, '');
+  assert.equal(n.expandedNews.children.length, 2);
+
+  // Esc clears #newsSearch and Ctrl+F focuses #newsSearch when newsDialog is visible.
+  n.newsSearch.value = 'OpenAI';
+  n.newsSearch.oninput();
+  assert.equal(n.expandedNews.children.length, 1);
+  let escPrevented = false;
+  n.newsSearch.onkeydown({ key: 'Escape', preventDefault() { escPrevented = true; }, stopPropagation() {} });
+  assert.equal(escPrevented, true);
+  assert.equal(n.newsSearch.value, '');
+  assert.equal(n.expandedNews.children.length, 2);
+
+  n.newsSearch.focused = false;
+  const fEv = dispatchWinKey({ key: 'f', ctrlKey: true });
+  assert.equal(fEv.defaultPrevented, true);
+  assert.equal(n.newsSearch.focused, true);
   news(false);
 });
 

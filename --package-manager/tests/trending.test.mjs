@@ -39,6 +39,8 @@ function mockNode(tag = 'div') {
     getAttribute(k) { return attrs.get(k) ?? this[k] ?? null; },
     showModal() { this.open = true; },
     close() { this.open = false; },
+    focus() { this.focused = true; },
+    select() {},
   });
 }
 
@@ -48,6 +50,7 @@ async function mountTrending(t, native, getModels, onInvoke, initialPrefs = { tr
   const storage = new Map();
   const copied = [];
   const toasts = [];
+  const winListeners = new Map();
   let prefs = { ...initialPrefs };
   const mocks = {
     document: {
@@ -65,6 +68,11 @@ async function mountTrending(t, native, getModels, onInvoke, initialPrefs = { tr
       setTimeout: () => 1,
       clearTimeout() {},
       open() {},
+      addEventListener(type, fn) {
+        const list = winListeners.get(type) ?? [];
+        list.push(fn);
+        winListeners.set(type, list);
+      },
     },
     localStorage: {
       getItem: k => storage.get(k) ?? null,
@@ -99,7 +107,22 @@ async function mountTrending(t, native, getModels, onInvoke, initialPrefs = { tr
     },
     { standalone: true },
   );
-  return { n, trending, copied, toasts };
+  return {
+    n,
+    trending,
+    copied,
+    toasts,
+    dispatchWinKey(ev) {
+      const event = Object.assign({
+        key: '', ctrlKey: false, metaKey: false, shiftKey: false, altKey: false,
+        isComposing: false, defaultPrevented: false,
+        preventDefault() { this.defaultPrevented = true; },
+        stopPropagation() {},
+      }, ev);
+      for (const fn of winListeners.get('keydown') ?? []) fn(event);
+      return event;
+    },
+  };
 }
 
 test('setupTrending: models-changed works with hidden=false, clears stale hint & default model, maps language colors, spinner & copy URL', async t => {
@@ -168,6 +191,61 @@ test('setupTrending: models-changed works with hidden=false, clears stale hint &
   trending.applyPreferences({ trendingPeriod: 'daily', trendingModelId: '' });
   assert.equal(n.trendModel.value, '');
   assert.equal(n.trendDefaultModel.value, '');
+
+  trending.sync(false);
+});
+
+test('setupTrending: #trendSearch filters repos, clears on Esc, offers 清除筛选 CTA, and focuses on Ctrl+F', async t => {
+  const { n, trending, dispatchWinKey } = await mountTrending(
+    t,
+    true,
+    () => [],
+    cmd => {
+      if (cmd === 'fetch_trending') {
+        return Promise.resolve([
+          { path: 'org/rust-kernel', stars: 5000, gain: 300, language: 'Rust', description: 'Blazing fast runtime' },
+          { path: 'org/vue-studio', stars: 2400, gain: 120, language: 'Vue', description: 'Visual editor toolkit' },
+        ]);
+      }
+      return Promise.resolve();
+    },
+  );
+  n.trendDialog.hidden = false;
+  trending.sync(true);
+  await tick();
+
+  assert.equal(n.trendList.children.length, 2);
+
+  // Filter by description keyword.
+  n.trendSearch.value = 'visual editor';
+  n.trendSearch.oninput();
+  assert.equal(n.trendList.children.length, 1);
+  assert.equal(n.trendCount.textContent, '榜内 1 / 2 个仓库');
+
+  // Empty filter state renders 清除筛选 button.
+  n.trendSearch.value = 'no-such-repo-xyz';
+  n.trendSearch.oninput();
+  assert.equal(n.trendList.children[0].className, 'trendEmpty');
+  const clearBtn = n.trendList.children[1].children[0];
+  assert.equal(clearBtn.textContent, '清除筛选');
+  clearBtn.onclick();
+  assert.equal(n.trendSearch.value, '');
+  assert.equal(n.trendList.children.length, 2);
+
+  // Esc clears #trendSearch and Ctrl+F focuses #trendSearch.
+  n.trendSearch.value = 'rust';
+  n.trendSearch.oninput();
+  assert.equal(n.trendList.children.length, 1);
+  let escPrevented = false;
+  n.trendSearch.onkeydown({ key: 'Escape', preventDefault() { escPrevented = true; }, stopPropagation() {} });
+  assert.equal(escPrevented, true);
+  assert.equal(n.trendSearch.value, '');
+  assert.equal(n.trendList.children.length, 2);
+
+  n.trendSearch.focused = false;
+  const fEv = dispatchWinKey({ key: 'f', ctrlKey: true });
+  assert.equal(fEv.defaultPrevented, true);
+  assert.equal(n.trendSearch.focused, true);
 
   trending.sync(false);
 });

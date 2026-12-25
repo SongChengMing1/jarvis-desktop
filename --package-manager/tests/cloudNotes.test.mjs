@@ -314,3 +314,27 @@ test('Loop 1 polish invariants hold for Cloud Notes and Password Vault', () => {
   const secretsStateTs = readFileSync(new URL('../src/cloudSecretsState.ts', import.meta.url), 'utf8');
   assert.doesNotMatch(secretsStateTs, /HUD 对话模型/);
 });
+
+test('Round 2 Cloud Notes invariants: inline trash arm-to-confirm, undo-preserving editor helper, shortcuts, and rename snapshot', () => {
+  const notesTs = readFileSync(new URL('../src/cloudNotes.ts', import.meta.url), 'utf8');
+  // Two-step arm-to-confirm on trash button with .is-armed and 3500ms disarm + blur disarm
+  assert.match(notesTs, /delBtn\.classList\.add\('is-armed'\)/);
+  assert.match(notesTs, /delBtn\.textContent\s*=\s*'确认'/);
+  assert.match(notesTs, /window\.setTimeout\(disarmTrash,\s*3500\)/);
+  assert.match(notesTs, /delBtn\.addEventListener\('blur'/);
+
+  // Undo-preserving replaceTextareaRange with execCommand('insertText') and setRangeText fallback
+  assert.match(notesTs, /const replaceTextareaRange\s*=/);
+  assert.match(notesTs, /document\.execCommand\('insertText',\s*false,\s*replacement\)/);
+  assert.match(notesTs, /textarea\.setRangeText\(replacement,\s*start,\s*end,\s*'end'\)/);
+  assert.match(notesTs, /suppressTextareaInputSync/);
+
+  // Handled editor shortcuts stopPropagation so Ctrl+K does not bubble to Quick Chat
+  assert.match(notesTs, /e\.key\.toLowerCase\(\)\s*===\s*'k'[\s\S]*?e\.stopPropagation\(\);[\s\S]*?wrapSelection\('\[', '\]\(https:\/\/\)'\)/);
+  assert.match(notesTs, /e\.key\.toLowerCase\(\)\s*===\s*'b'[\s\S]*?e\.stopPropagation\(\);/);
+
+  // searchInput Esc clear + Ctrl+Shift+F search focus + commitTitleRename snapshot
+  assert.match(notesTs, /searchInput\.addEventListener\('keydown'[\s\S]*?e\.key === 'Escape'/);
+  assert.match(notesTs, /e\.shiftKey && e\.key\.toLowerCase\(\) === 'f'[\s\S]*?openNotesSearch\(\)/);
+  assert.match(notesTs, /const commitTitleRename = \(\) => \{\s*const target = activeNote;/);
+});

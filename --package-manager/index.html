@@ -251,7 +251,9 @@
             </button>
             <button id="hideChat" type="button" hidden aria-hidden="true"></button>
           </div>
-          <div id="chatLog" role="log" aria-label="会话消息"></div>
+          <div id="chatLogWrap">
+            <div id="chatLog" role="log" aria-label="会话消息"></div>
+          </div>
           <footer id="wbChatComposerSlot"></footer>
         </aside>
 
@@ -259,6 +261,10 @@
         <dialog class="hudDialog wb-panel" id="newsDialog" data-panel="news" aria-labelledby="newsTitle" hidden>
           <header class="wb-subbar">
             <h2 id="newsTitle" class="sr-only"><span class="beacon" id="newsBeacon"></span>每日新闻</h2>
+            <select id="newsSourceFilter" class="hud-select wb-filter-select" aria-label="按来源筛选">
+              <option value="">全部来源</option>
+            </select>
+            <input id="newsSearch" class="wb-filter-in" type="search" placeholder="筛选资讯…" aria-label="筛选资讯" autocomplete="off">
             <span id="newsCount" class="sub-tag num"></span>
             <span id="expandedStatus" role="status"></span>
             <span id="newsStatus" class="sr-only" role="status"></span>
@@ -291,6 +297,7 @@
               <option value="daily">今日</option><option value="weekly">本周</option><option value="monthly">本月</option>
             </select>
             <select id="trendLanguage" class="hud-select" aria-label="在当前榜单内筛选语言"></select>
+            <input id="trendSearch" class="wb-filter-in" type="search" placeholder="筛选仓库…" aria-label="筛选仓库" autocomplete="off">
             <span id="trendDetail" role="status"></span>
             <span id="trendStatus" class="sr-only" role="status"></span>
             <span class="spacer"></span>
@@ -366,7 +373,7 @@
               </button>
               <button type="button" data-section="desktop" aria-controls="desktopSettings" aria-pressed="false" title="外观与入口">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="18" x2="12" y2="21"/></svg>
-                <span>外观与入口</span>
+                <span>外观入口</span>
               </button>
             </nav>
             <div id="settingsMain">

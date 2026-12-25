@@ -157,6 +157,7 @@ html[data-view="preview"] #workbenchShell.hidden-win {
   transition: background .15s var(--ease), color .15s var(--ease), transform .15s var(--ease);
 }
 .wb-nav-btn:active { transform: scale(.98); }
+.wb-nav-btn span { white-space: nowrap; }
 .wb-nav-btn svg {
   width: 18px; height: 18px; fill: none; stroke: currentColor;
   stroke-width: 1.85; stroke-linecap: round; stroke-linejoin: round;
@@ -249,7 +250,7 @@ dialog.wb-panel[hidden], .wb-panel[hidden] { display: none !important; }
 
 .wb-subbar {
   min-height: 46px;
-  padding: 0 18px !important;
+  padding: 6px 18px !important;
   display: flex; align-items: center; gap: 10px;
   background: var(--ov-base) !important;
   border-bottom: 1px solid var(--ov-line-soft) !important;
@@ -303,7 +304,7 @@ dialog.wb-panel[hidden], .wb-panel[hidden] { display: none !important; }
 }
 #wbChatComposerSlot #cmd {
   min-height: 48px; padding: 6px 8px 6px 14px;
-  display: flex; align-items: center; gap: 8px;
+  display: flex; align-items: flex-end; gap: 8px;
   background: var(--ov-top) !important;
   border: 1px solid var(--ov-line-strong) !important;
   border-radius: 14px !important;
@@ -397,15 +398,17 @@ html[data-view="preview"] #quickChatRoot {
   border-radius: 18px;
   box-shadow: var(--ov-shadow-pop);
   overflow: hidden;
+  transition: border-color .16s var(--ease);
 }
+#dockRoot:focus-within { border-color: var(--ov-accent-line); }
 
 #dockRoot #cmdWrap {
   position: relative !important; inset: auto !important; width: 100% !important;
   transform: none !important; margin: 0 !important;
 }
 #dockRoot #cmd {
-  min-height: 56px; padding: 8px 10px 8px 12px;
-  display: flex; align-items: center; gap: 8px;
+  min-height: 56px; padding: 10px 10px 10px 12px;
+  display: flex; align-items: flex-end; gap: 8px;
   background: transparent !important; border: 0 !important;
   border-radius: 0 !important; box-shadow: none !important; clip-path: none !important;
   cursor: grab;
@@ -413,7 +416,7 @@ html[data-view="preview"] #quickChatRoot {
 #dockRoot #cmd:active { cursor: grabbing; }
 .qc-drag-handle {
   display: inline-flex; align-items: center; justify-content: center;
-  width: 18px; height: 28px; flex: none; border-radius: 6px;
+  width: 18px; height: 28px; margin-bottom: 3px; flex: none; border-radius: 6px;
   color: var(--ov-muted); opacity: .72; cursor: grab;
   transition: opacity .14s var(--ease), background .14s var(--ease);
 }

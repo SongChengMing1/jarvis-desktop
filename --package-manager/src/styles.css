@@ -56,7 +56,7 @@ html[data-theme="ivory"] {
   --ov-line: rgba(108, 90, 70, .20);
   --ov-line-soft: rgba(108, 90, 70, .10);
   --ov-line-strong: rgba(108, 90, 70, .32);
-  --ov-toggle-off: #DED6C9;
+  --ov-toggle-off: #C6BBB0;
   --ov-toggle-knob: #FFFDF9;
   --ov-scroll-thumb: rgba(108, 90, 70, .26);
   --ov-scroll-thumb-hover: rgba(108, 90, 70, .44);
@@ -134,7 +134,7 @@ html[data-theme="sage"] {
   --ov-line: rgba(42, 74, 64, .20);
   --ov-line-soft: rgba(42, 74, 64, .10);
   --ov-line-strong: rgba(42, 74, 64, .32);
-  --ov-toggle-off: #D1DED7;
+  --ov-toggle-off: #B5C7BD;
   --ov-toggle-knob: #FAFDFB;
   --ov-scroll-thumb: rgba(42, 74, 64, .26);
   --ov-scroll-thumb-hover: rgba(42, 74, 64, .44);
@@ -486,6 +486,9 @@ html, body {
 .h-btn.ok-flash {
   border-color: var(--ov-ok) !important; background: var(--ov-ok-soft) !important; color: var(--ov-ok) !important;
 }
+.h-btn.is-armed {
+  border-color: var(--ov-warn); background: var(--ov-warn-soft); color: var(--ov-warn); font-weight: 600;
+}
 .h-btn.danger {
   border-color: var(--ov-danger-line); background: var(--ov-danger-soft); color: var(--ov-danger);
 }
@@ -507,7 +510,7 @@ html, body {
    ========================================================= */
 #cmdWrap { position: relative; width: 100%; z-index: 14; }
 #cmd {
-  min-height: 48px; display: flex; align-items: center; gap: 8px; padding: 6px 10px 6px 14px;
+  min-height: 48px; display: flex; align-items: flex-end; gap: 8px; padding: 6px 10px 6px 14px;
   border-radius: 16px;
   border: 1px solid var(--ov-line); background: var(--ov-top);
   box-shadow: var(--ov-shadow-float);
@@ -518,13 +521,13 @@ html, body {
   border-color: var(--ov-accent-line);
   box-shadow: 0 0 0 3px var(--ov-accent-soft);
 }
-#cmd .core-glyph { flex: none; color: var(--ov-accent); }
+#cmd .core-glyph { flex: none; color: var(--ov-accent); margin-bottom: 7px; }
 #cmd.busy .core-glyph { animation: spin .9s linear infinite; }
 
 #cmdIn {
   flex: 1; min-width: 0;
-  min-height: 24px; max-height: 140px;
-  padding: 4px 0;
+  min-height: 34px; max-height: 140px;
+  padding: 6px 0;
   border: 0; outline: none; background: transparent;
   resize: none; overflow-y: auto;
   font-family: var(--sans);
@@ -720,6 +723,10 @@ html, body {
 }
 .chatHistEmpty { padding: 20px 12px; text-align: center; font: var(--fs-sm) var(--sans); color: var(--ov-muted); }
 
+#chatLogWrap {
+  position: relative; flex: 1; min-height: 0;
+  display: flex; flex-direction: column; overflow: hidden;
+}
 #chatLog {
   flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
   padding: 16px 22px 24px; user-select: text;
@@ -760,12 +767,12 @@ html, body {
 #chatLog .notice .emptyChatActions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 #chatPanel button:disabled, #chatHistory:disabled { opacity: .48; cursor: default; }
 
-/* Floating Scroll-to-Bottom Pill Button inside Chat Panel */
+/* Floating Scroll-to-Bottom Pill Button inside Chat Log Wrap */
 #chatScrollBottom,
 .chat-scroll-bottom {
   position: absolute;
   right: 22px;
-  bottom: 84px;
+  bottom: 14px;
   z-index: 22;
   display: inline-flex;
   align-items: center;
@@ -854,7 +861,7 @@ html, body {
   border-bottom: 1px solid var(--ov-line-soft);
 }
 .codeBlock > div > span, .svgDialog h2 { margin-right: auto; }
-.codeBlock > img, .svgDialog > img { width: 100%; object-fit: contain; background: var(--ov-top); vertical-align: middle; }
+.codeBlock > img, .svgDialog > img { width: 100%; object-fit: contain; background: #FAF8F5; vertical-align: middle; }
 .codeBlock > img { height: 260px; }
 #replyTxt .codeBlock > img { height: 200px; }
 .hudDialog.svgDialog {
@@ -928,12 +935,37 @@ html, body {
 .hudDialog button:is(:disabled, [aria-busy="true"]) { opacity: .52; cursor: default; }
 
 /* ---- Daily News & GitHub Trending ---- */
+.wb-filter-select {
+  width: auto !important; min-width: 104px; max-width: 152px; height: 30px !important;
+  padding: 0 10px !important; border-radius: 10px !important; font-size: var(--fs-xs) !important; flex: none;
+}
+.wb-filter-in {
+  width: 156px; min-width: 108px; height: 30px; padding: 0 10px;
+  border-radius: 10px; border: 1px solid var(--ov-line); background: var(--ov-top);
+  color: var(--ov-ink); font: var(--fs-xs) var(--sans); outline: none; user-select: text; flex: none;
+  transition: border-color .15s var(--ease), box-shadow .15s var(--ease);
+}
+.wb-filter-in::placeholder { color: var(--ov-muted); opacity: 1; }
+.wb-filter-in:focus { border-color: var(--ov-accent); box-shadow: 0 0 0 3px var(--ov-accent-soft); }
+
 #expandedStatus { font: var(--fs-sm) var(--sans); color: var(--ov-muted); }
 #expandedNews {
   flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
   scrollbar-gutter: stable; padding: 6px 20px 14px; list-style: none;
 }
 #expandedNews li { border-bottom: 1px solid var(--ov-line-soft); }
+#expandedNews .newsItemRow {
+  position: relative; display: flex; align-items: center; gap: 6px;
+  border-radius: 12px; transition: background .15s var(--ease);
+}
+#expandedNews .newsItemRow:hover { background: var(--ov-hover); }
+#expandedNews .newsItemRow .newsItem { flex: 1; min-width: 0; }
+#expandedNews .newsItemRow .newsItem:is(:hover, :focus-visible) { background: transparent; }
+#expandedNews .newsCopyBtn {
+  margin-right: 10px; flex: none; opacity: 0; pointer-events: none;
+  transition: opacity .15s var(--ease), border-color .15s var(--ease), background .15s var(--ease), color .15s var(--ease);
+}
+#expandedNews .newsItemRow:is(:hover, :focus-within) .newsCopyBtn { opacity: 1; pointer-events: auto; }
 #expandedNews .newsItem {
   display: block; text-align: left; white-space: normal; width: 100%;
   padding: 14px 12px; border-radius: 12px; background: none; border: 0; cursor: pointer;
@@ -1052,6 +1084,7 @@ html, body {
   width: 18px; height: 18px; fill: none; stroke: currentColor;
   stroke-width: 1.85; stroke-linecap: round; stroke-linejoin: round; flex: none;
 }
+#cloudNav button[data-section] span { white-space: nowrap; }
 #cloudNav button[data-section]:is(:hover, :focus-visible) { background: var(--ov-hover); color: var(--ov-ink); }
 #cloudNav button[data-section][aria-pressed="true"] {
   background: var(--ov-top); color: var(--ov-accent-strong); font-weight: 600;
@@ -1195,6 +1228,7 @@ html, body {
 .cfCrumbs .cfCrumbSep svg { width: 12px; height: 12px; display: block; }
 .cfCrumbs .cfCrumbSpin { display: inline-flex; align-items: center; margin-left: 4px; color: var(--ov-accent); flex: none; }
 .cfBar .cfSearch { width: 184px; flex: none; height: 32px; }
+.cfCount { flex: none; font: var(--fs-xs) var(--mono); color: var(--ov-muted); white-space: nowrap; }
 .cfRefreshBtn { width: 32px; height: 32px; flex: none; }
 .cfRefreshBtn.is-loading svg { animation: spin .85s linear infinite; }
 .cfDriveToolbarBtn { display: inline-flex; align-items: center; gap: 6px; flex: none; }
@@ -1237,7 +1271,7 @@ html, body {
 .cfTypeTag {
   flex: none; width: 38px; height: 22px; border-radius: 7px;
   display: grid; place-items: center;
-  font: 600 10.5px var(--mono);
+  font: 600 clamp(10.5px, calc(10.5px * var(--font-scale, 1)), 12.5px) var(--mono);
   border: 1px solid var(--ov-accent-line);
   background: var(--ov-accent-softer); color: var(--ov-accent-strong);
 }
@@ -1472,7 +1506,8 @@ html[data-theme="ivory"] .cnRowActBtn { color: var(--iv-accent-strong); }
 .cnRowActBtn.danger:hover { color: var(--ov-danger); background: var(--ov-danger-soft); }
 .cnRowActBtn.danger.is-armed,
 .cnRowActBtn.danger.armed {
-  width: auto; padding: 0 6px; font: 600 10.5px/1 var(--sans);
+  width: auto; padding: 0 6px;
+  font: 600 clamp(10.5px, calc(10.5px * var(--font-scale, 1)), 12.5px)/1 var(--sans);
   background: var(--ov-danger); color: var(--ov-on-danger);
 }
 .cnRowActBtn svg { width: 13px; height: 13px; }
@@ -1530,9 +1565,9 @@ html[data-theme="ivory"] .cnRowActBtn { color: var(--iv-accent-strong); }
 .cnTabAdd { margin-bottom: 2px; margin-left: 2px; }
 
 .cnBar {
-  flex: none; height: 40px; padding: 0 8px;
+  flex: none; min-height: 40px; height: auto; padding: 4px 8px;
   display: flex; align-items: center; gap: 4px;
-  border-bottom: 1px solid var(--ov-line-soft); overflow: hidden;
+  border-bottom: 1px solid var(--ov-line-soft);
 }
 .cnCrumbs {
   flex: 1 1 0; display: flex; align-items: center; gap: 5px; min-width: 0; margin-right: 4px;
@@ -1778,6 +1813,10 @@ html[data-theme="ivory"] .cnRowActBtn { color: var(--iv-accent-strong); }
 .cvLockRow { display: flex; gap: 8px; }
 .cvLockRow .hud-input { flex: 1; height: 36px; }
 .cvLockRow .h-btn { height: 36px; }
+.cvAirlockPwWrap { display: flex; align-items: center; gap: 6px; width: 100%; }
+.cvAirlockPwWrap .hud-input { flex: 1; min-width: 0; height: 36px; }
+.cvAirlockPwWrap .icon-btn { flex: none; width: 36px; height: 36px; }
+.cvDirtyWarn { font: var(--fs-xs) var(--sans); color: var(--ov-warn); }
 .cvLockLinks { display: flex; gap: 14px; font: var(--fs-xs) var(--sans); }
 .cvLockLinks button { background: transparent; border: 0; color: var(--ov-accent-strong); cursor: pointer; font: inherit; }
 .cvLockLinks button:hover { text-decoration: underline; }
@@ -1975,6 +2014,7 @@ html[data-theme="ivory"] .cnRowActBtn { color: var(--iv-accent-strong); }
   width: 18px; height: 18px; fill: none; stroke: currentColor;
   stroke-width: 1.85; stroke-linecap: round; stroke-linejoin: round; flex: none;
 }
+#settingsNav button span { white-space: nowrap; }
 #settingsNav button:is(:hover, :focus-visible) { background: var(--ov-hover); color: var(--ov-ink); }
 #settingsNav button[aria-pressed="true"] {
   background: var(--ov-top); color: var(--ov-accent-strong); font-weight: 600;
@@ -2060,16 +2100,18 @@ html[data-theme="ivory"] .cnRowActBtn { color: var(--iv-accent-strong); }
 input.hud-toggle[type="checkbox"] {
   -webkit-appearance: none; appearance: none; position: relative;
   width: 44px; height: 24px; flex: none; margin: 0; border-radius: 999px; border: 0;
-  background: var(--ov-toggle-off); cursor: pointer;
-  transition: background .2s var(--ease);
+  background: var(--ov-toggle-off);
+  box-shadow: inset 0 0 0 1px var(--ov-line-strong);
+  cursor: pointer;
+  transition: background .2s var(--ease), box-shadow .2s var(--ease);
 }
 input.hud-toggle[type="checkbox"]::after {
   content: ""; position: absolute; left: 3px; top: 3px; width: 18px; height: 18px; border-radius: 50%;
   background: var(--ov-toggle-knob); box-shadow: 0 1px 3px rgba(0, 0, 0, .24);
-  transition: transform .2s var(--ease);
+  transition: transform .2s var(--ease), background .2s var(--ease);
 }
-input.hud-toggle[type="checkbox"]:checked { background: var(--ov-accent-btn); }
-input.hud-toggle[type="checkbox"]:checked::after { transform: translate3d(20px, 0, 0); }
+input.hud-toggle[type="checkbox"]:checked { background: var(--ov-accent-btn); box-shadow: none; }
+input.hud-toggle[type="checkbox"]:checked::after { transform: translate3d(20px, 0, 0); background: var(--ov-on-accent); }
 input.hud-toggle[type="checkbox"]:disabled { opacity: .55; cursor: wait; }
 
 /* Rounded Inputs & Selects */
@@ -2205,7 +2247,7 @@ textarea::placeholder { color: var(--ov-muted); opacity: 1; }
   display: inline-flex; align-items: center; gap: 4px; flex: none;
   padding: 1px 6px; border-radius: 999px;
   background: var(--ov-ok-soft); color: var(--ov-ok);
-  font: 600 10.5px/1.3 var(--sans);
+  font: 600 clamp(10.5px, calc(10.5px * var(--font-scale, 1)), 12.5px)/1.3 var(--sans);
 }
 .engine-card .e-active-dot {
   width: 6px; height: 6px; border-radius: 50%; flex: none; background: var(--ov-ok);
@@ -2253,9 +2295,10 @@ textarea::placeholder { color: var(--ov-muted); opacity: 1; }
    RESPONSIVE BREAKPOINTS (Aligned with minWidth: 780)
    ========================================================= */
 @media (max-width: 880px) {
-  .cnRail { width: 180px; }
-  .cnDrawer { width: 220px; }
-  .cnShell:has(.cnDrawer:not([hidden])) .cnRail { display: none; }
+  .cnRail { width: 180px; max-width: 180px; }
+  .cnDrawer { width: 220px; max-width: 220px; }
+  .cnShell:has(.cnDrawer:not([hidden])) .cnRail,
+  .cnShell:has(.cnDrawer:not([hidden])) .cnRail + .cnResizer { display: none; }
   .cvShell { grid-template-columns: 210px minmax(0, 1fr); }
   .theme-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .cloudOauthDrawer, .cloudVaultPwGrid { grid-template-columns: 1fr; }

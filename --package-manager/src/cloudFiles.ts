@@ -361,6 +361,10 @@ export function initCloudFiles(options: CloudFilesOptions): CloudFilesController
   breadcrumbs.className = 'cfCrumbs';
   breadcrumbs.setAttribute('aria-label', '云端文件夹路径');
 
+  const countEl = document.createElement('span');
+  countEl.className = 'cfCount num';
+  countEl.setAttribute('aria-live', 'polite');
+
   const filterInput = document.createElement('input');
   filterInput.className = 'hud-input cfSearch';
   filterInput.type = 'search';
@@ -381,7 +385,7 @@ export function initCloudFiles(options: CloudFilesOptions): CloudFilesController
   openCurrentDriveBtn.setAttribute('aria-label', '在 Google Drive 中打开当前文件夹');
   openCurrentDriveBtn.innerHTML = `${EXTERNAL_LINK_SVG}<span>在 Drive 中打开</span>`;
 
-  bar.append(breadcrumbs, filterInput, refreshBtn, openCurrentDriveBtn);
+  bar.append(breadcrumbs, countEl, filterInput, refreshBtn, openCurrentDriveBtn);
 
   const listWrap = document.createElement('div');
   listWrap.className = 'cfList';
@@ -483,6 +487,14 @@ export function initCloudFiles(options: CloudFilesOptions): CloudFilesController
     const q = searchQuery.trim().toLowerCase();
     const filtered = q ? items.filter(item => item.name.toLowerCase().includes(q)) : items;
     const list = sortDriveItems(filtered, sortField, sortDir);
+
+    if ((loading && !items.length) || loadError) {
+      countEl.textContent = '';
+      countEl.hidden = true;
+    } else {
+      countEl.hidden = false;
+      countEl.textContent = q ? `${list.length} / ${items.length} 项` : `${items.length} 项`;
+    }
 
     listWrap.innerHTML = '';
     if (!list.length) {
@@ -735,8 +747,23 @@ export function initCloudFiles(options: CloudFilesOptions): CloudFilesController
     if (Date.now() - lastLoadedAt < FOCUS_REFRESH_COOLDOWN_MS) return;
     void loadList();
   };
+  const handleShortcutKeyDown = (e: KeyboardEvent) => {
+    if (e.defaultPrevented || !isExplorerVisible()) return;
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') {
+      e.preventDefault();
+      e.stopPropagation();
+      filterInput.focus();
+      if (typeof filterInput.select === 'function') filterInput.select();
+    } else if (e.altKey && !e.ctrlKey && !e.metaKey && e.key === 'ArrowLeft' && !loading && stack.length > 1) {
+      e.preventDefault();
+      e.stopPropagation();
+      navigateToFolder(stack.slice(0, stack.length - 1));
+    }
+  };
+  container.addEventListener('keydown', handleShortcutKeyDown);
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
     window.addEventListener('focus', onWindowFocus);
+    window.addEventListener('keydown', handleShortcutKeyDown);
   }
 
   filterInput.addEventListener('input', () => {
@@ -770,8 +797,10 @@ export function initCloudFiles(options: CloudFilesOptions): CloudFilesController
     },
     dispose() {
       loadSeq++;
+      container.removeEventListener('keydown', handleShortcutKeyDown);
       if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
         window.removeEventListener('focus', onWindowFocus);
+        window.removeEventListener('keydown', handleShortcutKeyDown);
       }
     },
   };

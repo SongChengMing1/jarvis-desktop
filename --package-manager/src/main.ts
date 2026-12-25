@@ -47,6 +47,7 @@ import {
   flashSettingsSync,
   requestCloseSettings,
   requestLeaveSettings,
+  requestSectionChange,
   setupSettings,
   type SettingsSection,
 } from './settings';
@@ -345,6 +346,12 @@ async function bootNativeQuickChat() {
       modelPop.classList.remove('open');
       document.getElementById('dockModelPill')?.setAttribute('aria-expanded', 'false');
       syncHeight();
+      return;
+    }
+    const sendBtn = document.getElementById('sendChat') as HTMLButtonElement | null;
+    if (sendBtn?.dataset.streaming === 'true' || document.getElementById('cmd')?.classList.contains('busy')) {
+      event.preventDefault();
+      sendBtn?.click();
       return;
     }
     if (replyEl?.classList.contains('show')) {
@@ -732,6 +739,10 @@ async function bootNativeMain() {
     section?: SettingsSection,
     cloudSection?: 'files' | 'notes' | 'vault',
   ) => {
+    if (activeTab === 'settings' && tab === 'settings') {
+      if (section) requestSectionChange(section);
+      return;
+    }
     if (activeTab === 'settings' && tab !== 'settings') {
       requestLeaveSettings(() => applyTabSwitch(tab, section, cloudSection));
       return;
@@ -1099,6 +1110,10 @@ async function bootPreviewSimulator() {
     section?: SettingsSection,
     cloudSection?: 'files' | 'notes' | 'vault',
   ) => {
+    if (activeTab === 'settings' && tab === 'settings') {
+      if (section) requestSectionChange(section);
+      return;
+    }
     if (activeTab === 'settings' && tab !== 'settings') {
       requestLeaveSettings(() => applyTabSwitch(tab, section, cloudSection));
       return;
@@ -1183,7 +1198,7 @@ async function bootPreviewSimulator() {
     win.addEventListener('pointerdown', onFocus);
     handle.addEventListener('pointerdown', event => {
       if (event.button !== 0) return;
-      if ((event.target as HTMLElement | null)?.closest('button, input, select')) return;
+      if ((event.target as HTMLElement | null)?.closest('button, input, select, textarea, a, label, [role="button"]')) return;
       if (win === workbenchEl && wbMaximized) return;
       pid = event.pointerId;
       const rect = win.getBoundingClientRect();
@@ -1428,8 +1443,14 @@ async function bootPreviewSimulator() {
 
   window.addEventListener('keydown', event => {
     if (event.isComposing) return;
-    if (((event.altKey && event.code === 'Space') || ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k'))
-      && prefs.quickChatHotkeyEnabled) {
+    const targetEl = event.target as HTMLElement | null;
+    const isAltSpace = event.altKey && event.code === 'Space';
+    const inNotesOrInput = Boolean(
+      targetEl?.closest('#cloudNotesPane')
+      || (targetEl && (targetEl.tagName === 'TEXTAREA' || targetEl.tagName === 'INPUT') && !targetEl.closest('#quickChatRoot')),
+    );
+    const isCtrlK = (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' && !inNotesOrInput;
+    if ((isAltSpace || isCtrlK) && prefs.quickChatHotkeyEnabled) {
       event.preventDefault();
       if (quickChatOpen) closeQuickChat();
       else openQuickChat();
@@ -1437,7 +1458,16 @@ async function bootPreviewSimulator() {
     }
     if (event.key === 'Escape') {
       if (capsuleMenu && !capsuleMenu.hidden || trayMenu && !trayMenu.hidden) { hideMenus(); return; }
-      if (quickChatOpen) { closeQuickChat(); return; }
+      if (quickChatOpen) {
+        const sendBtn = document.getElementById('sendChat') as HTMLButtonElement | null;
+        if (sendBtn?.dataset.streaming === 'true' || document.getElementById('cmd')?.classList.contains('busy')) {
+          event.preventDefault();
+          sendBtn?.click();
+          return;
+        }
+        closeQuickChat();
+        return;
+      }
       if (fullscreen) { fullscreen = false; syncPreviewWindows(); return; }
       if (activeTab === 'settings') requestCloseSettings();
       return;

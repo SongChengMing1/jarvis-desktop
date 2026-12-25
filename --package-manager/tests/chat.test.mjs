@@ -502,8 +502,8 @@ test('user turns have copy & edit-resend actions, empty native chat shows model 
   assert.equal(n.cmdIn.value, '帮我总结这段代码');
   assert.equal(n.cmdIn.focused, true);
 
-  // Scroll-to-bottom button appears when scrolled up and hides on click.
-  const scrollBtn = n.chatPanel.children.find(el => el.id === 'chatScrollBottom');
+  // Scroll-to-bottom button mounts inside #chatLogWrap (or #chatPanel fallback), appears when scrolled up, and hides on click.
+  const scrollBtn = (n.chatLogWrap || n.chatPanel).children.find(el => el.id === 'chatScrollBottom') || n.chatScrollBottom;
   assert.ok(scrollBtn);
   assert.equal(scrollBtn.hidden, true);
   n.chatLog.scrollHeight = 900;
@@ -514,6 +514,49 @@ test('user turns have copy & edit-resend actions, empty native chat shows model 
   scrollBtn.onclick();
   assert.equal(scrollBtn.hidden, true);
   assert.equal(n.chatLog.scrollTop, 900);
+});
+
+test('plain Enter while streaming prevents newline, #sendChat marks dataset.streaming, and preview seeds PREVIEW_AI_MODELS', async t => {
+  const models = [{ id: 'm1', name: 'DeepSeek', model: 'deepseek-flash', baseUrl: 'https://api.deepseek.com' }];
+  const { n, bridge, requests } = await mount(t, true, models, { standaloneHistory: true }, null, { textareaComposer: true });
+
+  let resolveStream;
+  bridge.reply = () => new Promise(resolve => { resolveStream = resolve; });
+  n.cmdIn.value = '开始流式生成';
+  n.sendChat.onclick();
+  await tick();
+
+  assert.equal(n.sendChat.dataset.streaming, 'true');
+  assert.equal(n.sendChat.classList.contains('stop'), true);
+
+  // Plain Enter while streaming calls preventDefault() and does NOT submit again.
+  let prevented = false;
+  n.cmdIn.value = '流式期间输入';
+  n.cmdIn.onkeydown({ key: 'Enter', shiftKey: false, isComposing: false, repeat: false, preventDefault() { prevented = true; } });
+  assert.equal(prevented, true);
+  assert.equal(requests.length, 1);
+
+  resolveStream('完成');
+  await tick();
+  assert.equal(n.sendChat.dataset.streaming, 'false');
+  assert.equal(n.sendChat.classList.contains('stop'), false);
+
+  // Browser preview mode seeds PREVIEW_AI_MODELS and supports in-memory switching while keeping DPAPI form disabled.
+  const preview = await mount(t, false, [], { standaloneHistory: true });
+  assert.equal(preview.chat.getModels().length, 2);
+  assert.match(preview.n.dockModelLabel.textContent, /DeepSeek/);
+  assert.equal(preview.n.dockModelPop.children.length, 2);
+
+  let modelsChangedEvents = 0;
+  preview.n.settingsDialog.addEventListener('models-changed', () => { modelsChangedEvents++; });
+  // Click second preview model in #dockModelPop
+  preview.n.dockModelPop.children[1].onclick();
+  assert.match(preview.n.dockModelLabel.textContent, /GPT-4\.1/);
+  assert.ok(modelsChangedEvents >= 1);
+
+  preview.n.settingsDialog.dispatchEvent(new Event('prepare-settings'));
+  assert.equal(preview.n.aiFields.disabled, true);
+  assert.ok(preview.n.aiEngineCards.children.length >= 2);
 });
 
 test('AI engine cards distinguish active default from editing selection and #toggleAiKey swaps SVG', async t => {

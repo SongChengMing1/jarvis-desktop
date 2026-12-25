@@ -160,6 +160,65 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
   let editingMode = false;
   let editingDraftKind: VaultEntryKind = 'website';
   let editingDraft: Partial<VaultEntryInput> | null = null;
+  let editorDirty = false;
+  let discardArmedKey: string | null = null;
+  let discardArmTimer: number | null = null;
+  let discardArmCleanup: (() => void) | null = null;
+  let activeSearchInput: HTMLInputElement | null = null;
+  let activeCancelBtn: HTMLButtonElement | null = null;
+
+  const clearDiscardArm = () => {
+    if (discardArmTimer !== null) {
+      window.clearTimeout(discardArmTimer);
+      discardArmTimer = null;
+    }
+    discardArmedKey = null;
+    if (discardArmCleanup) {
+      const fn = discardArmCleanup;
+      discardArmCleanup = null;
+      fn();
+    }
+  };
+
+  const confirmDiscardIfDirty = (
+    key: string,
+    btn?: HTMLButtonElement | null,
+    defaultLabel = '',
+  ): boolean => {
+    if (!editingMode || !editorDirty) return true;
+    if (discardArmedKey === key) {
+      clearDiscardArm();
+      return true;
+    }
+    clearDiscardArm();
+    discardArmedKey = key;
+    if (btn) {
+      btn.classList.add('is-armed', 'armed');
+      if (defaultLabel) btn.textContent = '再点一次放弃';
+      const onBlur = () => {
+        if (discardArmedKey === key) clearDiscardArm();
+      };
+      btn.addEventListener('blur', onBlur);
+      discardArmCleanup = () => {
+        btn.removeEventListener('blur', onBlur);
+        btn.classList.remove('is-armed', 'armed');
+        if (defaultLabel) btn.textContent = defaultLabel;
+      };
+    }
+    onToast?.('有未保存修改，再操作一次放弃修改', '密码本');
+    discardArmTimer = window.setTimeout(clearDiscardArm, 3500);
+    return false;
+  };
+
+  const isVaultVisible = (): boolean => {
+    if (!status.unlocked || unlockedView.hidden || container.hidden) return false;
+    let cur: HTMLElement | null = container;
+    while (cur) {
+      if (cur.hidden) return false;
+      cur = cur.parentElement ?? null;
+    }
+    return true;
+  };
   let filter: CategoryFilter = 'all';
   let searchQuery = '';
   let busy = false;
@@ -195,10 +254,14 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
 
   const wipeSensitiveDom = () => {
     clearDeleteConfirmTimer();
+    clearDiscardArm();
+    activeSearchInput = null;
+    activeCancelBtn = null;
     activeEntry = null;
     summaries = [];
     editingMode = false;
     editingDraft = null;
+    editorDirty = false;
     unlockedView.innerHTML = '';
   };
 
@@ -242,12 +305,35 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
     form.className = 'cvLockForm';
     form.autocomplete = 'off';
 
+    const wrapAirlockPassword = (input: HTMLInputElement, label: string) => {
+      const wrap = document.createElement('div');
+      wrap.className = 'cvAirlockPwWrap';
+      const toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'icon-btn bordered lg cloudPwToggle';
+      toggle.setAttribute('aria-pressed', 'false');
+      toggle.title = `显示${label}`;
+      toggle.setAttribute('aria-label', `显示或隐藏${label}`);
+      toggle.innerHTML = EYE_ICON_SVG;
+      toggle.addEventListener('click', () => {
+        const shown = input.type === 'password';
+        input.type = shown ? 'text' : 'password';
+        toggle.classList.toggle('active', shown);
+        toggle.setAttribute('aria-pressed', String(shown));
+        toggle.title = shown ? `隐藏${label}` : `显示${label}`;
+        toggle.innerHTML = shown ? EYE_OFF_ICON_SVG : EYE_ICON_SVG;
+      });
+      wrap.append(input, toggle);
+      return wrap;
+    };
+
     const pw1 = document.createElement('input');
     pw1.className = 'hud-input';
     pw1.type = 'password';
     pw1.placeholder = status.initialized ? '输入主密码…' : '设置主密码（至少 6 位）';
     pw1.setAttribute('aria-label', status.initialized ? '主密码' : '设置主密码');
     pw1.autocomplete = 'new-password';
+    const pw1Wrap = wrapAirlockPassword(pw1, status.initialized ? '主密码' : '新主密码');
 
     const pw2 = document.createElement('input');
     pw2.className = 'hud-input';
@@ -255,7 +341,8 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
     pw2.placeholder = '再次确认主密码';
     pw2.setAttribute('aria-label', '确认主密码');
     pw2.autocomplete = 'new-password';
-    pw2.hidden = status.initialized;
+    const pw2Wrap = wrapAirlockPassword(pw2, '确认主密码');
+    pw2Wrap.hidden = status.initialized;
 
     const submitBtn = document.createElement('button');
     submitBtn.type = 'submit';
@@ -271,10 +358,10 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
     if (status.initialized) {
       const row = document.createElement('div');
       row.className = 'cvLockRow';
-      row.append(pw1, submitBtn);
+      row.append(pw1Wrap, submitBtn);
       form.append(row, errLine);
     } else {
-      form.append(pw1, pw2, submitBtn, errLine);
+      form.append(pw1Wrap, pw2Wrap, submitBtn, errLine);
     }
 
     form.addEventListener('submit', async e => {
@@ -407,6 +494,7 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
     searchRow.className = 'cvSearchRow';
 
     const search = document.createElement('input');
+    activeSearchInput = search;
     search.className = 'hud-input';
     search.type = 'search';
     search.value = searchQuery;
@@ -435,9 +523,12 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
     addBtn.setAttribute('aria-label', '存入新密钥');
     addBtn.innerHTML = ADD_ICON_SVG;
     addBtn.addEventListener('click', () => {
+      if (busy) return;
+      if (!confirmDiscardIfDirty('add', addBtn)) return;
       editingMode = true;
       editingDraftKind = 'website';
       editingDraft = null;
+      editorDirty = false;
       activeEntry = null;
       renderCardsOnly(cardsHost);
       renderDetailOnly(detailCol);
@@ -572,8 +663,11 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
 
       card.append(glyph, textWrap);
       card.addEventListener('click', async () => {
+        if (busy) return;
+        if (!confirmDiscardIfDirty(`card:${item.id}`, card)) return;
         editingMode = false;
         editingDraft = null;
+        editorDirty = false;
         const seq = ++entryLoadSeq;
         try {
           const loaded = nativeWindows
@@ -795,6 +889,8 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
       editingMode = true;
       editingDraftKind = entry.kind;
       editingDraft = null;
+      editorDirty = false;
+      clearDiscardArm();
       renderDetailOnly(detailCol);
     });
 
@@ -903,6 +999,11 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
   };
 
   const renderEditorForm = (detailCol: HTMLElement, existing: VaultEntry | null) => {
+    clearDiscardArm();
+    const markEditorDirty = () => {
+      editorDirty = true;
+      clearDiscardArm();
+    };
     const head = document.createElement('div');
     head.className = 'cvDetailHead';
     const h = document.createElement('h4');
@@ -913,8 +1014,11 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
     backBtn.textContent = '返回';
     backBtn.addEventListener('click', () => {
       if (busy) return;
+      if (!confirmDiscardIfDirty('back', backBtn, '返回')) return;
       editingMode = false;
       editingDraft = null;
+      editorDirty = false;
+      activeCancelBtn = null;
       renderDetailOnly(detailCol);
     });
     head.append(h, backBtn);
@@ -941,6 +1045,7 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
       input.value = val;
       input.placeholder = placeholder;
       input.spellcheck = false;
+      input.addEventListener('input', markEditorDirty);
       wrap.append(fl, input);
       return { wrap, input };
     };
@@ -967,6 +1072,7 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
     pwInput.value = seed?.password ?? '';
     pwInput.setAttribute('aria-label', kind === 'api_key' ? 'API Key' : '密码');
     pwInput.spellcheck = false;
+    pwInput.addEventListener('input', markEditorDirty);
     const genBtn = document.createElement('button');
     genBtn.type = 'button';
     genBtn.className = 'h-btn cvInlineIconBtn';
@@ -977,10 +1083,12 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
 
     const smartApply = (raw: string) => {
       const parsed = parseSmartPaste(raw, kind);
-      if (parsed.title && !titleF.input.value.trim()) titleF.input.value = parsed.title;
-      if (parsed.url && !urlF.input.value.trim()) urlF.input.value = parsed.url;
-      if (parsed.baseUrl && !baseUrlF.input.value.trim()) baseUrlF.input.value = parsed.baseUrl;
-      if (parsed.password) pwInput.value = parsed.password;
+      let changed = false;
+      if (parsed.title && !titleF.input.value.trim()) { titleF.input.value = parsed.title; changed = true; }
+      if (parsed.url && !urlF.input.value.trim()) { urlF.input.value = parsed.url; changed = true; }
+      if (parsed.baseUrl && !baseUrlF.input.value.trim()) { baseUrlF.input.value = parsed.baseUrl; changed = true; }
+      if (parsed.password) { pwInput.value = parsed.password; changed = true; }
+      if (changed) markEditorDirty();
     };
     urlF.input.addEventListener('paste', e => {
       const text = e.clipboardData?.getData('text') ?? '';
@@ -1093,6 +1201,7 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
     applyGenBtn.textContent = '填入';
     applyGenBtn.addEventListener('click', () => {
       pwInput.value = generatedCandidate;
+      markEditorDirty();
       genBox.hidden = true;
       genBtn.setAttribute('aria-expanded', 'false');
     });
@@ -1110,6 +1219,7 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
     notesArea.rows = kind === 'note' ? 5 : 2;
     notesArea.placeholder = kind === 'note' ? '输入私密内容…' : '选填备注信息…';
     notesArea.value = seed?.notes ?? '';
+    notesArea.addEventListener('input', markEditorDirty);
     notesWrap.append(notesFl, notesArea);
 
     const favLabel = document.createElement('label');
@@ -1117,6 +1227,7 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
     const favBox = document.createElement('input');
     favBox.type = 'checkbox';
     favBox.checked = seed?.favorite ?? false;
+    favBox.addEventListener('change', markEditorDirty);
     favLabel.append(favBox, '置顶收藏');
 
     const customFields: VaultCustomField[] = seed?.customFields ? seed.customFields.map(f => ({ ...f })) : [];
@@ -1135,13 +1246,13 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
         l.placeholder = '字段名';
         l.setAttribute('aria-label', '自定义字段名');
         l.value = cf.label;
-        l.addEventListener('input', () => { cf.label = l.value; });
+        l.addEventListener('input', () => { cf.label = l.value; markEditorDirty(); });
         const v = document.createElement('input');
         v.className = 'hud-input';
         v.placeholder = '字段值';
         v.setAttribute('aria-label', '自定义字段值');
         v.value = cf.value;
-        v.addEventListener('input', () => { cf.value = v.value; });
+        v.addEventListener('input', () => { cf.value = v.value; markEditorDirty(); });
         const rowActs = document.createElement('div');
         rowActs.className = 'cvCustomRowActs';
         const secToggle = document.createElement('button');
@@ -1157,6 +1268,7 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
         secToggle.addEventListener('click', () => {
           cf.secret = !cf.secret;
           syncSecBtn();
+          markEditorDirty();
         });
         const rm = document.createElement('button');
         rm.type = 'button';
@@ -1166,6 +1278,7 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
         rm.setAttribute('aria-label', '删除字段');
         rm.addEventListener('click', () => {
           customFields.splice(idx, 1);
+          markEditorDirty();
           renderCustomList();
         });
         rowActs.append(secToggle, rm);
@@ -1180,6 +1293,7 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
     addCfBtn.textContent = '+ 自定义字段';
     addCfBtn.addEventListener('click', () => {
       customFields.push({ label: '', value: '', secret: true });
+      markEditorDirty();
       renderCustomList();
     });
     moreDetails.append(tagsF.wrap);
@@ -1220,13 +1334,17 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
     const acts = document.createElement('div');
     acts.className = 'cvEditorActs';
     const cancel = document.createElement('button');
+    activeCancelBtn = cancel;
     cancel.type = 'button';
     cancel.className = 'h-btn';
     cancel.textContent = '取消';
     cancel.addEventListener('click', () => {
       if (busy) return;
+      if (!confirmDiscardIfDirty('cancel', cancel, '取消')) return;
       editingMode = false;
       editingDraft = null;
+      editorDirty = false;
+      activeCancelBtn = null;
       renderDetailOnly(detailCol);
     });
     const save = document.createElement('button');
@@ -1284,6 +1402,9 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
         }
         editingMode = false;
         editingDraft = null;
+        editorDirty = false;
+        activeCancelBtn = null;
+        clearDiscardArm();
         await loadSummaries();
         notifyLockState();
         onToast?.(`已保存「${input.title}」`, '密码本');
@@ -1423,6 +1544,15 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
   };
 
   const onContainerKeyDown = (e: KeyboardEvent) => {
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') {
+      if (isVaultVisible() && activeSearchInput) {
+        e.preventDefault();
+        e.stopPropagation();
+        activeSearchInput.focus();
+        if (typeof activeSearchInput.select === 'function') activeSearchInput.select();
+      }
+      return;
+    }
     if (e.key !== 'Escape') return;
     const openMore = unlockedView.querySelector<HTMLDetailsElement>('details.cvMore[open]');
     if (openMore) {
@@ -1435,8 +1565,11 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
       if (busy) return;
       e.preventDefault();
       e.stopPropagation();
+      if (!confirmDiscardIfDirty('esc', activeCancelBtn, '取消')) return;
       editingMode = false;
       editingDraft = null;
+      editorDirty = false;
+      activeCancelBtn = null;
       const detail = unlockedView.querySelector<HTMLElement>('.cvDetailCol');
       const cards = unlockedView.querySelector<HTMLElement>('.cvCards');
       if (cards) renderCardsOnly(cards);
@@ -1444,8 +1577,21 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
     }
   };
 
+  const onWindowKeyDown = (e: KeyboardEvent) => {
+    if (e.defaultPrevented || !isVaultVisible()) return;
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f' && activeSearchInput) {
+      e.preventDefault();
+      e.stopPropagation();
+      activeSearchInput.focus();
+      if (typeof activeSearchInput.select === 'function') activeSearchInput.select();
+    }
+  };
+
   document.addEventListener('pointerdown', onDocPointerDown);
   container.addEventListener('keydown', onContainerKeyDown);
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('keydown', onWindowKeyDown);
+  }
 
   render();
   notifyLockState();
@@ -1477,6 +1623,9 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
     dispose() {
       document.removeEventListener('pointerdown', onDocPointerDown);
       container.removeEventListener('keydown', onContainerKeyDown);
+      if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+        window.removeEventListener('keydown', onWindowKeyDown);
+      }
       wipeSensitiveDom();
     },
   };

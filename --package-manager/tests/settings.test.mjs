@@ -192,16 +192,23 @@ test('Trove Warm Ivory single-workbench markup purges removed legacy modules and
   assert.match(html, /<html[^>]+data-font-size="standard"/);
   assert.match(html, /<title>Trove · 案匣<\/title>/);
   assert.match(html, /<textarea[^>]+id="cmdIn"[^>]+rows="1"/);
+  assert.match(html, /id="chatLogWrap"/);
+  assert.match(html, /id="newsSourceFilter"/);
+  assert.match(html, /id="newsSearch"/);
+  assert.match(html, /id="trendSearch"/);
   assert.match(html, /id="appearanceThemes"/);
   assert.match(html, /id="fontSizeBlade"/);
+  assert.match(html, /<span>外观入口<\/span>/);
 
-  // Multi-theme & font-size token blocks exist in styles.css.
+  // Multi-theme & font-size token blocks + WCAG toggle contrast & focus ring exist in CSS.
   for (const theme of ['ivory', 'sage', 'espresso', 'slate']) {
     assert.match(baseCss, new RegExp(`html\\[data-theme="${theme}"\\]`));
   }
   for (const size of ['compact', 'standard', 'comfortable', 'large']) {
     assert.match(baseCss, new RegExp(`html\\[data-font-size="${size}"\\]`));
   }
+  assert.match(baseCss, /input\.hud-toggle\[type="checkbox"\]:checked::after\s*\{[^}]*background:\s*var\(--ov-on-accent\)/);
+  assert.match(workbenchCss, /#dockRoot:focus-within\s*\{[^}]*border-color:\s*var\(--ov-accent-line\)/);
 
   // Single Main Workbench rail + Quick Chat popover + single Side Floating Capsule exist.
   assert.match(html, /id="workbenchShell"/);

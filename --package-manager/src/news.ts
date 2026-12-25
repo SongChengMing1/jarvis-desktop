@@ -24,6 +24,8 @@ const optionsKey = 'news.options.v2';
 const cacheKey = 'news.cache.v1';
 const translationKey = 'news.translations.v1';
 const batchKey = 'news.translationBatch.v2';
+const COPY_URL_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
+const CHECK_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>';
 const preview = [
   '新一代多模态模型发布，支持长上下文推理',
   '开源社区发布本地模型部署工具',
@@ -78,6 +80,8 @@ export function setupNews(
   const expanded = el('expandedNews');
   const refreshExpanded = el<HTMLButtonElement>('refreshExpanded');
   const retry = el<HTMLButtonElement>('retryTranslation');
+  const sourceFilter = el<HTMLSelectElement>('newsSourceFilter');
+  const searchInput = el<HTMLInputElement>('newsSearch');
   const sourceList = el('feedSources');
   const name = el<HTMLInputElement>('feedName');
   const url = el<HTMLInputElement>('feedUrl');
@@ -106,6 +110,8 @@ export function setupNews(
   let next = 0;
   let translating = false;
   let aiError = '';
+  let selectedSource = '';
+  let searchQuery = '';
   const saved = read<TranslationCache | null>(translationKey, null);
   let translationModel = saved?.key;
   let translations = new Map(saved?.entries.filter(([, title]) => /\p{Script=Han}/u.test(title)));
@@ -299,7 +305,25 @@ export function setupNews(
     const emptyText = !sources.length ? '在「设置 → 每日新闻」开启新闻源' : pending ? '正在读取订阅…' :
       allFailed ? '订阅暂不可用，请检查新闻源或网络' : '暂无符合条件的新闻';
     if (isExpandedOpen()) {
-      el('newsCount').textContent = `${items.length} 条`;
+      const sourceNames = [...new Set([...sources.map(s => s.name), ...items.map(item => item.source)].filter(Boolean))];
+      if (selectedSource && !sourceNames.includes(selectedSource)) selectedSource = '';
+      if (sourceFilter) {
+        sourceFilter.replaceChildren(
+          new Option('全部来源', ''),
+          ...sourceNames.map(src => new Option(src, src)),
+        );
+        sourceFilter.value = selectedSource;
+      }
+      const q = searchQuery.trim().toLowerCase();
+      const filteredItems = items.filter(item => {
+        if (selectedSource && item.source !== selectedSource) return false;
+        if (!q) return true;
+        return item.title.toLowerCase().includes(q)
+          || (item.original || '').toLowerCase().includes(q)
+          || item.source.toLowerCase().includes(q);
+      });
+      const isFiltered = Boolean(selectedSource || q);
+      el('newsCount').textContent = isFiltered ? `${filteredItems.length} / ${items.length} 条` : `${items.length} 条`;
       const remaining = untranslatedTitles(stories, cached).length;
       const expandedStatus = el('expandedStatus');
       expandedStatus.title = status.title;
@@ -309,9 +333,11 @@ export function setupNews(
         translating ? `翻译中 · 剩余 ${remaining} 条` :
         aiError ? `待翻译 ${remaining} 条 · ${aiError}` : `待翻译 ${remaining} 条`;
       const offset = expanded.scrollTop;
-      renderList(expanded, items, emptyText, false, {
-        canRetry: native && !pending && allFailed,
-        canManage: !pending && (!sources.length || allFailed),
+      const filterEmpty = isFiltered && items.length > 0 && !filteredItems.length;
+      renderList(expanded, filteredItems, filterEmpty ? '没有匹配的资讯' : emptyText, false, {
+        canRetry: !filterEmpty && native && !pending && allFailed,
+        canManage: !filterEmpty && !pending && (!sources.length || allFailed),
+        canClearFilter: filterEmpty,
       });
       expanded.scrollTop = offset;
     }
@@ -323,19 +349,33 @@ export function setupNews(
     items: Story[],
     emptyText: string,
     rolling: boolean,
-    recovery?: { canRetry: boolean; canManage: boolean },
+    recovery?: { canRetry: boolean; canManage: boolean; canClearFilter?: boolean },
   ) {
     container.replaceChildren();
     container.classList.toggle('rolling', rolling);
     if (!items.length) {
       const empty = document.createElement('li');
       empty.className = 'empty';
-      if (recovery && (recovery.canRetry || recovery.canManage)) {
+      if (recovery && (recovery.canRetry || recovery.canManage || recovery.canClearFilter)) {
         const msg = document.createElement('span');
         msg.className = 'emptyText';
         msg.textContent = emptyText;
         const actions = document.createElement('div');
         actions.className = 'newsEmptyActions';
+        if (recovery.canClearFilter) {
+          const clearBtn = document.createElement('button');
+          clearBtn.type = 'button';
+          clearBtn.className = 'h-btn';
+          clearBtn.textContent = '清除筛选';
+          clearBtn.onclick = () => {
+            selectedSource = '';
+            searchQuery = '';
+            if (sourceFilter) sourceFilter.value = '';
+            if (searchInput) searchInput.value = '';
+            render();
+          };
+          actions.append(clearBtn);
+        }
         if (recovery.canRetry) {
           const retryBtn = document.createElement('button');
           retryBtn.type = 'button';
@@ -387,7 +427,37 @@ export function setupNews(
         if (!native) return toast('浏览器预览使用模拟资讯');
         if (/^https?:\/\//i.test(item.link)) void openUrl(item.link).catch(() => toast('无法打开新闻原文'));
       };
-      row.append(button);
+      if (container === expanded && /^https?:\/\//i.test(item.link)) {
+        const wrap = document.createElement('div');
+        wrap.className = 'newsItemRow';
+        const copyBtn = document.createElement('button');
+        copyBtn.type = 'button';
+        copyBtn.className = 'icon-btn newsCopyBtn';
+        copyBtn.title = '复制新闻链接';
+        copyBtn.setAttribute('aria-label', `复制「${item.title}」链接`);
+        copyBtn.innerHTML = COPY_URL_SVG;
+        copyBtn.onclick = async event => {
+          event.stopPropagation();
+          try {
+            await navigator.clipboard.writeText(item.link);
+            copyBtn.classList.add('ok-flash');
+            copyBtn.innerHTML = CHECK_SVG;
+            copyBtn.title = '已复制新闻链接';
+            toast('已复制新闻链接');
+            window.setTimeout(() => {
+              copyBtn.classList.remove('ok-flash');
+              copyBtn.innerHTML = COPY_URL_SVG;
+              copyBtn.title = '复制新闻链接';
+            }, 1500);
+          } catch {
+            toast('复制失败');
+          }
+        };
+        wrap.append(button, copyBtn);
+        row.append(wrap);
+      } else {
+        row.append(button);
+      }
       container.append(row);
     }
   }
@@ -489,6 +559,42 @@ export function setupNews(
     }
   }
 
+  if (sourceFilter) {
+    sourceFilter.onchange = () => {
+      selectedSource = sourceFilter.value;
+      expanded.scrollTop = 0;
+      render();
+    };
+  }
+  if (searchInput) {
+    searchInput.oninput = () => {
+      searchQuery = searchInput.value;
+      expanded.scrollTop = 0;
+      render();
+    };
+    searchInput.onkeydown = event => {
+      if (event.key === 'Escape' && searchInput.value) {
+        event.preventDefault();
+        event.stopPropagation();
+        searchQuery = '';
+        searchInput.value = '';
+        expanded.scrollTop = 0;
+        render();
+      }
+    };
+  }
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('keydown', event => {
+      if (event.defaultPrevented || event.isComposing) return;
+      if (!isDialogVisible(newsDialog) || !searchInput) return;
+      if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'f') {
+        event.preventDefault();
+        event.stopPropagation();
+        searchInput.focus();
+        if (typeof searchInput.select === 'function') searchInput.select();
+      }
+    });
+  }
   refresh.onclick = refreshExpanded.onclick = () => void update(true);
   el('expandNews').onclick = openView;
   retry.onclick = () => {

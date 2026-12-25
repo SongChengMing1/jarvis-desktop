@@ -1,6 +1,7 @@
 import { copyButton } from './copyButton.ts';
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { openUrl } from '@tauri-apps/plugin-opener';
+import { PREVIEW_AI_MODELS } from './cloudNotesAi.ts';
 import { notifyModelsChanged, openSettings, registerSectionReset, setSectionDirty } from './settings.ts';
 
 type MarkdownModule = typeof import('./markdown.ts');
@@ -304,6 +305,7 @@ export function setupChat(
     defaultAriaLabel: '删除当前对话',
   });
 
+  const logWrap = el('chatLogWrap');
   let scrollBottomBtn = el<HTMLButtonElement>('chatScrollBottom');
   if (!scrollBottomBtn && log) {
     scrollBottomBtn = document.createElement('button');
@@ -314,8 +316,9 @@ export function setupChat(
     scrollBottomBtn.title = '回到底部';
     scrollBottomBtn.setAttribute('aria-label', '回到底部');
     scrollBottomBtn.innerHTML = `${SCROLL_DOWN_SVG}<span>回到底部</span>`;
-    if (panel && typeof panel.appendChild === 'function') {
-      panel.appendChild(scrollBottomBtn);
+    const host = logWrap || panel;
+    if (host && typeof host.appendChild === 'function') {
+      host.appendChild(scrollBottomBtn);
     }
   }
 
@@ -461,7 +464,7 @@ export function setupChat(
     const pill = el<HTMLButtonElement>('dockModelPill');
     const pillLabel = el('dockModelLabel');
     const pop = el('dockModelPop');
-    const label = native ? (saved ? labelFor(saved) : '未配置 AI') : '浏览器预览';
+    const label = saved ? labelFor(saved) : (native ? '未配置 AI' : '浏览器预览');
     if (pillLabel) pillLabel.textContent = label;
     if (pill) {
       pill.disabled = !!active;
@@ -483,7 +486,7 @@ export function setupChat(
       const nm = document.createElement('span');
       nm.textContent = labelFor(config);
       const host = document.createElement('small');
-      try { host.textContent = new URL(config.baseUrl).host; } catch { host.textContent = config.model; }
+      try { host.textContent = native ? new URL(config.baseUrl).host : config.model; } catch { host.textContent = config.model; }
       item.append(nm, host);
       item.onclick = () => {
         pop.classList.remove('open');
@@ -645,7 +648,7 @@ export function setupChat(
     configs = items;
     saved = configs[0] ?? null;
     profileOptions(quickModel);
-    const label = native ? (saved ? labelFor(saved) : '未配置 AI') : '浏览器预览';
+    const label = saved ? labelFor(saved) : (native ? '未配置 AI' : '浏览器预览');
     if (!saved) quickModel.add(new Option(label, ''));
     quickModel.value = saved?.id ?? '';
     quickModel.disabled = !saved || !!active;
@@ -654,7 +657,7 @@ export function setupChat(
     renderEngineCards();
     if (!reply.classList.contains('show')) el('replyModel').textContent = label;
     input.placeholder = native && !saved ? '先设置 AI 服务，再开始对话…' : `对 ${label} 说点什么…`;
-    if (ready && saved && oldAddress !== saved.baseUrl) {
+    if (ready && native && saved && oldAddress !== saved.baseUrl) {
       selectChat(chats.find(c => c.baseUrl === saved.baseUrl), true);
     } else if (ready && !current.turns.length && !active) {
       renderHistory();
@@ -669,6 +672,16 @@ export function setupChat(
   quickModel.onchange = async () => {
     const settings = configs.find(c => c.id === quickModel.value);
     if (!settings || configuring || active) return;
+    if (!native) {
+      updateConfigs([settings, ...configs.filter(c => c.id !== settings.id)]);
+      const pill = el('dockModelPill');
+      if (pill) {
+        pill.classList.add('pulse');
+        window.setTimeout(() => pill.classList.remove('pulse'), 550);
+      }
+      toast(`已切换至 ${labelFor(settings)}`);
+      return;
+    }
     setConfiguring(true);
     quickModel.disabled = true;
     try {
@@ -1135,6 +1148,8 @@ export function setupChat(
     if (historyTrigger) historyTrigger.disabled = !!id;
     remove.disabled = !!id || !current?.turns.length;
     send.textContent = id ? '停止' : '发送';
+    if (send.dataset) send.dataset.streaming = id ? 'true' : 'false';
+    send.classList?.toggle('stop', !!id);
     el('chatStatus').textContent = id ? '正在生成…' : !native ? '仅模拟' : db ? '本地历史' : '仅本次会话';
   }
 
@@ -1331,9 +1346,9 @@ export function setupChat(
   input.onblur = () => el('cmd').classList.remove('focus');
   input.oninput = () => resizeComposer();
   input.onkeydown = e => {
-    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !active && !e.repeat) {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
-      void submit();
+      if (!active && !e.repeat) void submit();
     }
   };
   addEventListener('keydown', e => {
@@ -1409,6 +1424,8 @@ export function setupChat(
         chats = Array.isArray(loaded) ? loaded.filter(c => c && Array.isArray(c.turns)) : [];
         chats.sort((a, b) => b.updated - a.updated);
       } catch { toast('无法读取本地对话记录'); }
+    } else {
+      configs = PREVIEW_AI_MODELS.map(item => ({ ...item }));
     }
     updateConfigs(configs);
     const preferredId = (() => {
