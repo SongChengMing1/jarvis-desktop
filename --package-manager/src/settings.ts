@@ -8,13 +8,17 @@ const SECTION_LABELS: Record<SettingsSection, string> = {
   feeds: '每日新闻',
   trending: 'GitHub 热榜',
   cloud: '云端连接',
-  desktop: '桌面入口',
+  desktop: '外观与入口',
 };
 
 const dirtySections = new Set<SettingsSection>();
 const resetHandlers = new Map<SettingsSection, () => void>();
 let currentSection: SettingsSection = 'models';
-let pendingAction: { kind: 'switch'; target: SettingsSection } | { kind: 'close' } | null = null;
+let pendingAction:
+  | { kind: 'switch'; target: SettingsSection }
+  | { kind: 'close' }
+  | { kind: 'leave'; onLeave: () => void }
+  | null = null;
 let syncBadgeTimer: number | undefined;
 let closeHandler: (() => void) | null = null;
 let openHandler: ((section: SettingsSection) => void) | null = null;
@@ -90,7 +94,10 @@ function hideUnsavedBanner() {
 
 function showUnsavedBanner(
   sections: SettingsSection[],
-  action: { kind: 'switch'; target: SettingsSection } | { kind: 'close' },
+  action:
+    | { kind: 'switch'; target: SettingsSection }
+    | { kind: 'close' }
+    | { kind: 'leave'; onLeave: () => void },
 ) {
   pendingAction = action;
   const banner = document.getElementById('settingsUnsaved');
@@ -102,7 +109,9 @@ function showUnsavedBanner(
   const names = sections.map(section => `「${SECTION_LABELS[section]}」`).join('、');
   text.textContent = action.kind === 'close'
     ? `${names}有未保存的修改。是否放弃修改并关闭设置？`
-    : `${names}有未保存的修改。是否放弃修改并切换到「${SECTION_LABELS[action.target]}」？`;
+    : action.kind === 'leave'
+      ? `${names}有未保存的修改。是否放弃修改并离开设置？`
+      : `${names}有未保存的修改。是否放弃修改并切换到「${SECTION_LABELS[action.target]}」？`;
   banner.hidden = false;
   const keep = document.getElementById('settingsKeepEditing') as HTMLButtonElement | null;
   keep?.focus();
@@ -145,6 +154,10 @@ function discardPending() {
     dirtySections.delete(section);
   }
   updateNavBadges();
+  if (action.kind === 'leave') {
+    action.onLeave();
+    return;
+  }
   performClose(getDialog());
 }
 
@@ -154,7 +167,7 @@ export function setSectionDirty(section: SettingsSection, dirty: boolean) {
   updateNavBadges();
   if (!dirty && pendingAction) {
     if (pendingAction.kind === 'switch' && !dirtySections.has(currentSection)) hideUnsavedBanner();
-    else if (pendingAction.kind === 'close' && dirtySections.size === 0) hideUnsavedBanner();
+    else if ((pendingAction.kind === 'close' || pendingAction.kind === 'leave') && dirtySections.size === 0) hideUnsavedBanner();
   }
 }
 
@@ -188,6 +201,15 @@ export function requestCloseSettings() {
   }
   hideUnsavedBanner();
   performClose(dialog);
+}
+
+export function requestLeaveSettings(onLeave: () => void) {
+  if (dirtySections.size > 0) {
+    showUnsavedBanner([...dirtySections], { kind: 'leave', onLeave });
+    return;
+  }
+  hideUnsavedBanner();
+  onLeave();
 }
 
 export function openSettings(section: SettingsSection = 'models') {

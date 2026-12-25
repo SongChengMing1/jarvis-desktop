@@ -26,6 +26,19 @@ hljs.registerAliases(['shell', 'zsh'], { languageName: 'bash' });
 
 export { copyButton };
 
+export function safeExternalHref(raw: string | undefined | null): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    return parsed.href;
+  } catch {
+    return null;
+  }
+}
+
 function codeBlock(source: string, hint: string, complete: boolean) {
   const block = document.createElement('section');
   block.className = 'codeBlock';
@@ -111,7 +124,33 @@ function appendTokens(parent: HTMLElement, tokens: Token[], complete: boolean) {
         break;
       }
       case 'checkbox': parent.append(token.checked ? '☑ ' : '☐ '); break;
-      case 'link':
+      case 'link': {
+        const safeHref = safeExternalHref(token.href);
+        if (safeHref) {
+          const anchor = document.createElement('a');
+          anchor.className = 'md-link';
+          anchor.href = safeHref;
+          anchor.target = '_blank';
+          anchor.rel = 'noopener noreferrer';
+          anchor.setAttribute('href', safeHref);
+          anchor.setAttribute('target', '_blank');
+          anchor.setAttribute('rel', 'noopener noreferrer');
+          anchor.dataset.href = safeHref;
+          anchor.title = safeHref;
+          if ('tokens' in token && Array.isArray(token.tokens) && token.tokens.length) {
+            appendTokens(anchor, token.tokens, complete);
+          } else {
+            anchor.textContent = token.text || safeHref;
+          }
+          parent.append(anchor);
+        } else {
+          const link = document.createElement('span');
+          link.className = 'reference';
+          link.textContent = token.text === token.href ? (token.href || '') : `${token.text} (${token.href})`;
+          parent.append(link);
+        }
+        break;
+      }
       case 'image': {
         const link = document.createElement('span');
         link.className = 'reference';

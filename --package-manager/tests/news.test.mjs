@@ -1,6 +1,151 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { setImmediate as tick } from 'node:timers/promises';
 import { builtins, collect, feedAddress, migrateSources, nextRefreshAt, parseTranslations, translatedStories, translationBatches, untranslatedTitles, uniqueStories } from '../src/newsData.ts';
+
+function mockNode(tag = 'div') {
+  const classes = new Set();
+  const attrs = new Map();
+  return Object.assign(new EventTarget(), {
+    tagName: String(tag).toUpperCase(),
+    children: [],
+    dataset: {},
+    value: '',
+    checked: false,
+    disabled: false,
+    open: false,
+    hidden: false,
+    scrollTop: 0,
+    scrollHeight: 0,
+    classList: {
+      add: (...names) => names.forEach(name => classes.add(name)),
+      remove: (...names) => names.forEach(name => classes.delete(name)),
+      contains: name => classes.has(name),
+      toggle(name, on) {
+        const next = on === undefined ? !classes.has(name) : Boolean(on);
+        if (next) classes.add(name);
+        else classes.delete(name);
+        return next;
+      },
+    },
+    add(item) { this.children.push(item); },
+    append(...items) { this.children.push(...items); },
+    replaceChildren(...items) { this.children = items; },
+    setAttribute(k, v) { attrs.set(k, String(v)); this[k] = String(v); },
+    getAttribute(k) { return attrs.get(k) ?? this[k] ?? null; },
+    querySelectorAll() { return []; },
+    showModal() { this.open = true; },
+    close() { this.open = false; },
+    focus() {},
+  });
+}
+
+async function mountNews(t, native, getModels, onInvoke, hostOptions = {}) {
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const n = Object.fromEntries([...html.matchAll(/id="(\w+)"/g)].map(([, id]) => [id, mockNode()]));
+  const storage = new Map();
+  const mocks = {
+    document: {
+      getElementById: id => n[id],
+      createElement: tag => mockNode(tag),
+      querySelectorAll: () => [],
+    },
+    window: {
+      __TAURI_INTERNALS__: {
+        transformCallback: () => 1,
+        invoke: (cmd, args) => onInvoke ? onInvoke(cmd, args) : Promise.resolve([]),
+      },
+      setInterval: () => 1,
+      clearInterval() {},
+      setTimeout: () => 1,
+      clearTimeout() {},
+    },
+    localStorage: {
+      getItem: k => storage.get(k) ?? null,
+      setItem: (k, v) => storage.set(k, String(v)),
+      removeItem: k => storage.delete(k),
+    },
+    Option: class {
+      constructor(text, value) { this.text = text; this.value = value; }
+    },
+  };
+  for (const [key, value] of Object.entries(mocks)) {
+    const old = Object.getOwnPropertyDescriptor(globalThis, key);
+    t.after(() => {
+      if (old) Object.defineProperty(globalThis, key, old);
+      else delete globalThis[key];
+    });
+    Object.defineProperty(globalThis, key, { configurable: true, value });
+  }
+  const { setupNews } = await import(`../src/news.ts?t=${Date.now()}-${Math.random()}`);
+  const news = setupNews(native, getModels, () => {}, hostOptions);
+  return { n, news };
+}
+
+test('setupNews: preview distributes enabled builtin sources, models-changed works when hidden=false, and failure shows recovery actions', async t => {
+  // 1. Preview mode distributes items across enabled builtin source names.
+  const previewMounted = await mountNews(t, false, () => [], null, { standalone: true });
+  const sourceLabels = previewMounted.n.expandedNews.children.map(li => li.children[0].children[1].children[0].textContent);
+  assert.ok(sourceLabels.length >= 4);
+  assert.ok(!sourceLabels.includes('模拟资讯'));
+  assert.deepEqual(new Set(sourceLabels), new Set(builtins.map(b => b.name)));
+
+  // 2. Workbench settings panel (hidden=false, open=false) refreshes models on models-changed
+  //    and shows .is-loading while pending + recovery buttons when all feeds fail.
+  let modelList = [{ id: 'm1', name: '模型 1', model: 'm1', baseUrl: 'https://a.example.org', protocol: 'chatCompletions' }];
+  let pendingResolvers = [];
+  let settingsOpened = 0;
+  const { n, news } = await mountNews(
+    t,
+    true,
+    () => modelList,
+    (cmd) => {
+      if (cmd === 'fetch_news') {
+        return new Promise((_resolve, reject) => { pendingResolvers.push(() => reject('网络不可用')); });
+      }
+      return Promise.resolve();
+    },
+    { standalone: true, onOpenSettings: () => { settingsOpened++; } },
+  );
+
+  n.settingsDialog.open = false;
+  n.settingsDialog.hidden = false;
+  n.settingsDialog.dispatchEvent(new Event('prepare-settings'));
+  assert.equal(n.newsModel.children.length, 1);
+
+  modelList = [
+    ...modelList,
+    { id: 'm2', name: '模型 2', model: 'm2', baseUrl: 'https://b.example.org', protocol: 'chatCompletions' },
+  ];
+  n.settingsDialog.dispatchEvent(new Event('models-changed'));
+  assert.equal(n.newsModel.children.length, 2);
+
+  // Start sync -> all feeds enter pending state -> #refreshExpanded gets .is-loading.
+  news(true);
+  await tick();
+  assert.equal(n.refreshExpanded.classList.contains('is-loading'), true);
+
+  // Reject all pending fetches -> .is-loading clears, feedSources in visible settings refreshes,
+  // and empty state renders 「重试」 + 「管理新闻源」 recovery buttons.
+  while (pendingResolvers.length) {
+    const batch = pendingResolvers.splice(0);
+    batch.forEach(fn => fn());
+    await tick();
+  }
+  await tick();
+  assert.equal(n.refreshExpanded.classList.contains('is-loading'), false);
+  const emptyLi = n.expandedNews.children[0];
+  assert.equal(emptyLi.className, 'empty');
+  const actionsWrap = emptyLi.children.find(el => el.className === 'newsEmptyActions');
+  assert.ok(actionsWrap);
+  assert.deepEqual(actionsWrap.children.map(btn => btn.textContent), ['重试', '管理新闻源']);
+  actionsWrap.children[1].onclick();
+  assert.equal(settingsOpened, 1);
+  // Settings sourceRows refreshed even though settingsDialog.open === false.
+  assert.ok(n.feedSources.children.some(li => li.children[1].textContent === '网络不可用'));
+  news(false);
+});
 
 const now = Date.parse('2026-12-12T10:00:00Z');
 const items = [

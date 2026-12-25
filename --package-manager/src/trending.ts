@@ -1,9 +1,9 @@
 import { invoke } from '@tauri-apps/api/core';
 import { openUrl } from '@tauri-apps/plugin-opener';
-import type { Settings } from './chat';
-import { parseTranslations } from './newsData';
-import { flashSettingsSync, registerSectionReset, setSectionDirty } from './settings';
-import { needsRefresh, periods, previewRepos, validSnapshot, type Period, type Repo, type Snapshot } from './trendingData';
+import type { Settings } from './chat.ts';
+import { parseTranslations } from './newsData.ts';
+import { flashSettingsSync, registerSectionReset, setSectionDirty } from './settings.ts';
+import { needsRefresh, periods, previewRepos, validSnapshot, type Period, type Repo, type Snapshot } from './trendingData.ts';
 
 export interface TrendingPreferences {
   trendingPeriod: Period;
@@ -16,8 +16,30 @@ export interface TrendingPreferencesBridge {
 }
 
 const colors = new Map(Object.entries({
-  Python: '#3572A5', Rust: '#dea584', TypeScript: '#3178c6', JavaScript: '#f1e05a', Go: '#00ADD8',
+  Python: '#3572A5',
+  Rust: '#dea584',
+  TypeScript: '#3178c6',
+  JavaScript: '#f1e05a',
+  Go: '#00ADD8',
+  'C++': '#f34b7d',
+  C: '#555555',
+  Java: '#b07219',
+  'C#': '#178600',
+  Swift: '#F05138',
+  Kotlin: '#A97BFF',
+  Vue: '#41b883',
+  Shell: '#89e051',
+  HTML: '#e34c26',
+  CSS: '#563d7c',
+  Dart: '#00B4AB',
+  Ruby: '#701516',
+  PHP: '#4F5D95',
+  Zig: '#ec915c',
 }));
+
+const NO_MODEL_HINT = '请先在设置中配置 AI 模型';
+const COPY_URL_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
+const CHECK_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>';
 
 function load<T>(key: string, fallback: T): T {
   try { return JSON.parse(localStorage.getItem(key)) ?? fallback; }
@@ -67,7 +89,7 @@ export function setupTrending(
     trendingModelId: load('trending.model.v1', ''),
   };
   let defaultPeriod: Period = initialPrefs.trendingPeriod;
-  let defaultModelId = initialPrefs.trendingModelId || load('trending.model.v1', '');
+  let defaultModelId = prefsBridge ? (initialPrefs.trendingModelId ?? '') : load('trending.model.v1', '');
   let current: Period = defaultPeriod;
   period.value = current;
   let running = false;
@@ -165,19 +187,49 @@ export function setupTrending(
       span('st', expanded || !gain ? stats : '★ ' + gain);
       const translated = chosen && translations.get(key(chosen, repo.description));
       span('ds', translated || repo.description || '暂无简介');
-      span('lg', repo.language || '未标注').style.setProperty('--lc', colors.get(repo.language) ?? '#85dbe7');
+      span('lg', repo.language || '未标注').style.setProperty('--lc', colors.get(repo.language) ?? 'var(--ov-muted)');
       if (!expanded) {
         const bar = document.createElement('div');
         bar.style.width = (repo.gain ?? 0) / max * 100 + '%';
         span('bar', '').append(bar);
       }
+      const url = 'https://github.com/' + repo.path;
       button.title = [repo.path, stats, repo.description].join('\n');
       button.onclick = () => {
-        const url = 'https://github.com/' + repo.path;
         if (native) void openUrl(url).catch(() => toast('无法打开仓库'));
         else window.open(url, '_blank', 'noopener,noreferrer');
       };
-      box.append(button);
+      if (expanded) {
+        const row = document.createElement('div');
+        row.className = 'repoRow';
+        const copyBtn = document.createElement('button');
+        copyBtn.type = 'button';
+        copyBtn.className = 'icon-btn repoCopyBtn';
+        copyBtn.title = '复制仓库地址';
+        copyBtn.setAttribute('aria-label', `复制 ${repo.path} 地址`);
+        copyBtn.innerHTML = COPY_URL_SVG;
+        copyBtn.onclick = async event => {
+          event.stopPropagation();
+          try {
+            await navigator.clipboard.writeText(url);
+            copyBtn.classList.add('ok-flash');
+            copyBtn.innerHTML = CHECK_SVG;
+            copyBtn.title = '已复制仓库地址';
+            toast('已复制仓库地址');
+            window.setTimeout(() => {
+              copyBtn.classList.remove('ok-flash');
+              copyBtn.innerHTML = COPY_URL_SVG;
+              copyBtn.title = '复制仓库地址';
+            }, 1500);
+          } catch {
+            toast('复制失败');
+          }
+        };
+        row.append(button, copyBtn);
+        box.append(row);
+      } else {
+        box.append(button);
+      }
     }
     box.scrollTop = scroll;
   }
@@ -187,8 +239,11 @@ export function setupTrending(
     return rows.filter(r => !language.value || r.language === language.value);
   }
 
+  const isDialogVisible = (node: (HTMLElement & { open?: boolean }) | null) =>
+    Boolean(node && (!node.hidden || Boolean(node.open)));
+
   const isExpandedOpen = () =>
-    Boolean(hostOptions.standalone || dialog?.open || dialog?.classList.contains('preview-open'));
+    Boolean(hostOptions.standalone || isDialogVisible(dialog) || dialog?.classList.contains('preview-open'));
 
   function render() {
     const snapshot = snapshots.get(current);
@@ -204,13 +259,20 @@ export function setupTrending(
     el('trendBeacon')?.classList.toggle('busy', busy);
     syncPeriodPills();
     el('trendDetail').textContent = error ? status + ' ' + date + ' ' + error : status;
-    for (const button of refresh) button.disabled = busy;
+    for (const button of refresh) {
+      button.disabled = busy;
+      button.classList?.toggle('is-loading', busy);
+      button.setAttribute?.('aria-busy', String(busy));
+    }
     const previous = language.value;
     const languages = [...new Set(rows.map(r => r.language).filter(Boolean))].sort();
     language.replaceChildren(new Option('榜内全部语言', ''), ...languages.map(l => new Option(l, l)));
     if (languages.includes(previous)) language.value = previous;
     const visible = filtered();
-    if (native && isExpandedOpen() && !models().length) message.textContent = '请先在设置中配置 AI 模型';
+    if (native && isExpandedOpen()) {
+      if (!models().length) message.textContent = NO_MODEL_HINT;
+      else if (message.textContent === NO_MODEL_HINT) message.textContent = '';
+    }
     const empty = busy ? '正在加载 GitHub 趋势…' : error || '暂无仓库';
     renderList('repos', rows.slice(0, 5), empty);
     if (isExpandedOpen()) renderList('trendList', visible, empty);
@@ -344,7 +406,7 @@ export function setupTrending(
       current = nextPeriod;
       period.value = current;
       language.value = '';
-      if (dialog.open) populateModelSelect(model, '选择翻译模型', nextModelId);
+      if (isExpandedOpen()) populateModelSelect(model, '选择翻译模型', nextModelId);
       setSectionDirty('trending', false);
       settingsStatus.textContent = '';
       flashSettingsSync();
@@ -380,8 +442,11 @@ export function setupTrending(
     }
     settingsDialog.addEventListener('prepare-settings', prepareTrendingSettings);
     settingsDialog.addEventListener('models-changed', () => {
-      if (dialog.open) populateModelSelect(model, '选择翻译模型', model.value || defaultModelId);
-      if (!settingsDialog.open) return;
+      if (isExpandedOpen()) {
+        populateModelSelect(model, '选择翻译模型', model.value || defaultModelId);
+        render();
+      }
+      if (!isDialogVisible(settingsDialog)) return;
       populateModelSelect(defaultModelSelect, '不预设翻译模型', defaultModelSelect.value || defaultModelId);
     });
     registerSectionReset('trending', prepareTrendingSettings);
@@ -404,14 +469,24 @@ export function setupTrending(
     },
     applyPreferences(prefs: TrendingPreferences) {
       const periodChanged = prefs.trendingPeriod !== defaultPeriod;
+      const nextModelId = prefs.trendingModelId ?? '';
+      const modelChanged = nextModelId !== defaultModelId;
       defaultPeriod = prefs.trendingPeriod;
-      defaultModelId = prefs.trendingModelId || defaultModelId;
+      defaultModelId = nextModelId;
+      if (native) save('trending.model.v1', defaultModelId);
       if (periodChanged && !isExpandedOpen()) {
         current = defaultPeriod;
         period.value = current;
         language.value = '';
       }
-      if (isExpandedOpen()) populateModelSelect(model, '选择翻译模型', model.value || defaultModelId);
+      if (isExpandedOpen()) {
+        populateModelSelect(model, '选择翻译模型', modelChanged ? defaultModelId : (model.value || defaultModelId));
+      }
+      if (isDialogVisible(settingsDialog)) {
+        defaultPeriodSelect.value = defaultPeriod;
+        populateModelSelect(defaultModelSelect, '不预设翻译模型', defaultModelId);
+        syncPeriodPills();
+      }
       if (running) {
         render();
         void update();

@@ -1,5 +1,6 @@
 import { copyButton } from './copyButton.ts';
 import { Channel, invoke } from '@tauri-apps/api/core';
+import { openUrl } from '@tauri-apps/plugin-opener';
 import { notifyModelsChanged, openSettings, registerSectionReset, setSectionDirty } from './settings.ts';
 
 type MarkdownModule = typeof import('./markdown.ts');
@@ -121,6 +122,10 @@ export interface ChatHostOptions {
 }
 
 const ACTIVE_CHAT_KEY = 'jarvis.activeChatId';
+const EYE_OPEN_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
+const EYE_OFF_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>';
+const DEL_ICON_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>';
+const SCROLL_DOWN_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>';
 
 export function setupChat(
   native: boolean,
@@ -129,7 +134,7 @@ export function setupChat(
   hostOptions: ChatHostOptions = {},
 ) {
   const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
-  const input = el<HTMLInputElement>('cmdIn');
+  const input = el<HTMLTextAreaElement | HTMLInputElement>('cmdIn');
   const dialog = el<HTMLDialogElement>('settingsDialog');
   const fields = el<HTMLFieldSetElement>('aiFields');
   const form = el<HTMLFormElement>('aiForm');
@@ -171,6 +176,206 @@ export function setupChat(
   const senderId = crypto.randomUUID();
 
   const notifyDockLayout = () => hostOptions.onDockLayoutChange?.();
+  let lastComposerHeight = 0;
+
+  function isQuickChatView() {
+    if (typeof document !== 'undefined' && document.documentElement?.dataset?.view === 'quick-chat') {
+      return true;
+    }
+    if (typeof input?.closest === 'function') {
+      if (input.closest('#wbChatComposerSlot')) return false;
+      if (input.closest('#dockRoot')) return true;
+    }
+    return !hostOptions.standaloneHistory;
+  }
+
+  function resizeComposer(reset = false) {
+    if (!input || !input.style) return;
+    const isTextarea = (input.tagName?.toUpperCase() === 'TEXTAREA') || ('rows' in input);
+    if (!isTextarea) return;
+    if (reset || !input.value) {
+      input.style.height = '';
+      input.style.overflowY = '';
+      if (lastComposerHeight !== 0) {
+        lastComposerHeight = 0;
+        notifyDockLayout();
+      }
+      return;
+    }
+    const maxHeight = isQuickChatView() ? 96 : 140;
+    input.style.height = 'auto';
+    const scrollH = Number(input.scrollHeight) || 0;
+    if (scrollH > 0) {
+      const clamped = Math.min(scrollH, maxHeight);
+      input.style.height = `${clamped}px`;
+      input.style.overflowY = scrollH > maxHeight ? 'auto' : 'hidden';
+      if (clamped !== lastComposerHeight) {
+        lastComposerHeight = clamped;
+        notifyDockLayout();
+      }
+    } else {
+      input.style.height = '';
+      input.style.overflowY = '';
+    }
+  }
+
+  interface InlineConfirm {
+    isArmed: () => boolean;
+    disarm: () => void;
+    handleClick: (onConfirmed: () => void) => void;
+  }
+
+  function createInlineConfirm(
+    button: HTMLButtonElement | null,
+    opts: {
+      armedLabel: string;
+      armedTitle: string;
+      defaultLabel?: string;
+      defaultHtml?: string;
+      defaultTitle?: string;
+      defaultAriaLabel?: string;
+      timeoutMs?: number;
+    },
+  ): InlineConfirm {
+    let armed = false;
+    let timer = 0;
+    const defaultHtml = opts.defaultHtml ?? (button?.innerHTML || '');
+    const defaultLabel = opts.defaultLabel ?? (button?.textContent || '');
+    const defaultTitle = opts.defaultTitle ?? (button?.title || '');
+    const defaultAria = opts.defaultAriaLabel ?? (button?.getAttribute?.('aria-label') || '');
+
+    const disarm = () => {
+      if (!armed && !timer) return;
+      armed = false;
+      if (timer) {
+        window.clearTimeout?.(timer);
+        timer = 0;
+      }
+      if (!button) return;
+      button.classList?.remove('is-armed', 'armed');
+      if (defaultHtml) button.innerHTML = defaultHtml;
+      else button.textContent = defaultLabel;
+      if (defaultTitle) button.title = defaultTitle;
+      if (defaultAria) button.setAttribute?.('aria-label', defaultAria);
+    };
+
+    const arm = () => {
+      if (!button) return;
+      armed = true;
+      button.classList?.add('is-armed', 'armed');
+      button.textContent = opts.armedLabel;
+      button.title = opts.armedTitle;
+      button.setAttribute?.('aria-label', opts.armedTitle);
+      if (timer) window.clearTimeout?.(timer);
+      timer = Number(window.setTimeout?.(disarm, opts.timeoutMs ?? 3500)) || 0;
+    };
+
+    button?.addEventListener?.('blur', () => {
+      if (armed) disarm();
+    });
+
+    return {
+      isArmed: () => armed,
+      disarm,
+      handleClick(onConfirmed: () => void) {
+        if (!armed) {
+          arm();
+          return;
+        }
+        disarm();
+        onConfirmed();
+      },
+    };
+  }
+
+  const clearConfirm = createInlineConfirm(clear, {
+    armedLabel: '确认删除',
+    armedTitle: '再次点击确认删除选中的模型配置和密钥',
+    defaultHtml: '',
+    defaultLabel: clear?.textContent || '删除',
+    defaultTitle: clear?.title || '删除选中的模型配置',
+  });
+  const removeConfirm = createInlineConfirm(remove, {
+    armedLabel: '确认删除',
+    armedTitle: '再次点击确认永久删除当前对话',
+    defaultHtml: remove?.innerHTML || '',
+    defaultLabel: remove?.textContent || '',
+    defaultTitle: remove?.title || '删除当前对话',
+    defaultAriaLabel: '删除当前对话',
+  });
+
+  let scrollBottomBtn = el<HTMLButtonElement>('chatScrollBottom');
+  if (!scrollBottomBtn && log) {
+    scrollBottomBtn = document.createElement('button');
+    scrollBottomBtn.id = 'chatScrollBottom';
+    scrollBottomBtn.type = 'button';
+    scrollBottomBtn.className = 'chat-scroll-bottom';
+    scrollBottomBtn.hidden = true;
+    scrollBottomBtn.title = '回到底部';
+    scrollBottomBtn.setAttribute('aria-label', '回到底部');
+    scrollBottomBtn.innerHTML = `${SCROLL_DOWN_SVG}<span>回到底部</span>`;
+    if (panel && typeof panel.appendChild === 'function') {
+      panel.appendChild(scrollBottomBtn);
+    }
+  }
+
+  let autoFollowLog = true;
+  function isNearBottom(box: HTMLElement | null, threshold = 64) {
+    if (!box) return true;
+    const scrollHeight = Number(box.scrollHeight) || 0;
+    const clientHeight = Number(box.clientHeight) || 0;
+    const scrollTop = Number(box.scrollTop) || 0;
+    if (scrollHeight <= clientHeight) return true;
+    return scrollHeight - scrollTop - clientHeight <= threshold;
+  }
+
+  function updateScrollBottomVisibility() {
+    if (!scrollBottomBtn || !log) return;
+    const scrollHeight = Number(log.scrollHeight) || 0;
+    const clientHeight = Number(log.clientHeight) || 0;
+    const scrollable = scrollHeight - clientHeight > 80;
+    const nearBottom = isNearBottom(log, 64);
+    autoFollowLog = nearBottom;
+    const shouldShow = scrollable && !nearBottom;
+    scrollBottomBtn.hidden = !shouldShow;
+    scrollBottomBtn.classList?.toggle('show', shouldShow);
+  }
+
+  function scrollLogToBottom(smooth = false) {
+    if (!log) return;
+    autoFollowLog = true;
+    if (smooth && typeof log.scrollTo === 'function') {
+      log.scrollTo({ top: log.scrollHeight, behavior: 'smooth' });
+    } else {
+      log.scrollTop = log.scrollHeight;
+    }
+    if (scrollBottomBtn) {
+      scrollBottomBtn.hidden = true;
+      scrollBottomBtn.classList?.remove('show');
+    }
+  }
+
+  log?.addEventListener?.('scroll', updateScrollBottomVisibility);
+  if (scrollBottomBtn) {
+    scrollBottomBtn.onclick = () => scrollLogToBottom(true);
+  }
+
+  function handleMarkdownLinkClick(event: Event) {
+    const target = event.target as HTMLElement | null;
+    if (!target || typeof target.closest !== 'function') return;
+    const anchor = target.closest('a.md-link') as HTMLAnchorElement | null;
+    if (!anchor) return;
+    const href = anchor.dataset?.href || anchor.getAttribute?.('href') || anchor.href || '';
+    event.preventDefault();
+    if (!/^https?:\/\//i.test(href)) return;
+    if (native) {
+      void openUrl(href).catch(() => toast('无法打开链接'));
+    } else if (typeof window !== 'undefined' && typeof window.open === 'function') {
+      window.open(href, '_blank', 'noopener,noreferrer');
+    }
+  }
+  log?.addEventListener?.('click', handleMarkdownLinkClick);
+  answer?.addEventListener?.('click', handleMarkdownLinkClick);
   const broadcastChatSync = (activeId: string) => {
     try { localStorage.setItem(ACTIVE_CHAT_KEY, activeId); } catch {}
     if (native) {
@@ -202,16 +407,34 @@ export function setupChat(
     if (!strip) return;
     strip.replaceChildren();
     for (const config of configs) {
+      const isEditing = profiles.value === config.id;
+      const isDefault = saved?.id === config.id;
       const card = document.createElement('button');
       card.type = 'button';
-      card.className = 'engine-card' + (profiles.value === config.id ? ' active' : '');
+      card.className = 'engine-card'
+        + (isEditing ? ' active' : '')
+        + (isDefault ? ' is-default' : '');
+      card.dataset.default = String(isDefault);
+      const head = document.createElement('span');
+      head.className = 'e-head';
       const name = document.createElement('span');
       name.className = 'e-name';
       name.textContent = labelFor(config);
+      head.append(name);
+      if (isDefault) {
+        const badge = document.createElement('span');
+        badge.className = 'e-active-badge';
+        badge.title = '当前默认使用中的模型';
+        const dot = document.createElement('span');
+        dot.className = 'e-active-dot';
+        dot.setAttribute('aria-hidden', 'true');
+        badge.append(dot, '使用中');
+        head.append(badge);
+      }
       const host = document.createElement('span');
       host.className = 'e-host';
       try { host.textContent = new URL(config.baseUrl).host; } catch { host.textContent = config.baseUrl; }
-      card.append(name, host);
+      card.append(head, host);
       card.onclick = () => {
         if (fields.disabled) return;
         fill(config);
@@ -274,7 +497,23 @@ export function setupChat(
     }
   }
 
+  const toggleAiKey = el<HTMLButtonElement>('toggleAiKey');
+  function syncAiKeyVisibility(shown: boolean) {
+    key.type = shown ? 'text' : 'password';
+    if (!toggleAiKey) return;
+    toggleAiKey.classList.toggle('active', shown);
+    toggleAiKey.setAttribute('aria-pressed', String(shown));
+    toggleAiKey.title = shown ? '隐藏密钥' : '显示密钥';
+    toggleAiKey.setAttribute('aria-label', shown ? '隐藏密钥' : '显示密钥');
+    toggleAiKey.innerHTML = shown ? EYE_OFF_SVG : EYE_OPEN_SVG;
+  }
+  if (toggleAiKey) {
+    toggleAiKey.onclick = () => syncAiKeyVisibility(key.type === 'password');
+  }
+
   function fill(item?: Settings) {
+    clearConfirm.disarm();
+    syncAiKeyVisibility(false);
     const settings = item ?? deepSeek;
     profiles.value = item?.id ?? '';
     profileName.value = item?.name ?? '';
@@ -337,7 +576,12 @@ export function setupChat(
 
   dialog.addEventListener('prepare-settings', prepareModels);
   registerSectionReset('models', prepareModels);
-  dialog.onclose = () => { key.value = ''; setSectionDirty('models', false); };
+  dialog.onclose = () => {
+    key.value = '';
+    clearConfirm.disarm();
+    syncAiKeyVisibility(false);
+    setSectionDirty('models', false);
+  };
   preset.onchange = () => {
     if (preset.value === 'deepseek') {
       url.value = deepSeek.baseUrl;
@@ -412,6 +656,8 @@ export function setupChat(
     input.placeholder = native && !saved ? '先设置 AI 服务，再开始对话…' : `对 ${label} 说点什么…`;
     if (ready && saved && oldAddress !== saved.baseUrl) {
       selectChat(chats.find(c => c.baseUrl === saved.baseUrl), true);
+    } else if (ready && !current.turns.length && !active) {
+      renderHistory();
     }
     notifyModelsChanged();
   }
@@ -442,20 +688,9 @@ export function setupChat(
     }
   };
 
-  const toggleAiKey = el<HTMLButtonElement>('toggleAiKey');
-  if (toggleAiKey) {
-    toggleAiKey.onclick = () => {
-      const shown = key.type === 'password';
-      key.type = shown ? 'text' : 'password';
-      toggleAiKey.classList.toggle('active', shown);
-      toggleAiKey.setAttribute('aria-pressed', String(shown));
-    };
-  }
-
   async function configure(action: 'save' | 'test' | 'clear') {
     if (fields.disabled || !native || configuring) return;
     if (action !== 'clear' && !form.reportValidity()) return;
-    if (action === 'clear' && !confirm('删除选中的模型配置和密钥？本地对话记录会保留。')) return;
     const settings = {
       id: profiles.value || crypto.randomUUID(), name: profileName.value.trim(),
       baseUrl: url.value.trim(), model: model.value.trim(), protocol: protocol.value,
@@ -486,7 +721,10 @@ export function setupChat(
   }
   form.onsubmit = event => { event.preventDefault(); void configure('save'); };
   el('testAi').onclick = () => void configure('test');
-  clear.onclick = () => void configure('clear');
+  clear.onclick = () => {
+    if (fields.disabled || !native || configuring || clear.disabled) return;
+    clearConfirm.handleClick(() => void configure('clear'));
+  };
 
   function addMessage(label: string, text: string, type = '') {
     const article = document.createElement('article');
@@ -497,14 +735,51 @@ export function setupChat(
     return article;
   }
 
+  function addUserMessage(question: string) {
+    const article = document.createElement('article');
+    article.dataset.label = '你';
+    article.className = 'user';
+    const body = document.createElement('div');
+    body.className = 'userText';
+    body.textContent = question;
+    const actions = document.createElement('div');
+    actions.className = 'userActions';
+    actions.append(copyButton('复制', question, 'userActBtn'));
+    const editBtn = document.createElement('button');
+    editBtn.type = 'button';
+    editBtn.className = 'userActBtn';
+    editBtn.textContent = '编辑重发';
+    editBtn.title = '载入到输入框重新编辑发送';
+    editBtn.onclick = () => {
+      if (active) return;
+      input.value = question;
+      resizeComposer();
+      input.focus();
+      if (typeof input.setSelectionRange === 'function') {
+        const len = input.value.length;
+        input.setSelectionRange(len, len);
+      }
+    };
+    actions.append(editBtn);
+    article.append(body, actions);
+    log.appendChild(article);
+    return article;
+  }
+
   let historyDirty = false;
   let mdRenderSeq = 0;
 
-  function showAnswer(target: HTMLElement, source: string, latest: boolean) {
+  function showAnswer(target: HTMLElement, source: string, latest: boolean, statusNote = '') {
     const seq = String(++mdRenderSeq);
     target.dataset.mdSeq = seq;
     const actions = document.createElement('div');
     actions.className = 'answerActions';
+    if (statusNote) {
+      const note = document.createElement('span');
+      note.className = 'answerStopNote';
+      note.textContent = `· ${statusNote}`;
+      actions.append(note);
+    }
     actions.append(copyButton('复制回复', source));
     if (latest) {
       const retry = document.createElement('button');
@@ -534,12 +809,32 @@ export function setupChat(
     }
     historyDirty = false;
     log.replaceChildren();
-    if (!current.turns.length) addMessage('Trove 案匣', '在下方输入消息开始对话。', 'notice');
+    if (!current.turns.length) {
+      const notice = addMessage(
+        'Trove 案匣',
+        native && !saved ? '尚未配置 AI 模型，配置后即可开始对话。' : '在下方输入消息开始对话。',
+        'notice',
+      );
+      if (native && !saved) {
+        const ctaWrap = document.createElement('div');
+        ctaWrap.className = 'emptyChatActions';
+        const cta = document.createElement('button');
+        cta.type = 'button';
+        cta.className = 'h-btn primary emptyChatCta';
+        cta.textContent = '前往配置 AI 模型';
+        cta.onclick = () => {
+          if (hostOptions.onOpenSettings) hostOptions.onOpenSettings();
+          else openSettings('models');
+        };
+        ctaWrap.append(cta);
+        notice.append(ctaWrap);
+      }
+    }
     for (const turn of current.turns) {
-      addMessage('你', turn.question, 'user');
+      addUserMessage(turn.question);
       showAnswer(addMessage(turn.model, ''), turn.answer, turn === current.turns[current.turns.length - 1]);
     }
-    log.scrollTop = log.scrollHeight;
+    scrollLogToBottom(false);
   }
 
   function chatTitle(chat: Conversation) {
@@ -588,10 +883,11 @@ export function setupChat(
       historyMeta.hidden = !meta;
     }
     if (!historyList) return;
-    if (historySearchWrap) historySearchWrap.hidden = chats.length < 6;
+    if (historySearchWrap) historySearchWrap.hidden = chats.length < 3;
     const query = (historySearch?.value ?? '').trim().toLowerCase();
     const matched = query
-      ? chats.filter(chat => chat.turns.some(turn => turn.question.toLowerCase().includes(query)))
+      ? chats.filter(chat => chat.turns.some(turn =>
+        turn.question.toLowerCase().includes(query) || turn.answer.toLowerCase().includes(query)))
       : chats;
     const rows: HTMLElement[] = [];
 
@@ -643,10 +939,18 @@ export function setupChat(
       del.className = 'chatHistDel';
       del.title = '删除此对话';
       del.setAttribute('aria-label', '删除此对话');
-      del.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>';
+      del.innerHTML = DEL_ICON_SVG;
+      const delConfirm = createInlineConfirm(del, {
+        armedLabel: '确认删除',
+        armedTitle: '再次点击确认永久删除此对话',
+        defaultHtml: DEL_ICON_SVG,
+        defaultTitle: '删除此对话',
+        defaultAriaLabel: '删除此对话',
+      });
       del.onclick = event => {
         event.stopPropagation();
-        void deleteChat(chat.id);
+        if (active) return;
+        delConfirm.handleClick(() => void deleteChat(chat.id));
       };
 
       row.append(item, del);
@@ -676,7 +980,6 @@ export function setupChat(
 
   async function deleteChat(id: string) {
     if (active) return;
-    if (!confirm('永久删除这段本地对话？')) return;
     try {
       if (db) await historyRequest(db, 'readwrite', store => store.delete(id));
       chats = chats.filter(c => c.id !== id);
@@ -687,8 +990,12 @@ export function setupChat(
   }
 
   function selectChat(chat?: Conversation, keepDraft = false) {
+    removeConfirm.disarm();
     current = chat ?? { id: crypto.randomUUID(), updated: 0, turns: [], baseUrl: '' };
-    if (!keepDraft) input.value = '';
+    if (!keepDraft) {
+      input.value = '';
+      resizeComposer(true);
+    }
     reply.classList.remove('show');
     answer.textContent = '';
     hostOptions.onReplyClose?.();
@@ -696,6 +1003,14 @@ export function setupChat(
     renderHistory();
     refreshHistory();
     if (ready) broadcastChatSync(current.id);
+  }
+
+  function startNewChat() {
+    if (active) return;
+    setHistoryPop(false);
+    const hasDraft = Boolean(input?.value && input.value.trim().length > 0);
+    selectChat(undefined, hasDraft);
+    input?.focus();
   }
 
   function expand(open: boolean) {
@@ -718,7 +1033,7 @@ export function setupChat(
       reply.classList.remove('show');
       if (current.turns.length) void loadMarkdown();
       if (historyDirty) renderHistory();
-      log.scrollTop = log.scrollHeight;
+      scrollLogToBottom(false);
     } else if (active) reply.classList.add('show');
     notifyDockLayout();
     input?.focus();
@@ -741,7 +1056,11 @@ export function setupChat(
       else expand(true);
     };
   }
-  create.onclick = () => { setHistoryPop(false); selectChat(); input.focus(); };
+  if (create) {
+    create.title = '新建对话 (Ctrl+N)';
+    create.setAttribute('aria-label', '新建对话 (Ctrl+N)');
+    create.onclick = () => startNewChat();
+  }
   history.onchange = () => selectChat(chats.find(c => c.id === history.value), true);
   if (historyTrigger && historyPop) {
     historyTrigger.onclick = event => {
@@ -795,11 +1114,17 @@ export function setupChat(
       });
     }
   }
-  remove.onclick = () => void deleteChat(current.id);
+  remove.onclick = () => {
+    if (active || !current?.turns.length) return;
+    removeConfirm.handleClick(() => void deleteChat(current.id));
+  };
 
   function busy(id: number) {
     active = id;
-    if (id) setHistoryPop(false);
+    if (id) {
+      setHistoryPop(false);
+      removeConfirm.disarm();
+    }
     thinking(!!id);
     quickModel.disabled = !saved || !!id;
     const dockBtn = el<HTMLButtonElement>('dockModelPill');
@@ -842,9 +1167,10 @@ export function setupChat(
       original.remove();
     } else {
       input.value = '';
+      resizeComposer(true);
       if (!current.turns.length) log.replaceChildren();
       log.querySelector('.regenerate')?.remove();
-      addMessage('你', question, 'user');
+      addUserMessage(question);
     }
     const target = addMessage(modelName, '等待回复…');
     answer.textContent = target.textContent;
@@ -854,7 +1180,7 @@ export function setupChat(
       reply.classList.toggle('show', !panelOpen);
       notifyDockLayout();
     }
-    log.scrollTop = log.scrollHeight;
+    scrollLogToBottom(false);
     busy(id);
     const seq = String(++mdRenderSeq);
     target.dataset.mdSeq = seq;
@@ -865,8 +1191,8 @@ export function setupChat(
       if (hostOptions.onReplyUpdate) {
         hostOptions.onReplyUpdate({ model: modelName, text, complete, busy: !complete });
       }
-      const follow = log.scrollHeight - log.scrollTop - log.clientHeight < 60;
-      const followQuick = answer.scrollHeight - answer.scrollTop - answer.clientHeight < 60;
+      const follow = autoFollowLog && isNearBottom(log, 64);
+      const followQuick = isNearBottom(answer, 64);
       if (complete) {
         showAnswer(target, text, true);
         if (!hostOptions.onReplyUpdate) showAnswer(answer, text, true);
@@ -878,7 +1204,8 @@ export function setupChat(
         target.replaceChildren(plainMarkdownFallback(text));
         if (!hostOptions.onReplyUpdate) answer.replaceChildren(plainMarkdownFallback(text));
       }
-      if (follow) log.scrollTop = log.scrollHeight;
+      if (follow) scrollLogToBottom(false);
+      else updateScrollBottomVisibility();
       if (followQuick) answer.scrollTop = answer.scrollHeight;
       if (!hostOptions.onReplyUpdate) notifyDockLayout();
     }
@@ -890,12 +1217,12 @@ export function setupChat(
         if (active === id) display(partial, false);
       }, 90);
     }
-    function fail(message: string) {
+    function fail(message: string, stopped = false) {
       clearTimeout(timer);
       if (retry) {
         target.remove();
         log.append(original);
-        log.scrollTop = log.scrollHeight;
+        scrollLogToBottom(false);
         el('replyModel').textContent = previous.model;
         if (hostOptions.onReplyUpdate) {
           hostOptions.onReplyUpdate({ model: previous.model, text: previous.answer, complete: true, busy: false });
@@ -903,18 +1230,26 @@ export function setupChat(
           showAnswer(answer, previous.answer, true);
         }
         toast(message + '，已保留原回复');
+      } else if (stopped && partial) {
+        showAnswer(target, partial, false, message);
+        if (!hostOptions.onReplyUpdate) showAnswer(answer, partial, false, message);
+        hostOptions.onReplyUpdate?.({ model: modelName, text: partial, complete: true, busy: false });
+        updateScrollBottomVisibility();
       } else {
         const errText = partial ? `${partial}\n\n〔${message}〕` : message;
         target.textContent = answer.textContent = errText;
         hostOptions.onReplyUpdate?.({ model: modelName, text: errText, complete: true, busy: false });
-        if (!input.value) input.value = question;
+        if (!input.value) {
+          input.value = question;
+          resizeComposer();
+        }
       }
       busy(0);
       if (!hostOptions.onReplyUpdate) notifyDockLayout();
     }
     stop = () => {
       if (native) void invoke('stop_chat', { id }).catch(() => toast('无法通知后台停止请求'));
-      fail('已停止生成');
+      fail('已停止生成', true);
     };
     const mdReady = loadMarkdown();
     try {
@@ -957,20 +1292,62 @@ export function setupChat(
     }
   }
 
+  function isQuickChatVisible() {
+    const view = typeof document !== 'undefined' ? document.documentElement?.dataset?.view : '';
+    if (view === 'quick-chat') return true;
+    const qc = el('quickChatRoot');
+    if (view === 'preview' && qc && !qc.hidden) return true;
+    return !hostOptions.standaloneHistory;
+  }
+
+  function isChatPanelVisible() {
+    if (!panel) return false;
+    return !panel.hidden && (panelOpen || panel.classList.contains('open'));
+  }
+
+  function isChatContextActive() {
+    return isQuickChatVisible() || isChatPanelVisible();
+  }
+
+  function isInOtherModuleInput(target: EventTarget | null) {
+    const node = target as HTMLElement | null;
+    if (!node) return false;
+    if (node === input || node === historySearch) return false;
+    const tag = node.tagName?.toUpperCase();
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || node.isContentEditable) {
+      if (typeof node.closest === 'function' && node.closest('#chatPanel, #dockRoot, #quickChatRoot')) {
+        return false;
+      }
+      return true;
+    }
+    return false;
+  }
+
   send.onclick = () => void submit();
   input.onfocus = () => {
     el('cmd').classList.add('focus');
     void loadMarkdown();
   };
   input.onblur = () => el('cmd').classList.remove('focus');
+  input.oninput = () => resizeComposer();
   input.onkeydown = e => {
-    if (e.key === 'Enter' && !e.isComposing && !active && !e.repeat) void submit();
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !active && !e.repeat) {
+      e.preventDefault();
+      void submit();
+    }
   };
   addEventListener('keydown', e => {
     if (e.isComposing || document.querySelector('dialog[open]')) return;
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+    if (!isChatContextActive() || isInOtherModuleInput(e.target)) return;
+    const lowerKey = e.key.toLowerCase();
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && lowerKey === 'k') {
       e.preventDefault();
       input.focus();
+    } else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && lowerKey === 'n') {
+      if (isChatPanelVisible() && !isQuickChatVisible() && !active) {
+        e.preventDefault();
+        startNewChat();
+      }
     } else if (e.key === 'Escape') {
       const pop = el('dockModelPop');
       if (pop?.classList.contains('open')) {
@@ -989,7 +1366,9 @@ export function setupChat(
         reply.classList.remove('show');
         notifyDockLayout();
       }
-      input.blur();
+      if (typeof document === 'undefined' || !('activeElement' in document) || document.activeElement === input) {
+        input.blur();
+      }
     }
   });
 

@@ -1,8 +1,8 @@
 import { invoke } from '@tauri-apps/api/core';
 import { openUrl } from '@tauri-apps/plugin-opener';
-import type { Settings } from './chat';
-import { openSettings, registerSectionReset, setSectionDirty } from './settings';
-import { builtins, collect, feedAddress, migrateSources, nextRefreshAt, parseTranslations, translatedStories, translationBatches, untranslatedTitles, refreshPeriod as period, uniqueStories, type RawStory, type Source, type Story } from './newsData';
+import type { Settings } from './chat.ts';
+import { openSettings, registerSectionReset, setSectionDirty } from './settings.ts';
+import { builtins, collect, feedAddress, migrateSources, nextRefreshAt, parseTranslations, translatedStories, translationBatches, untranslatedTitles, refreshPeriod as period, uniqueStories, type RawStory, type Source, type Story } from './newsData.ts';
 
 interface Options {
   sources: Source[];
@@ -188,9 +188,12 @@ export function setupNews(
     feedback(chosen && !valid ? '翻译模型已变更，请重新选择并保存。' : '修改后请保存新闻设置。', !!chosen && !valid);
   }
 
+  const isDialogVisible = (node: (HTMLElement & { open?: boolean }) | null) =>
+    Boolean(node && (!node.hidden || Boolean(node.open)));
+
   dialog.addEventListener('prepare-settings', prepareFeeds);
   dialog.addEventListener('models-changed', () => {
-    if (!dialog.open) return;
+    if (!isDialogVisible(dialog)) return;
     populateFeedModels(selector.value || options.model?.id);
     syncFeedDirty();
   });
@@ -218,7 +221,7 @@ export function setupNews(
     } catch { feedback('请使用有效的 HTTPS RSS 或 Atom 地址。', true); }
   };
   const isExpandedOpen = () =>
-    Boolean(hostOptions.standalone || newsDialog?.open || newsDialog?.classList.contains('preview-open'));
+    Boolean(hostOptions.standalone || isDialogVisible(newsDialog) || newsDialog?.classList.contains('preview-open'));
 
   el('saveFeeds').onclick = () => {
     if (name.value.trim() || url.value.trim()) return feedback('请先添加订阅或清空输入框。', true);
@@ -282,7 +285,7 @@ export function setupNews(
     if (!native) {
       state = '浏览器预览';
       items = sources.length ? preview.map((title, i) => ({
-        title, source: '模拟资讯', time: Date.now() - (10 + i * 30) * 60000, link: '',
+        title, source: sources[i % sources.length].name, time: Date.now() - (10 + i * 30) * 60000, link: '',
       })) : [];
     }
     status.textContent = sources.length ? state : '订阅已关闭';
@@ -290,8 +293,11 @@ export function setupNews(
     el('newsBeacon')?.classList.toggle('busy', pending || translating);
     refresh.disabled = pending || !sources.length || !native;
     refreshExpanded.disabled = refresh.disabled;
+    refreshExpanded?.classList?.toggle('is-loading', pending);
+    refreshExpanded?.setAttribute?.('aria-busy', String(pending));
+    const allFailed = sources.length > 0 && failures === sources.length;
     const emptyText = !sources.length ? '在「设置 → 每日新闻」开启新闻源' : pending ? '正在读取订阅…' :
-      failures === sources.length ? '订阅暂不可用，请检查新闻源或网络' : '暂无符合条件的新闻';
+      allFailed ? '订阅暂不可用，请检查新闻源或网络' : '暂无符合条件的新闻';
     if (isExpandedOpen()) {
       el('newsCount').textContent = `${items.length} 条`;
       const remaining = untranslatedTitles(stories, cached).length;
@@ -303,19 +309,56 @@ export function setupNews(
         translating ? `翻译中 · 剩余 ${remaining} 条` :
         aiError ? `待翻译 ${remaining} 条 · ${aiError}` : `待翻译 ${remaining} 条`;
       const offset = expanded.scrollTop;
-      renderList(expanded, items, emptyText, false);
+      renderList(expanded, items, emptyText, false, {
+        canRetry: native && !pending && allFailed,
+        canManage: !pending && (!sources.length || allFailed),
+      });
       expanded.scrollTop = offset;
     }
     renderList(list, items.slice(0, 10), emptyText, items.length > 4);
   }
 
-  function renderList(container: HTMLElement, items: Story[], emptyText: string, rolling: boolean) {
+  function renderList(
+    container: HTMLElement,
+    items: Story[],
+    emptyText: string,
+    rolling: boolean,
+    recovery?: { canRetry: boolean; canManage: boolean },
+  ) {
     container.replaceChildren();
     container.classList.toggle('rolling', rolling);
     if (!items.length) {
       const empty = document.createElement('li');
       empty.className = 'empty';
-      empty.textContent = emptyText;
+      if (recovery && (recovery.canRetry || recovery.canManage)) {
+        const msg = document.createElement('span');
+        msg.className = 'emptyText';
+        msg.textContent = emptyText;
+        const actions = document.createElement('div');
+        actions.className = 'newsEmptyActions';
+        if (recovery.canRetry) {
+          const retryBtn = document.createElement('button');
+          retryBtn.type = 'button';
+          retryBtn.className = 'h-btn primary';
+          retryBtn.textContent = '重试';
+          retryBtn.onclick = () => void update(true);
+          actions.append(retryBtn);
+        }
+        if (recovery.canManage) {
+          const manageBtn = document.createElement('button');
+          manageBtn.type = 'button';
+          manageBtn.className = recovery.canRetry ? 'h-btn' : 'h-btn primary';
+          manageBtn.textContent = '管理新闻源';
+          manageBtn.onclick = () => {
+            if (hostOptions.onOpenSettings) hostOptions.onOpenSettings();
+            else openSettings('feeds');
+          };
+          actions.append(manageBtn);
+        }
+        empty.append(msg, actions);
+      } else {
+        empty.textContent = emptyText;
+      }
       container.append(empty);
       return;
     }
@@ -420,7 +463,7 @@ export function setupNews(
       if (running) return update();
     }
     render();
-    if (dialog.open) sourceRows();
+    if (isDialogVisible(dialog)) sourceRows();
     void translateTitles();
   }
 

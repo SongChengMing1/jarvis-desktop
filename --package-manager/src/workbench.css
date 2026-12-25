@@ -1,31 +1,7 @@
 /* =========================================================
-   TROVE（案匣）· WARM IVORY WORKBENCH + QUICK CHAT + CAPSULE
-   Opaque Warm Ivory surfaces · High contrast >= 4.5:1 · Pure SVG
+   TROVE（案匣）· WORKBENCH SHELL + QUICK CHAT + CAPSULE
+   Multi-Theme Semantic Tokens · Opaque Surfaces · Pure SVG
    ========================================================= */
-
-:root {
-  --ov-top: #FFFDF9;
-  --ov-base: #FAF6EF;
-  --ov-rail: #F3EDE3;
-  --ov-surface: #F5EFE6;
-  --ov-hover: #EFE7DB;
-  --ov-ink: #241F1A;
-  --ov-body: #473F37;
-  --ov-muted: #70655A;
-  --ov-accent: #C47239;
-  --ov-accent-hover: #A95C27;
-  --ov-accent-soft: rgba(196, 114, 57, .12);
-  --ov-accent-line: rgba(196, 114, 57, .42);
-  --ov-on-accent: #FFFDF9;
-  --ov-ok: #2D8A5E;
-  --ov-danger: #C24646;
-  --ov-line: rgba(108, 90, 70, .20);
-  --ov-line-soft: rgba(108, 90, 70, .10);
-  --ov-line-strong: rgba(108, 90, 70, .32);
-
-  --ov-shadow-pop: 0 0 0 1px rgba(255, 253, 249, .62), 0 20px 52px -10px rgba(24, 18, 12, .34), 0 4px 14px rgba(24, 18, 12, .16);
-  --ov-shadow-win: 0 0 0 1px rgba(108, 90, 70, .24), 0 24px 64px -12px rgba(24, 18, 12, .32), 0 6px 18px rgba(24, 18, 12, .14);
-}
 
 [hidden] { display: none !important; }
 .sr-only {
@@ -66,19 +42,24 @@ label.h-btn:focus-visible,
   outline-offset: 2px;
 }
 
-/* Subtle Warm Ivory scrollbars across Workbench & Cloud Vault */
-#wbStage * {
+/* Subtle themed scrollbars across Workbench & Quick Chat */
+#wbStage *,
+#dockRoot * {
   scrollbar-width: thin;
-  scrollbar-color: rgba(108, 90, 70, .28) transparent;
+  scrollbar-color: var(--ov-scroll-thumb) transparent;
 }
-#wbStage *::-webkit-scrollbar { width: 7px; height: 7px; }
-#wbStage *::-webkit-scrollbar-track { background: transparent; }
-#wbStage *::-webkit-scrollbar-thumb {
-  background: rgba(108, 90, 70, .24);
+#wbStage *::-webkit-scrollbar,
+#dockRoot *::-webkit-scrollbar { width: 7px; height: 7px; }
+#wbStage *::-webkit-scrollbar-track,
+#dockRoot *::-webkit-scrollbar-track { background: transparent; }
+#wbStage *::-webkit-scrollbar-thumb,
+#dockRoot *::-webkit-scrollbar-thumb {
+  background: var(--ov-scroll-thumb);
   border-radius: 999px;
 }
-#wbStage *::-webkit-scrollbar-thumb:hover {
-  background: rgba(108, 90, 70, .42);
+#wbStage *::-webkit-scrollbar-thumb:hover,
+#dockRoot *::-webkit-scrollbar-thumb:hover {
+  background: var(--ov-scroll-thumb-hover);
 }
 
 /* =========================================================
@@ -119,7 +100,7 @@ html[data-view="main"] #workbenchShell {
 
 html[data-view="preview"] #workbenchShell {
   position: fixed;
-  top: 54px; left: calc(50% - 510px);
+  top: 54px; left: max(48px, calc(50% - 510px));
   width: min(1020px, calc(100vw - 96px));
   height: min(640px, calc(100vh - 118px));
   min-width: 720px; min-height: 480px;
@@ -150,9 +131,9 @@ html[data-view="preview"] #workbenchShell.hidden-win {
 .wb-brand {
   width: 40px; height: 40px; border-radius: 12px; margin-bottom: 10px;
   display: grid; place-items: center;
-  background: linear-gradient(180deg, #CF7D43 0%, #B8642C 100%);
+  background: linear-gradient(180deg, var(--ov-cap-active-top) 0%, var(--ov-cap-active-bot) 100%);
   color: var(--ov-on-accent);
-  box-shadow: 0 4px 12px rgba(169, 92, 39, .28);
+  box-shadow: var(--ov-brand-shadow);
   flex: none;
 }
 .wb-brand svg {
@@ -169,18 +150,21 @@ html[data-view="preview"] #workbenchShell.hidden-win {
   width: 100%; padding: 9px 4px 8px; border-radius: 10px;
   border: 0; background: transparent;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
-  color: var(--ov-muted); font-size: 11px; font-weight: 500;
+  color: var(--ov-muted);
+  font-size: clamp(11px, calc(11px * var(--font-scale, 1)), 12px);
+  font-weight: 500;
   position: relative;
-  transition: background .15s var(--ease), color .15s var(--ease);
+  transition: background .15s var(--ease), color .15s var(--ease), transform .15s var(--ease);
 }
+.wb-nav-btn:active { transform: scale(.98); }
 .wb-nav-btn svg {
   width: 18px; height: 18px; fill: none; stroke: currentColor;
   stroke-width: 1.85; stroke-linecap: round; stroke-linejoin: round;
 }
 .wb-nav-btn:hover { background: var(--ov-hover); color: var(--ov-ink); }
 .wb-nav-btn.active {
-  background: var(--ov-top); color: var(--ov-accent-hover); font-weight: 600;
-  box-shadow: 0 1px 4px rgba(72, 56, 38, .12), inset 0 0 0 1px var(--ov-line-soft);
+  background: var(--ov-top); color: var(--ov-accent-strong); font-weight: 600;
+  box-shadow: var(--ov-elev-sm), inset 0 0 0 1px var(--ov-line-soft);
 }
 .wb-nav-btn.active::before {
   content: ""; position: absolute; left: -8px; top: 12px; bottom: 12px; width: 3px;
@@ -189,7 +173,7 @@ html[data-view="preview"] #workbenchShell.hidden-win {
 .wb-nav-dot {
   position: absolute; top: 8px; right: 12px;
   width: 6px; height: 6px; border-radius: 50%;
-  background: rgba(112, 101, 90, .30);
+  background: var(--ov-nav-dot-off);
 }
 .wb-nav-dot[data-state="connected"] { background: var(--ov-ok); }
 
@@ -208,14 +192,15 @@ html[data-view="preview"] #workbenchShell.hidden-win {
   height: 46px; flex: none;
   padding: 0 10px 0 20px;
   display: flex; align-items: center; gap: 10px;
-  background: linear-gradient(180deg, #FFFDF9 0%, #F7F1E7 100%);
+  background: var(--ov-titlebar-bg);
   border-bottom: 1px solid var(--ov-line-soft);
   user-select: none;
 }
 html[data-view="preview"] #wbTitlebar { cursor: grab; }
 html[data-view="preview"] #wbTitlebar:active { cursor: grabbing; }
 #wbTitle {
-  font-size: 14px; font-weight: 600; color: var(--ov-ink); margin: 0; flex: none;
+  font-size: clamp(13.5px, calc(14px * var(--font-scale, 1)), 16px);
+  font-weight: 600; color: var(--ov-ink); margin: 0; flex: none;
 }
 #wbTitlebar .spacer { flex: 1; height: 100%; }
 
@@ -230,7 +215,7 @@ html[data-view="preview"] #wbTitlebar:active { cursor: grabbing; }
   stroke-width: 1.85; stroke-linecap: round; stroke-linejoin: round;
 }
 .win-btn:hover { background: var(--ov-hover); color: var(--ov-ink); }
-.win-btn.close:hover { background: var(--ov-danger); color: #FFFDF9; }
+.win-btn.close:hover { background: var(--ov-danger); color: var(--ov-on-danger); }
 
 /* View Stage hosting all 5 integrated module panels */
 #wbStage {
@@ -291,21 +276,12 @@ dialog.wb-panel[hidden], .wb-panel[hidden] { display: none !important; }
   display: flex; align-items: center; gap: 8px;
 }
 #chatPanel #chatHistoryTitle {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  text-align: left;
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--ov-ink);
+  flex: 1 1 auto; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left;
+  font-size: var(--fs-ui); font-weight: 500; color: var(--ov-ink);
 }
 #chatPanel #chatHistoryMeta {
-  flex: none;
-  white-space: nowrap;
-  font-size: 11.5px;
-  color: var(--ov-muted);
+  flex: none; white-space: nowrap; font-size: var(--fs-xs); color: var(--ov-muted);
 }
 #chatPanel #chatHistoryPop {
   left: 18px; right: 18px; top: calc(100% + 4px);
@@ -326,20 +302,24 @@ dialog.wb-panel[hidden], .wb-panel[hidden] { display: none !important; }
   transform: none !important; margin: 0 !important;
 }
 #wbChatComposerSlot #cmd {
-  height: 48px; padding: 0 8px 0 14px;
+  min-height: 48px; padding: 6px 8px 6px 14px;
   display: flex; align-items: center; gap: 8px;
   background: var(--ov-top) !important;
   border: 1px solid var(--ov-line-strong) !important;
   border-radius: 14px !important;
   box-shadow: none !important; clip-path: none !important;
 }
-#wbChatComposerSlot #cmd.focus { border-color: var(--ov-accent) !important; }
+#wbChatComposerSlot #cmd.focus,
+#wbChatComposerSlot #cmd:focus-within {
+  border-color: var(--ov-accent) !important;
+  box-shadow: 0 0 0 3px var(--ov-accent-soft) !important;
+}
 #wbChatComposerSlot #toggleChat,
 #wbChatComposerSlot #qcDragHandle,
 #wbChatComposerSlot #qcCloseBtn { display: none !important; }
 #wbChatComposerSlot #dockModelPop {
   position: absolute !important;
-  right: 76px !important; bottom: 54px !important; top: auto !important; left: auto !important;
+  right: 12px !important; bottom: calc(100% + 8px) !important; top: auto !important; left: auto !important;
   width: 248px !important; max-height: 224px !important; overflow-y: auto;
   padding: 6px !important;
   background: var(--ov-top) !important;
@@ -353,36 +333,24 @@ dialog.wb-panel[hidden], .wb-panel[hidden] { display: none !important; }
 .period-pills {
   display: inline-flex; align-items: center; gap: 2px;
   padding: 3px; border-radius: 999px;
-  background: #EFE9DF; border: 1px solid var(--ov-line-soft);
+  background: var(--ov-surface-2); border: 1px solid var(--ov-line-soft);
   flex: none;
 }
 .period-pills button {
   height: 26px; padding: 0 11px; border: 0; border-radius: 999px;
   background: transparent; color: var(--ov-muted);
-  font: 500 12px/1 var(--sans); cursor: pointer;
+  font: 500 var(--fs-xs)/1 var(--sans); cursor: pointer;
   transition: background .16s var(--ease), color .16s var(--ease), box-shadow .16s var(--ease);
 }
-.period-pills button:hover { color: var(--ov-ink); background: rgba(116, 98, 78, .07); }
+.period-pills button:hover { color: var(--ov-ink); background: var(--ov-hover); }
 .period-pills button.active {
-  background: #FFFDF9; color: var(--ov-ink); font-weight: 600;
-  box-shadow: 0 1px 3px rgba(72, 56, 38, .14);
+  background: var(--ov-top); color: var(--ov-ink); font-weight: 600;
+  box-shadow: var(--ov-elev-sm);
 }
 
 #newsDialog #expandedNews,
 #trendDialog #trendList {
   flex: 1; min-height: 0; overflow-y: auto; scroll-padding: 12px;
-}
-#expandedNews .tt {
-  display: block; font-size: 14px; font-weight: 500; line-height: 1.5; color: var(--ov-ink);
-}
-#expandedNews .newsItem:hover .tt { color: var(--ov-accent-hover); }
-#expandedNews .mt {
-  display: flex; align-items: center; gap: 8px; margin-top: 5px;
-  font-size: 12px; color: var(--ov-muted);
-}
-#expandedNews .mt em {
-  font-style: normal; padding: 1px 8px; border-radius: 999px;
-  background: var(--ov-accent-soft); color: var(--ov-accent-hover); font-weight: 500;
 }
 
 /* ---- Cloud Vault & Settings inside Main Workbench ---- */
@@ -395,14 +363,12 @@ dialog.wb-panel[hidden], .wb-panel[hidden] { display: none !important; }
   display: flex; flex-direction: column;
   overflow: hidden;
 }
-#cloudConnectPane .cloudConnPage {
-  padding: 20px 24px;
-}
+#cloudConnectPane .cloudConnPage { padding: 20px 24px; }
 #desktopSettings .switch-grid { grid-template-columns: 1fr; }
 .kbd-chip {
   display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 6px;
   background: var(--ov-rail); border: 1px solid var(--ov-line);
-  font-family: var(--mono); font-size: 11.5px; color: var(--ov-ink);
+  font-family: var(--mono); font-size: var(--fs-xs); color: var(--ov-ink);
 }
 
 /* =========================================================
@@ -412,9 +378,7 @@ dialog.wb-panel[hidden], .wb-panel[hidden] { display: none !important; }
 #quickChatBackdrop {
   position: fixed; inset: 0; z-index: 490; background: transparent;
 }
-#quickChatRoot {
-  display: flex; flex-direction: column;
-}
+#quickChatRoot { display: flex; flex-direction: column; }
 
 html[data-view="quick-chat"] #quickChatRoot {
   position: fixed; inset: 0; padding: 10px 12px 12px;
@@ -429,7 +393,7 @@ html[data-view="preview"] #quickChatRoot {
   position: relative; width: 100%;
   display: flex; flex-direction: column; gap: 0;
   background: linear-gradient(180deg, var(--ov-top) 0%, var(--ov-base) 100%);
-  border: 1px solid rgba(98, 80, 60, .26);
+  border: 1px solid var(--ov-line-strong);
   border-radius: 18px;
   box-shadow: var(--ov-shadow-pop);
   overflow: hidden;
@@ -440,7 +404,7 @@ html[data-view="preview"] #quickChatRoot {
   transform: none !important; margin: 0 !important;
 }
 #dockRoot #cmd {
-  height: 56px; padding: 0 10px 0 12px;
+  min-height: 56px; padding: 8px 10px 8px 12px;
   display: flex; align-items: center; gap: 8px;
   background: transparent !important; border: 0 !important;
   border-radius: 0 !important; box-shadow: none !important; clip-path: none !important;
@@ -457,12 +421,7 @@ html[data-view="preview"] #quickChatRoot {
 .qc-drag-handle svg { fill: currentColor; }
 #dockRoot #reply .rh { cursor: grab; }
 #dockRoot #reply .rh:active { cursor: grabbing; }
-#cmd .core-glyph { color: var(--ov-accent); flex: none; }
-#cmdIn {
-  flex: 1; min-width: 0; height: 36px; border: 0; background: transparent;
-  font-size: 14.5px; color: var(--ov-ink); outline: none;
-}
-#cmdIn::placeholder { color: var(--ov-muted); }
+#dockRoot #cmdIn { max-height: 96px; }
 
 /* Inline model menu expands cleanly inside the SAME quick-chat window */
 #dockModelPop:not(.open) { display: none !important; }
@@ -474,7 +433,7 @@ html[data-view="preview"] #quickChatRoot {
   position: relative !important; inset: auto !important;
   width: 100% !important; max-height: 210px !important; overflow-y: auto;
   padding: 6px 10px 8px !important;
-  background: rgba(243, 237, 227, .65) !important;
+  background: var(--ov-dock-sub-bg) !important;
   border: 0 !important; border-top: 1px solid var(--ov-line-soft) !important;
   border-radius: 0 !important; box-shadow: none !important;
 }
@@ -496,21 +455,22 @@ html[data-view="preview"] #quickChatRoot {
 #dockRoot #reply .rh {
   display: flex; align-items: center; gap: 8px;
   padding: 8px 12px 8px 16px;
-  background: rgba(243, 237, 227, .70);
+  background: var(--ov-dock-sub-bg);
   border-bottom: 1px solid var(--ov-line-soft);
 }
 #dockRoot #reply .rh .spacer { flex: 1; }
-#dockRoot #reply .rh b { font-size: 12.5px; color: var(--ov-ink); font-weight: 600; }
+#dockRoot #reply .rh b { font-size: var(--fs-sm); color: var(--ov-ink); font-weight: 600; }
 #dockRoot #replyTxt {
   padding: 13px 16px 15px;
   max-height: 290px; overflow-y: auto;
-  font-size: 13.5px; line-height: 1.65; color: var(--ov-ink);
+  font-size: var(--fs-prose); line-height: 1.65; color: var(--ov-ink);
   user-select: text; scroll-padding: 12px;
 }
 
 /* =========================================================
    COMPONENT 3: LIGHTWEIGHT SIDE FLOATING CAPSULE (?view=capsule)
    Topmost · No-Activate · Immune to Win+D · Fullscreen auto-hide
+   Fixed 36x96 geometry · Zero CSS shadows
    ========================================================= */
 #edgeCapsule {
   position: fixed; z-index: 620;
@@ -519,7 +479,7 @@ html[data-view="preview"] #quickChatRoot {
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
   background: linear-gradient(180deg, var(--ov-top) 0%, var(--ov-base) 100%);
   color: var(--ov-ink);
-  border: 1px solid rgba(98, 80, 60, .28);
+  border: 1px solid var(--ov-line-strong);
   box-shadow: none;
   touch-action: none; user-select: none;
   transition: transform .18s var(--ease), background .18s var(--ease), border-color .18s var(--ease), color .18s var(--ease);
@@ -529,24 +489,22 @@ html[data-view="preview"] #quickChatRoot {
 #edgeCapsule[data-side="right"]:hover:not(.dragging) { transform: translate3d(-3px, 0, 0); border-color: var(--ov-accent-line); }
 #edgeCapsule[data-side="left"]:hover:not(.dragging) { transform: translate3d(3px, 0, 0); border-color: var(--ov-accent-line); }
 #edgeCapsule.active {
-  background: linear-gradient(180deg, #CF7D43 0%, #B8642C 100%);
-  color: var(--ov-on-accent); border-color: rgba(138, 68, 22, .55);
+  background: linear-gradient(180deg, var(--ov-cap-active-top) 0%, var(--ov-cap-active-bot) 100%);
+  color: var(--ov-on-accent); border-color: var(--ov-cap-active-border);
   box-shadow: none;
 }
 #edgeCapsule.dragging {
   cursor: grabbing;
   border-color: var(--ov-accent);
-  background: linear-gradient(180deg, var(--ov-top) 0%, var(--ov-hover) 100%);
+  background: linear-gradient(180deg, var(--ov-top) 0%, var(--ov-surface-2) 100%);
   box-shadow: none;
 }
 #edgeCapsule.active.dragging {
-  border-color: rgba(255, 253, 249, .78);
-  background: linear-gradient(180deg, #D58348 0%, #B56028 100%);
+  border-color: var(--ov-on-accent);
+  background: linear-gradient(180deg, var(--ov-cap-active-top) 0%, var(--ov-cap-active-bot) 100%);
   box-shadow: none;
 }
-html[data-view="capsule"] #edgeCapsule {
-  top: 0 !important;
-}
+html[data-view="capsule"] #edgeCapsule { top: 0 !important; }
 
 #edgeCapsule .cap-mark { display: grid; place-items: center; color: var(--ov-accent); }
 #edgeCapsule.active .cap-mark { color: var(--ov-on-accent); }
@@ -554,12 +512,13 @@ html[data-view="capsule"] #edgeCapsule {
   width: 15px; height: 15px; fill: none; stroke: currentColor;
   stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round;
 }
+/* Locked 11px so 36x96 OS window bounds never overflow on large font scale */
 #edgeCapsule .cap-text {
   writing-mode: vertical-rl; white-space: nowrap;
   font-size: 11px; font-weight: 700; letter-spacing: 1.5px; line-height: 1;
 }
 #edgeCapsule .cap-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--ov-ok); }
-#edgeCapsule.active .cap-dot { background: #FFFDF9; }
+#edgeCapsule.active .cap-dot { background: var(--ov-on-accent); }
 
 #edgeGuide {
   position: fixed; top: 14px; bottom: 56px; width: 4px; border-radius: 4px;
@@ -578,10 +537,10 @@ html[data-view="capsule"] #edgeCapsule {
 }
 .ctx-menu button {
   width: 100%; padding: 7px 10px; border-radius: 8px; border: 0; background: transparent;
-  display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--ov-ink); text-align: left;
+  display: flex; align-items: center; gap: 8px; font-size: var(--fs-sm); color: var(--ov-ink); text-align: left;
 }
 .ctx-menu button:hover { background: var(--ov-hover); }
-.ctx-menu button .shortcut { margin-left: auto; font-family: var(--mono); font-size: 11px; color: var(--ov-muted); }
+.ctx-menu button .shortcut { margin-left: auto; font-family: var(--mono); font-size: var(--fs-xs); color: var(--ov-muted); }
 .ctx-menu .div { height: 1px; background: var(--ov-line-soft); margin: 4px 6px; }
 
 /* Toast */
@@ -589,9 +548,9 @@ html[data-view="capsule"] #edgeCapsule {
   position: fixed; top: 16px; left: 50%; transform: translate(-50%, -8px);
   z-index: 990; padding: 8px 16px; border-radius: 999px;
   background: var(--ov-ink); color: var(--ov-top);
-  font-size: 12.5px; font-weight: 500;
+  font-size: var(--fs-sm); font-weight: 500;
   opacity: 0; pointer-events: none;
-  box-shadow: 0 10px 26px rgba(0, 0, 0, .24);
+  box-shadow: var(--ov-shadow-float);
   transition: opacity .18s var(--ease), transform .18s var(--ease);
 }
 #toast.show { opacity: 1; transform: translate(-50%, 0); }
@@ -645,7 +604,7 @@ html[data-view="preview"] #toast { top: 54px; }
   font-size: 12px; color: rgba(248, 243, 235, .85);
 }
 #protoBar button:hover { background: rgba(255, 255, 255, .14); color: #FFFDF9; }
-#protoBar button.active { background: var(--ov-accent); color: #FFFDF9; font-weight: 600; }
+#protoBar button.active { background: var(--ov-accent-btn); color: var(--ov-on-accent); font-weight: 600; }
 #protoBar button.action { background: rgba(255, 253, 249, .12); color: #FFFDF9; }
 
 #previewDesktopIcons {
@@ -659,14 +618,14 @@ html[data-view="preview"] #toast { top: 54px; }
 }
 #previewBackdrop[data-wp="morning"] .desk-icon,
 #previewBackdrop[data-wp="paper"] .desk-icon {
-  color: var(--ov-ink); text-shadow: 0 1px 2px rgba(255, 255, 255, .85);
+  color: #241F1A; text-shadow: 0 1px 2px rgba(255, 255, 255, .85);
 }
 .desk-icon:hover { background: rgba(255, 255, 255, .20); border-color: rgba(255, 255, 255, .28); }
-.desk-icon.selected { background: rgba(196, 114, 57, .26); border-color: rgba(196, 114, 57, .65); }
+.desk-icon.selected { background: var(--ov-accent-soft); border-color: var(--ov-accent-line); }
 .desk-icon .ico-box {
   width: 38px; height: 38px; border-radius: 10px; display: grid; place-items: center;
   background: linear-gradient(180deg, rgba(255, 253, 249, .92), rgba(242, 235, 224, .88));
-  color: var(--ov-ink); border: 1px solid rgba(108, 90, 70, .20);
+  color: #241F1A; border: 1px solid rgba(108, 90, 70, .20);
   box-shadow: 0 4px 10px rgba(24, 18, 12, .18);
 }
 .desk-icon svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
@@ -702,8 +661,8 @@ html[data-view="preview"] #toast { top: 54px; }
 
 #previewTaskbar {
   position: fixed; left: 0; right: 0; bottom: 0; height: 46px; z-index: 800;
-  background: linear-gradient(180deg, #F6F2EC 0%, #ECE6DC 100%);
-  border-top: 1px solid rgba(108, 90, 70, .18);
+  background: var(--ov-rail);
+  border-top: 1px solid var(--ov-line);
   padding: 0 14px; display: flex; align-items: center; justify-content: space-between;
 }
 .tb-center {
@@ -719,12 +678,12 @@ html[data-view="preview"] #toast { top: 54px; }
   width: 15px; height: 15px; fill: none; stroke: var(--ov-accent);
   stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round;
 }
-.tb-app:hover, .tray-btn:hover { background: rgba(108, 90, 70, .10); }
+.tb-app:hover, .tray-btn:hover { background: var(--ov-hover); }
 .tb-app.open::after {
   content: ""; position: absolute; bottom: 2px; left: 50%; transform: translateX(-50%);
   width: 10px; height: 3px; border-radius: 2px; background: var(--ov-muted);
 }
-.tb-app.focused { background: rgba(255, 253, 249, .86); box-shadow: inset 0 0 0 1px var(--ov-line-soft); }
+.tb-app.focused { background: var(--ov-top); box-shadow: inset 0 0 0 1px var(--ov-line-soft); }
 .tb-app.focused::after { width: 18px; background: var(--ov-accent); }
 .tb-tray { margin-left: auto; display: flex; align-items: center; gap: 6px; }
 .tray-btn {
@@ -733,5 +692,11 @@ html[data-view="preview"] #toast { top: 54px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: .001ms !important; transition-duration: .001ms !important; }
+  *, *::before, *::after {
+    animation-duration: .001ms !important;
+    transition-duration: .001ms !important;
+  }
+  .h-btn:active, .dock-pill:active, .wb-nav-btn:active, .theme-card:active, .icon-btn:active, .micro-btn:active {
+    transform: none !important;
+  }
 }

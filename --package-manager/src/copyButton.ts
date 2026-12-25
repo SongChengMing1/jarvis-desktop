@@ -2,6 +2,7 @@ export function copyButton(label: string, source: string | (() => string), class
   const button = document.createElement('button');
   button.type = 'button';
   if (className) button.className = className;
+  button.setAttribute('aria-live', 'polite');
   button.textContent = label;
   button.onclick = async () => {
     button.disabled = true;
@@ -10,7 +11,7 @@ export function copyButton(label: string, source: string | (() => string), class
       button.textContent = '已复制';
       button.classList?.add('ok-flash');
     } catch {
-      button.textContent = '复制失败，请手动选择';
+      button.textContent = '复制失败';
     }
     window.setTimeout(() => {
       button.textContent = label;

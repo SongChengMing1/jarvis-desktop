@@ -21,6 +21,56 @@ fn default_true() -> bool {
     true
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum ThemeId {
+    #[default]
+    Ivory,
+    Sage,
+    Espresso,
+    Slate,
+}
+
+impl<'de> Deserialize<'de> for ThemeId {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let raw = Option::<String>::deserialize(deserializer)?;
+        Ok(match raw.as_deref().map(str::trim) {
+            Some("sage") => Self::Sage,
+            Some("espresso") => Self::Espresso,
+            Some("slate") => Self::Slate,
+            _ => Self::Ivory,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum FontSizePreset {
+    Compact,
+    #[default]
+    Standard,
+    Comfortable,
+    Large,
+}
+
+impl<'de> Deserialize<'de> for FontSizePreset {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let raw = Option::<String>::deserialize(deserializer)?;
+        Ok(match raw.as_deref().map(str::trim) {
+            Some("compact") => Self::Compact,
+            Some("comfortable") => Self::Comfortable,
+            Some("large") => Self::Large,
+            _ => Self::Standard,
+        })
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum TrendingPeriod {
@@ -37,6 +87,10 @@ pub(crate) struct HudPreferences {
     pub(crate) trending_model_id: String,
     #[serde(default = "default_true")]
     pub(crate) quick_chat_hotkey_enabled: bool,
+    #[serde(default)]
+    pub(crate) theme: ThemeId,
+    #[serde(default)]
+    pub(crate) font_size: FontSizePreset,
 }
 
 impl Default for HudPreferences {
@@ -45,6 +99,8 @@ impl Default for HudPreferences {
             trending_period: TrendingPeriod::default(),
             trending_model_id: String::new(),
             quick_chat_hotkey_enabled: true,
+            theme: ThemeId::default(),
+            font_size: FontSizePreset::default(),
         }
     }
 }
@@ -305,6 +361,8 @@ mod tests {
         assert_eq!(loaded.preferences.trending_period, TrendingPeriod::Weekly);
         assert_eq!(loaded.preferences.trending_model_id, "deepseek-main");
         assert!(loaded.preferences.quick_chat_hotkey_enabled);
+        assert_eq!(loaded.preferences.theme, ThemeId::Ivory);
+        assert_eq!(loaded.preferences.font_size, FontSizePreset::Standard);
         assert_eq!(loaded.capsule, CapsuleConfig::default());
 
         HudConfig::update(&path, |config| {
@@ -314,6 +372,8 @@ mod tests {
                 y_ratio: 0.25,
             };
             config.preferences.quick_chat_hotkey_enabled = false;
+            config.preferences.theme = ThemeId::Espresso;
+            config.preferences.font_size = FontSizePreset::Comfortable;
             Ok(())
         })
         .unwrap();
@@ -324,6 +384,60 @@ mod tests {
         assert!((reloaded.capsule.y_ratio - 0.25).abs() < 1e-9);
         assert!(!reloaded.preferences.quick_chat_hotkey_enabled);
         assert_eq!(reloaded.preferences.trending_period, TrendingPeriod::Weekly);
+        assert_eq!(reloaded.preferences.theme, ThemeId::Espresso);
+        assert_eq!(reloaded.preferences.font_size, FontSizePreset::Comfortable);
+
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn falls_back_unknown_theme_and_font_size_without_corrupt_recovery() {
+        let stamp = SystemTime::UNIX_EPOCH.elapsed().unwrap().as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "trove-appearance-v21-{}-{stamp}",
+            std::process::id()
+        ));
+        let path = directory.join("hud.json");
+        fs::create_dir_all(&directory).unwrap();
+
+        let raw = serde_json::json!({
+            "preferences": {
+                "theme": "unknown-legacy",
+                "fontSize": "giant"
+            }
+        });
+        fs::write(&path, raw.to_string()).unwrap();
+
+        let outcome = HudConfig::load_or_recover(&path).unwrap();
+        assert!(outcome.recovered_backup.is_none());
+        assert_eq!(outcome.config.preferences.theme, ThemeId::Ivory);
+        assert_eq!(
+            outcome.config.preferences.font_size,
+            FontSizePreset::Standard
+        );
+
+        for (theme_str, expected_theme, size_str, expected_size) in [
+            ("ivory", ThemeId::Ivory, "compact", FontSizePreset::Compact),
+            ("sage", ThemeId::Sage, "standard", FontSizePreset::Standard),
+            (
+                "espresso",
+                ThemeId::Espresso,
+                "comfortable",
+                FontSizePreset::Comfortable,
+            ),
+            ("slate", ThemeId::Slate, "large", FontSizePreset::Large),
+        ] {
+            let sample = serde_json::json!({
+                "preferences": {
+                    "theme": theme_str,
+                    "fontSize": size_str
+                }
+            });
+            fs::write(&path, sample.to_string()).unwrap();
+            let loaded = HudConfig::load(&path).unwrap();
+            assert_eq!(loaded.preferences.theme, expected_theme);
+            assert_eq!(loaded.preferences.font_size, expected_size);
+        }
 
         fs::remove_dir_all(directory).unwrap();
     }

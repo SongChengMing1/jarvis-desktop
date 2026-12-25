@@ -33,6 +33,8 @@ test('preferences normalize defaults, ignore legacy v1 fields, and preserve tren
     trendingPeriod: 'daily',
     trendingModelId: '',
     quickChatHotkeyEnabled: true,
+    theme: 'ivory',
+    fontSize: 'standard',
   });
 
   const migrated = normalizePreferences({
@@ -46,16 +48,22 @@ test('preferences normalize defaults, ignore legacy v1 fields, and preserve tren
     trendingPeriod: 'weekly',
     trendingModelId: 'legacy-model-1',
     quickChatHotkeyEnabled: true,
+    theme: 'ivory',
+    fontSize: 'standard',
   });
 
   const invalid = normalizePreferences({
     trendingPeriod: 'yearly',
     trendingModelId: '  custom-id  ',
     quickChatHotkeyEnabled: false,
+    theme: 'slate',
+    fontSize: 'comfortable',
   }, 'legacy-ignored');
   assert.equal(invalid.trendingPeriod, 'daily');
   assert.equal(invalid.trendingModelId, 'custom-id');
   assert.equal(invalid.quickChatHotkeyEnabled, false);
+  assert.equal(invalid.theme, 'slate');
+  assert.equal(invalid.fontSize, 'comfortable');
 
   assert.equal(sameTrendingPreferences(base, { ...base }), true);
   assert.equal(sameTrendingPreferences(base, { ...base, trendingModelId: 'm2' }), false);
@@ -123,7 +131,7 @@ test('unified settings navigation enforces inline unsaved banner across 5 stream
   // Switching tab while dirty opens inline banner instead of losing changes.
   nav[2].onclick();
   assert.equal(nodes.settingsUnsaved.hidden, false);
-  assert.match(nodes.settingsUnsavedText.textContent, /桌面入口/);
+  assert.match(nodes.settingsUnsavedText.textContent, /外观与入口/);
   assert.match(nodes.settingsUnsavedText.textContent, /GitHub 热榜/);
   assert.equal(nodes.desktopSettings.hidden, false);
   assert.equal(nodes.trendingSettings.hidden, true);
@@ -140,6 +148,26 @@ test('unified settings navigation enforces inline unsaved banner across 5 stream
   assert.equal(nav[4].dataset.dirty, 'false');
   assert.equal(nodes.desktopSettings.hidden, true);
   assert.equal(nodes.trendingSettings.hidden, false);
+
+  // Leaving settings tab via requestLeaveSettings guards dirty edits cleanly.
+  let leftCount = 0;
+  settings.requestLeaveSettings(() => { leftCount++; });
+  assert.equal(leftCount, 1);
+
+  settings.setSectionDirty('desktop', true);
+  settings.requestLeaveSettings(() => { leftCount++; });
+  assert.equal(leftCount, 1);
+  assert.equal(nodes.settingsUnsaved.hidden, false);
+  assert.match(nodes.settingsUnsavedText.textContent, /离开设置/);
+  nodes.settingsKeepEditing.onclick();
+  assert.equal(nodes.settingsUnsaved.hidden, true);
+  assert.equal(leftCount, 1);
+
+  settings.requestLeaveSettings(() => { leftCount++; });
+  nodes.settingsDiscardChanges.onclick();
+  assert.equal(leftCount, 2);
+  assert.equal(resetDesktop, 2);
+  assert.equal(nav[4].dataset.dirty, 'false');
 
   // Closing while dirty shows inline banner and blocks close until confirmed.
   settings.setSectionDirty('trending', true);
@@ -159,9 +187,21 @@ test('Trove Warm Ivory single-workbench markup purges removed legacy modules and
   const workbenchCss = readFileSync(new URL('../src/workbench.css', import.meta.url), 'utf8');
   const baseCss = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
 
-  // Warm Ivory is the sole default theme and Trove is the active brand.
+  // Warm Ivory is the default theme, standard font size is default, and Trove is the active brand.
   assert.match(html, /<html[^>]+data-theme="ivory"/);
+  assert.match(html, /<html[^>]+data-font-size="standard"/);
   assert.match(html, /<title>Trove · 案匣<\/title>/);
+  assert.match(html, /<textarea[^>]+id="cmdIn"[^>]+rows="1"/);
+  assert.match(html, /id="appearanceThemes"/);
+  assert.match(html, /id="fontSizeBlade"/);
+
+  // Multi-theme & font-size token blocks exist in styles.css.
+  for (const theme of ['ivory', 'sage', 'espresso', 'slate']) {
+    assert.match(baseCss, new RegExp(`html\\[data-theme="${theme}"\\]`));
+  }
+  for (const size of ['compact', 'standard', 'comfortable', 'large']) {
+    assert.match(baseCss, new RegExp(`html\\[data-font-size="${size}"\\]`));
+  }
 
   // Single Main Workbench rail + Quick Chat popover + single Side Floating Capsule exist.
   assert.match(html, /id="workbenchShell"/);

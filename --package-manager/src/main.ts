@@ -28,16 +28,25 @@ import {
   normalizeDiagnostics,
 } from './diagnostics';
 import {
+  applyAppearanceToDocument,
   defaultPreferences,
+  loadCachedAppearance,
   loadPreviewPreferences,
+  normalizeFontSize,
   normalizePreferences,
+  normalizeTheme,
+  saveCachedAppearance,
   savePreviewPreferences,
+  type FontSizePreset,
   type HudPreferences,
+  type ThemeId,
 } from './preferences';
 import {
   applySection,
   configureSettingsHost,
+  flashSettingsSync,
   requestCloseSettings,
+  requestLeaveSettings,
   setupSettings,
   type SettingsSection,
 } from './settings';
@@ -79,8 +88,25 @@ const params = new URLSearchParams(window.location.search);
 const rawView = (params.get('view') || (nativeWindows ? 'main' : 'preview')) as ViewMode;
 const view: ViewMode = VALID_VIEWS.includes(rawView) ? rawView : (nativeWindows ? 'main' : 'preview');
 
-document.documentElement.dataset.theme = 'ivory';
+const cachedAppearance = loadCachedAppearance();
+applyAppearanceToDocument(cachedAppearance.theme, cachedAppearance.fontSize);
 document.documentElement.dataset.view = view;
+
+function syncAppearance(theme: ThemeId, fontSize: FontSizePreset) {
+  const normalized = applyAppearanceToDocument(theme, fontSize);
+  saveCachedAppearance(normalized.theme, normalized.fontSize);
+}
+
+function syncMaxButton(maximized: boolean) {
+  const btn = document.getElementById('wbMaxBtn');
+  if (!btn) return;
+  const label = maximized ? '还原' : '最大化';
+  btn.title = label;
+  btn.setAttribute('aria-label', label);
+  btn.innerHTML = maximized
+    ? '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="12" height="12" rx="2"/><path d="M5 15V6a1 1 0 0 1 1-1h9"/></svg>'
+    : '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>';
+}
 
 /* ---- Global Toast ---- */
 let toastTimer = 0;
@@ -133,12 +159,16 @@ async function fetchPreferencesSafe(): Promise<HudPreferences> {
 }
 
 async function savePreferencesSafe(next: HudPreferences): Promise<HudPreferences> {
+  const clean = normalizePreferences(next);
+  syncAppearance(clean.theme, clean.fontSize);
   if (!nativeWindows) {
-    savePreviewPreferences(next);
-    return next;
+    savePreviewPreferences(clean);
+    return clean;
   }
-  const saved = await invoke<unknown>('save_hud_preferences', { preferences: next });
-  return normalizePreferences(saved);
+  const saved = await invoke<unknown>('save_hud_preferences', { preferences: clean });
+  const normalized = normalizePreferences(saved);
+  syncAppearance(normalized.theme, normalized.fontSize);
+  return normalized;
 }
 
 /* =========================================================
@@ -156,6 +186,14 @@ function bootNativeCapsule() {
     capsule.classList.toggle('active', Boolean(snapshot.mainVisible));
     capsule.setAttribute('aria-pressed', String(Boolean(snapshot.mainVisible)));
   };
+
+  void fetchPreferencesSafe()
+    .then(p => syncAppearance(p.theme, p.fontSize))
+    .catch(() => {});
+  void listen<unknown>('trove:preferences-updated', event => {
+    const next = normalizePreferences(event.payload);
+    syncAppearance(next.theme, next.fontSize);
+  }).catch(() => {});
 
   void invoke<WorkbenchStatePayload>('get_workbench_state')
     .then(applySnapshot)
@@ -318,6 +356,19 @@ async function bootNativeQuickChat() {
     void invoke('hide_quick_chat').catch(() => {});
   }, true);
 
+  void fetchPreferencesSafe()
+    .then(p => {
+      syncAppearance(p.theme, p.fontSize);
+      syncHeight();
+    })
+    .catch(() => {});
+
+  void listen<unknown>('trove:preferences-updated', event => {
+    const next = normalizePreferences(event.payload);
+    syncAppearance(next.theme, next.fontSize);
+    syncHeight();
+  }).catch(() => {});
+
   void listen('trove:quick-chat-shown', () => {
     syncHeight();
     window.setTimeout(() => chat.focusInput(), 20);
@@ -342,13 +393,20 @@ interface DesktopSettingsHost {
     hotkeyRegistered: boolean;
     hotkeyError: string | null;
   };
+  getAppearance: () => { theme: ThemeId; fontSize: FontSizePreset };
+  onChangeTheme: (theme: ThemeId) => Promise<void>;
+  onChangeFontSize: (fontSize: FontSizePreset) => Promise<void>;
   onToggleHotkey: (enabled: boolean) => Promise<void>;
   onToggleCapsule: (enabled: boolean) => Promise<void>;
   onChangeSide: (side: EdgeSide) => Promise<void>;
   onResetCapsule: () => Promise<void>;
 }
 
+let recoveryToastShown = false;
+
 function bindDesktopSettingsControls(host: DesktopSettingsHost) {
+  const themeGrid = document.getElementById('appearanceThemes');
+  const fontSizeBlade = document.getElementById('fontSizeBlade');
   const hotkeyInput = document.getElementById('prefQuickChatHotkey') as HTMLInputElement | null;
   const hotkeyBadge = document.getElementById('hotkeyStateBadge');
   const capsuleInput = document.getElementById('prefCapsuleEnabled') as HTMLInputElement | null;
@@ -362,6 +420,21 @@ function bindDesktopSettingsControls(host: DesktopSettingsHost) {
 
   const renderDesktopState = () => {
     const st = host.getState();
+    const appearance = host.getAppearance();
+    if (themeGrid) {
+      for (const btn of Array.from(themeGrid.querySelectorAll<HTMLButtonElement>('button[data-theme-opt]'))) {
+        const active = btn.dataset.themeOpt === appearance.theme;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-checked', String(active));
+      }
+    }
+    if (fontSizeBlade) {
+      for (const btn of Array.from(fontSizeBlade.querySelectorAll<HTMLButtonElement>('button[data-font-size]'))) {
+        const active = btn.dataset.fontSize === appearance.fontSize;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-pressed', String(active));
+      }
+    }
     if (hotkeyInput) hotkeyInput.checked = st.hotkeyEnabled;
     if (hotkeyBadge) {
       if (!st.hotkeyEnabled) {
@@ -375,7 +448,15 @@ function bindDesktopSettingsControls(host: DesktopSettingsHost) {
         hotkeyBadge.dataset.tone = 'ok';
       }
     }
-    if (statusEl && st.hotkeyError) statusEl.textContent = st.hotkeyError;
+    if (statusEl) {
+      if (st.hotkeyError) {
+        statusEl.textContent = st.hotkeyError;
+        statusEl.dataset.source = 'hotkey';
+      } else if (statusEl.dataset.source === 'hotkey') {
+        statusEl.textContent = '';
+        delete statusEl.dataset.source;
+      }
+    }
     if (capsuleInput) capsuleInput.checked = st.capsule.enabled;
     if (sideBlade) {
       for (const btn of Array.from(sideBlade.querySelectorAll<HTMLButtonElement>('button[data-side]'))) {
@@ -402,6 +483,34 @@ function bindDesktopSettingsControls(host: DesktopSettingsHost) {
   renderDesktopState();
   renderAutostart();
 
+  if (themeGrid) {
+    for (const btn of Array.from(themeGrid.querySelectorAll<HTMLButtonElement>('button[data-theme-opt]'))) {
+      btn.onclick = () => {
+        const nextTheme = normalizeTheme(btn.dataset.themeOpt);
+        void host.onChangeTheme(nextTheme)
+          .then(() => {
+            renderDesktopState();
+            flashSettingsSync('✓ 已同步');
+          })
+          .catch(err => toast(String(err)));
+      };
+    }
+  }
+
+  if (fontSizeBlade) {
+    for (const btn of Array.from(fontSizeBlade.querySelectorAll<HTMLButtonElement>('button[data-font-size]'))) {
+      btn.onclick = () => {
+        const nextSize = normalizeFontSize(btn.dataset.fontSize);
+        void host.onChangeFontSize(nextSize)
+          .then(() => {
+            renderDesktopState();
+            flashSettingsSync('✓ 已同步');
+          })
+          .catch(err => toast(String(err)));
+      };
+    }
+  }
+
   if (nativeWindows) {
     void invoke<unknown>('get_autostart_status')
       .then(raw => { autostartStatus = normalizeAutostartStatus(raw); renderAutostart(); })
@@ -410,6 +519,10 @@ function bindDesktopSettingsControls(host: DesktopSettingsHost) {
       .then(raw => {
         const diag = normalizeDiagnostics(raw, true);
         if (versionBadge) versionBadge.textContent = formatVersionBadge(diag.version);
+        if (diag.configRecoveryBackup && !recoveryToastShown) {
+          recoveryToastShown = true;
+          toast('检测到配置文件异常，已自动备份并恢复默认设置');
+        }
       })
       .catch(() => {
         if (versionBadge) versionBadge.textContent = formatVersionBadge(defaultDiagnostics(true).version);
@@ -533,6 +646,7 @@ async function bootNativeMain() {
 
   let activeTab: WorkbenchTab = 'chat';
   let prefs = await fetchPreferencesSafe();
+  syncAppearance(prefs.theme, prefs.fontSize);
   let wbState: WorkbenchStatePayload = {
     mainVisible: true,
     mainMaximized: false,
@@ -578,7 +692,7 @@ async function bootNativeMain() {
     }
   });
 
-  const switchTab = (
+  const applyTabSwitch = (
     tab: WorkbenchTab,
     section?: SettingsSection,
     cloudSection?: 'files' | 'notes' | 'vault',
@@ -611,6 +725,18 @@ async function bootNativeMain() {
       applySection(section || 'models');
       desktopCtrl.renderDesktopState();
     }
+  };
+
+  const switchTab = (
+    tab: WorkbenchTab,
+    section?: SettingsSection,
+    cloudSection?: 'files' | 'notes' | 'vault',
+  ) => {
+    if (activeTab === 'settings' && tab !== 'settings') {
+      requestLeaveSettings(() => applyTabSwitch(tab, section, cloudSection));
+      return;
+    }
+    applyTabSwitch(tab, section, cloudSection);
   };
 
   configureSettingsHost({
@@ -648,6 +774,13 @@ async function bootNativeMain() {
       hotkeyRegistered: wbState.hotkeyRegistered,
       hotkeyError: wbState.hotkeyError,
     }),
+    getAppearance: () => ({ theme: prefs.theme, fontSize: prefs.fontSize }),
+    onChangeTheme: async theme => {
+      prefs = await savePreferencesSafe({ ...prefs, theme });
+    },
+    onChangeFontSize: async fontSize => {
+      prefs = await savePreferencesSafe({ ...prefs, fontSize });
+    },
     onToggleHotkey: async enabled => {
       wbState = await invoke<WorkbenchStatePayload>('set_quick_chat_hotkey_enabled', { enabled });
     },
@@ -662,9 +795,11 @@ async function bootNativeMain() {
     },
   });
 
+  syncMaxButton(wbState.mainMaximized);
   void invoke<WorkbenchStatePayload>('get_workbench_state')
     .then(snap => {
       wbState = snap;
+      syncMaxButton(wbState.mainMaximized);
       desktopCtrl.renderDesktopState();
     })
     .catch(() => {});
@@ -718,6 +853,7 @@ async function bootNativeMain() {
   void listen<WorkbenchStatePayload>('trove:workbench-state', e => {
     if (e.payload) {
       wbState = e.payload;
+      syncMaxButton(wbState.mainMaximized);
       desktopCtrl.renderDesktopState();
     }
   }).catch(() => {});
@@ -746,6 +882,8 @@ async function bootNativeMain() {
 
   void listen<unknown>('trove:preferences-updated', e => {
     prefs = normalizePreferences(e.payload);
+    syncAppearance(prefs.theme, prefs.fontSize);
+    desktopCtrl.renderDesktopState();
     trending.applyPreferences({
       trendingPeriod: prefs.trendingPeriod,
       trendingModelId: prefs.trendingModelId,
@@ -768,6 +906,7 @@ async function bootPreviewSimulator() {
 
   let activeTab: WorkbenchTab = 'chat';
   let prefs = await fetchPreferencesSafe();
+  syncAppearance(prefs.theme, prefs.fontSize);
   let capsuleCfg: CapsuleConfig = loadPreviewCapsule();
   let wbVisible = true;
   let wbMinimized = false;
@@ -825,6 +964,7 @@ async function bootPreviewSimulator() {
     workbenchEl?.classList.toggle('hidden-win', !shown);
     workbenchEl?.classList.toggle('focused', shown && wbFocused);
     workbenchEl?.classList.toggle('maximized', wbMaximized);
+    syncMaxButton(wbMaximized);
 
     if (tbWorkbench) {
       tbWorkbench.hidden = !wbVisible;
@@ -921,7 +1061,7 @@ async function bootPreviewSimulator() {
     }
   });
 
-  const switchTab = (
+  const applyTabSwitch = (
     tab: WorkbenchTab,
     section?: SettingsSection,
     cloudSection?: 'files' | 'notes' | 'vault',
@@ -952,6 +1092,18 @@ async function bootPreviewSimulator() {
       applySection(section || 'models');
       desktopCtrl.renderDesktopState();
     }
+  };
+
+  const switchTab = (
+    tab: WorkbenchTab,
+    section?: SettingsSection,
+    cloudSection?: 'files' | 'notes' | 'vault',
+  ) => {
+    if (activeTab === 'settings' && tab !== 'settings') {
+      requestLeaveSettings(() => applyTabSwitch(tab, section, cloudSection));
+      return;
+    }
+    applyTabSwitch(tab, section, cloudSection);
   };
 
   configureSettingsHost({
@@ -989,6 +1141,13 @@ async function bootPreviewSimulator() {
       hotkeyRegistered: prefs.quickChatHotkeyEnabled,
       hotkeyError: null,
     }),
+    getAppearance: () => ({ theme: prefs.theme, fontSize: prefs.fontSize }),
+    onChangeTheme: async theme => {
+      prefs = await savePreferencesSafe({ ...prefs, theme });
+    },
+    onChangeFontSize: async fontSize => {
+      prefs = await savePreferencesSafe({ ...prefs, fontSize });
+    },
     onToggleHotkey: async enabled => {
       prefs = await savePreferencesSafe({ ...prefs, quickChatHotkeyEnabled: enabled });
     },
