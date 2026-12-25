@@ -1407,15 +1407,14 @@ html, body {
 }
 .cnEmptyBtn:hover { color: var(--ov-accent-strong); background: var(--ov-accent-softer); }
 
-.cnTree { flex: 1; min-height: 0; overflow-y: auto; padding: 6px 6px 56px; display: flex; flex-direction: column; gap: 2px; }
+.cnTree { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 6px 6px 56px; display: flex; flex-direction: column; gap: 2px; }
 .cnTree.drag-over { outline: 1.5px dashed var(--ov-accent); outline-offset: -4px; background: var(--ov-accent-soft); }
 .cnTreeRow {
-  display: flex; align-items: center; gap: 3px; min-height: 32px; padding: 2px 7px;
+  flex: none; display: flex; align-items: center; gap: 3px; min-height: 32px; padding: 2px 7px;
   border-radius: 10px; border: 1px solid transparent;
-  cursor: grab; user-select: none; touch-action: none;
+  cursor: pointer; user-select: none;
   transition: background .14s var(--ease), border-color .14s var(--ease);
 }
-.cnTreeRow:active { cursor: grabbing; }
 .cnTreeRow:hover { background: var(--ov-hover); }
 .cnTreeRow.is-selected,
 .cnTreeRow.active {
@@ -1439,7 +1438,7 @@ html, body {
   box-shadow: inset 0 0 0 1px var(--ov-accent-line);
 }
 .cnTreeChildren {
-  margin: 2px 0 6px 12px; padding: 3px 0 3px 8px;
+  flex: none; margin: 2px 0 6px 12px; padding: 3px 0 3px 8px;
   border-left: 2px solid var(--ov-accent-line); background: var(--ov-accent-softer);
   border-radius: 0 10px 10px 0; display: flex; flex-direction: column; gap: 2px;
 }
@@ -1514,7 +1513,7 @@ html[data-theme="ivory"] .cnRowActBtn { color: var(--iv-accent-strong); }
 .cnEmpty { padding: 22px 10px; font: var(--fs-sm) var(--sans); color: var(--ov-muted); text-align: center; }
 
 .cnHit {
-  display: flex; flex-direction: column; gap: 3px; padding: 7px 8px; border-radius: 10px;
+  flex: none; display: flex; flex-direction: column; gap: 3px; padding: 7px 8px; border-radius: 10px;
   border: 1px solid transparent; background: transparent; text-align: left; cursor: pointer;
 }
 .cnHit:hover { border-color: var(--ov-line); background: var(--ov-hover); }
@@ -1524,21 +1523,21 @@ html[data-theme="ivory"] .cnRowActBtn { color: var(--iv-accent-strong); }
   overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
 }
 .cnTagRow {
-  display: flex; align-items: center; justify-content: space-between;
+  flex: none; display: flex; align-items: center; justify-content: space-between;
   padding: 6px 9px; border-radius: 10px; border: 1px solid transparent;
   background: transparent; color: var(--ov-body); font: var(--fs-sm) var(--sans); cursor: pointer;
 }
 .cnTagRow:hover { background: var(--ov-hover); color: var(--ov-ink); }
 .cnTagCnt { font: var(--fs-xs) var(--mono); color: var(--ov-muted); }
 .cnTagFilterBar {
-  display: flex; align-items: center; justify-content: space-between;
+  flex: none; display: flex; align-items: center; justify-content: space-between;
   padding: 6px 8px; margin-bottom: 4px; border-radius: 8px;
   border: 1px solid var(--ov-accent-line); background: var(--ov-accent-soft);
   color: var(--ov-ink); font: var(--fs-xs) var(--sans);
 }
 
 /* Notes Center Stage */
-.cnStage { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.cnStage { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
 .cnTabs {
   flex: none; height: 34px; padding: 0 8px; display: flex; align-items: flex-end; gap: 2px;
   border-bottom: 1px solid var(--ov-line-soft); background: var(--ov-surface); overflow-x: auto;
@@ -1566,12 +1565,15 @@ html[data-theme="ivory"] .cnRowActBtn { color: var(--iv-accent-strong); }
 
 .cnBar {
   flex: none; min-height: 40px; height: auto; padding: 4px 8px;
-  display: flex; align-items: center; gap: 4px;
+  display: flex; align-items: center; gap: 4px; flex-wrap: wrap; row-gap: 4px;
   border-bottom: 1px solid var(--ov-line-soft);
 }
 .cnCrumbs {
-  flex: 1 1 0; display: flex; align-items: center; gap: 5px; min-width: 0; margin-right: 4px;
+  flex: 1 1 72px; display: flex; align-items: center; gap: 5px; min-width: 0; margin-right: 4px;
   font: var(--fs-sm) var(--sans); color: var(--ov-muted); overflow: hidden;
+}
+.cnBarActs {
+  display: flex; align-items: center; gap: 4px; flex: none; margin-left: auto;
 }
 .cnCrumbs span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cnCrumbs .cur { color: var(--ov-ink); }
@@ -1661,8 +1663,20 @@ html[data-theme="ivory"] .cnRowActBtn { color: var(--iv-accent-strong); }
 .cnAcItem small { font: var(--fs-xs) var(--mono); color: var(--ov-muted); }
 
 .cnPreview {
-  min-width: 0; height: 100%; overflow-y: auto; padding: 8px 22px 32px;
+  min-width: 0; height: 100%; overflow-y: auto; overscroll-behavior: contain; padding: 8px 22px 32px;
   color: var(--ov-ink); background: var(--ov-top); font: var(--fs-prose)/1.75 var(--sans); user-select: text;
+  contain: layout style;
+}
+.cnMd h1, .cnMd h2, .cnMd h3, .cnMd h4, .cnMd h5, .cnMd h6 { scroll-margin-top: 14px; }
+.cnMd > p,
+.cnMd > ul,
+.cnMd > ol,
+.cnMd > blockquote,
+.cnMd > .codeBlock,
+.cnMd > .tableScroll,
+.cnMd > .cnCallout {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 48px;
 }
 .cnWorkArea.mode-split .cnPreview { padding: 10px 18px 26px; }
 .cnMd .cnTaskItem { list-style: none; margin-left: -1.35em; display: flex; align-items: flex-start; gap: 8px; }
@@ -1696,6 +1710,7 @@ html[data-theme="ivory"] .cnRowActBtn { color: var(--iv-accent-strong); }
 /* Right 3-in-1 Drawer (Outline / Backlinks / AI Copilot) */
 .cnDrawer {
   width: 288px; flex: none; display: flex; flex-direction: column; min-height: 0;
+  position: relative; z-index: 2; contain: layout style;
   border-left: 1px solid var(--ov-line-soft); background: var(--ov-surface);
 }
 .cnDrawerHead {
@@ -1709,19 +1724,29 @@ html[data-theme="ivory"] .cnRowActBtn { color: var(--iv-accent-strong); }
 }
 .cnDrawerTab:hover { color: var(--ov-ink); background: var(--ov-hover); }
 .cnDrawerTab.active { border-color: var(--ov-accent-line); background: var(--ov-accent-soft); color: var(--ov-accent-strong); }
-.cnDrawerBody { flex: 1; min-height: 0; overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+.cnDrawerBody {
+  flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+  padding: 10px; display: flex; flex-direction: column; gap: 8px;
+  contain: layout style;
+}
+.cnOutlineList {
+  flex: none; min-width: 0; display: flex; flex-direction: column; gap: 2px;
+}
 .cnOutlineItem {
-  width: 100%; padding: 5px 8px; border-radius: 8px; border: 0; background: transparent;
-  color: var(--ov-body); font: var(--fs-sm)/1.4 var(--sans); text-align: left; cursor: pointer;
+  display: block; flex: none; width: 100%; min-width: 0;
+  padding: 6px 8px; border-radius: 8px; border: 0; background: transparent;
+  color: var(--ov-body); font: var(--fs-sm)/1.45 var(--sans); text-align: left; cursor: pointer;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
+.cnOutlineItem[data-level="1"] { font-weight: 600; color: var(--ov-ink); }
+.cnOutlineItem[data-level="2"] { font-weight: 500; }
 .cnOutlineItem:hover { background: var(--ov-hover); color: var(--ov-ink); }
 .cnSecTitle {
-  display: flex; align-items: center; justify-content: space-between;
+  flex: none; display: flex; align-items: center; justify-content: space-between;
   font: 600 var(--fs-xs) var(--sans); color: var(--ov-muted); padding: 2px 4px;
 }
 .cnLinkCard {
-  width: 100%; padding: 8px 10px; border-radius: 10px;
+  flex: none; width: 100%; padding: 8px 10px; border-radius: 10px;
   border: 1px solid var(--ov-line); background: var(--ov-top);
   text-align: left; cursor: pointer; display: flex; flex-direction: column; gap: 4px;
 }
@@ -1735,14 +1760,14 @@ html[data-theme="ivory"] .cnRowActBtn { color: var(--iv-accent-strong); }
   color: var(--ov-ink); font: var(--fs-sm) var(--sans); outline: none;
 }
 .cnSelect:focus-visible { border-color: var(--ov-accent); box-shadow: 0 0 0 3px var(--ov-accent-soft); }
-.cnAiTopRow { display: flex; align-items: center; gap: 6px; }
+.cnAiTopRow { flex: none; display: flex; align-items: center; gap: 6px; }
 .cnAiToggle {
   height: 30px; padding: 0 9px; border: 1px solid var(--ov-line); background: transparent;
   color: var(--ov-muted); font: var(--fs-xs) var(--sans); cursor: pointer; white-space: nowrap;
 }
 .cnAiToggle:hover { border-color: var(--ov-accent-line); background: var(--ov-hover); color: var(--ov-ink); }
 .cnAiToggle.on { border-color: var(--ov-accent); background: var(--ov-accent-soft); color: var(--ov-accent-strong); }
-.cnAiChips { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.cnAiChips { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
 .cnAiChip {
   height: 26px; padding: 0 9px; border: 1px solid var(--ov-line); background: var(--ov-top);
   color: var(--ov-body); font: var(--fs-xs) var(--sans); cursor: pointer;
@@ -1755,7 +1780,7 @@ html[data-theme="ivory"] .cnRowActBtn { color: var(--iv-accent-strong); }
   padding: 2px 7px; border: 1px solid var(--ov-warn-line); background: var(--ov-warn-soft);
 }
 .cnAiCompose {
-  display: flex; flex-direction: column; gap: 6px; border-radius: 10px;
+  flex: none; display: flex; flex-direction: column; gap: 6px; border-radius: 10px;
   border: 1px solid var(--ov-line); background: var(--ov-top); padding: 8px;
 }
 .cnAiCompose:focus-within { border-color: var(--ov-accent); }
@@ -1766,7 +1791,7 @@ html[data-theme="ivory"] .cnRowActBtn { color: var(--iv-accent-strong); }
 .cnAiComposeFoot { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .cnAiStat { font: var(--fs-xs) var(--mono); color: var(--ov-muted); }
 .cnAiProposal {
-  display: flex; flex-direction: column; gap: 8px; border-radius: 10px;
+  flex: none; display: flex; flex-direction: column; gap: 8px; border-radius: 10px;
   border: 1px solid var(--ov-accent); background: var(--ov-top); padding: 10px;
 }
 .cnAiPropHead { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
@@ -2297,8 +2322,8 @@ textarea::placeholder { color: var(--ov-muted); opacity: 1; }
 @media (max-width: 880px) {
   .cnRail { width: 180px; max-width: 180px; }
   .cnDrawer { width: 220px; max-width: 220px; }
-  .cnShell:has(.cnDrawer:not([hidden])) .cnRail,
-  .cnShell:has(.cnDrawer:not([hidden])) .cnRail + .cnResizer { display: none; }
+  .cnShell.has-drawer .cnRail,
+  .cnShell.has-drawer .cnRail + .cnResizer { display: none; }
   .cvShell { grid-template-columns: 210px minmax(0, 1fr); }
   .theme-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .cloudOauthDrawer, .cloudVaultPwGrid { grid-template-columns: 1fr; }

@@ -16,7 +16,13 @@ import typescript from 'highlight.js/lib/languages/typescript';
 import xml from 'highlight.js/lib/languages/xml';
 import yaml from 'highlight.js/lib/languages/yaml';
 import { copyButton } from './copyButton.ts';
-import { parseFrontmatter, type VaultKnowledgeIndex } from './cloudNotesIndex.ts';
+import {
+  isCodeFenceClose,
+  matchAtxHeading,
+  matchCodeFenceOpen,
+  parseFrontmatter,
+  type VaultKnowledgeIndex,
+} from './cloudNotesIndex.ts';
 import { typeset } from './math.ts';
 
 const languages = { bash, c, cpp, csharp, css, go, java, javascript, json, powershell, python, rust, sql, typescript, xml, yaml };
@@ -249,17 +255,17 @@ export function renderNoteDocument(raw: string, index: VaultKnowledgeIndex): HTM
       continue;
     }
 
-    // Fenced code block
-    const fenceM = trimmed.match(/^```(.*)$/);
-    if (fenceM) {
-      const lang = fenceM[1].trim();
+    // Fenced code block (CommonMark ``` or ~~~ with matching length)
+    const fence = matchCodeFenceOpen(line);
+    if (fence) {
+      const lang = fence.info.trim();
       const buf: string[] = [];
       i++;
-      while (i < lines.length && !/^\s*```\s*$/.test(lines[i])) {
+      while (i < lines.length && !isCodeFenceClose(lines[i], fence)) {
         buf.push(lines[i]);
         i++;
       }
-      i++;
+      if (i < lines.length) i++;
       root.append(renderCodeBlock(buf.join('\n'), lang));
       continue;
     }
@@ -293,13 +299,13 @@ export function renderNoteDocument(raw: string, index: VaultKnowledgeIndex): HTM
       continue;
     }
 
-    // Heading
-    const headingM = line.match(/^(#{1,6})\s+(.+?)\s*#*\s*$/);
+    // Heading (aligned with extractHeadings so #h-<line> IDs always match)
+    const headingM = matchAtxHeading(line);
     if (headingM) {
-      const tag = `h${headingM[1].length}` as 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6';
+      const tag = `h${headingM.level}` as 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6';
       const h = document.createElement(tag);
       h.id = `h-${i}`;
-      appendInline(h, headingM[2].trim(), index);
+      appendInline(h, headingM.rawText, index);
       root.append(h);
       i++;
       continue;
@@ -442,7 +448,9 @@ export function renderNoteDocument(raw: string, index: VaultKnowledgeIndex): HTM
     while (
       i < lines.length &&
       lines[i].trim() &&
-      !/^(#{1,6}\s|```|\$\$|>|\s*[-*]\s+|\s*\d+\.\s+|(?:---+|___+|\*\*\*+)$)/.test(lines[i].trim())
+      !matchAtxHeading(lines[i]) &&
+      !matchCodeFenceOpen(lines[i]) &&
+      !/^(\$\$|>|\s*[-*]\s+|\s*\d+\.\s+|(?:---+|___+|\*\*\*+)$)/.test(lines[i].trim())
     ) {
       pLines.push(lines[i]);
       i++;

@@ -338,3 +338,92 @@ test('Round 2 Cloud Notes invariants: inline trash arm-to-confirm, undo-preservi
   assert.match(notesTs, /e\.shiftKey && e\.key\.toLowerCase\(\) === 'f'[\s\S]*?openNotesSearch\(\)/);
   assert.match(notesTs, /const commitTitleRename = \(\) => \{\s*const target = activeNote;/);
 });
+
+test('extractHeadings handles BOM, C#/F#, indented ATX, tilde & nested fences, inline triple backticks, and inline formatting', () => {
+  const raw = `\uFEFF# **操作系统原理与实践**\n` +
+    `  ## C# 与 \`fork()\` 机制 ##\n` +
+    `\`\`\`inline code\`\`\` 不应截断后续大纲\n` +
+    `### [进程调度](https://example.com) 与 [[内存管理|虚拟内存]]\n` +
+    `\`\`\`\`md\n` +
+    `\`\`\`\n` +
+    `## 嵌套代码块内假标题\n` +
+    `\`\`\`\n` +
+    `\`\`\`\`\n` +
+    `~~~\n` +
+    `### 波浪号代码块内假标题\n` +
+    `~~~\n` +
+    `#### Q24. 缺页中断处理\n` +
+    `###### 最深层级标题\n`;
+
+  const fm = parseFrontmatter(raw);
+  const headings = extractHeadings(fm.body);
+  assert.deepEqual(
+    headings.map(h => [h.level, h.text]),
+    [
+      [1, '操作系统原理与实践'],
+      [2, 'C# 与 fork() 机制'],
+      [3, '进程调度 与 虚拟内存'],
+      [4, 'Q24. 缺页中断处理'],
+      [6, '最深层级标题'],
+    ],
+  );
+  assert.equal(headings[0].id, 'h-0');
+});
+
+test('buildVaultIndex incremental cache reuses unchanged note entries and prunes removed notes', () => {
+  const { nodes, contents } = sampleVault();
+  const cache = new Map();
+
+  const idx1 = buildVaultIndex(nodes, contents, cache);
+  const entryN1First = idx1.byId.get('n1');
+  const entryN2First = idx1.byId.get('n2');
+  assert.ok(entryN1First && entryN2First);
+
+  // Modify only n2; n1 must reuse the exact same NoteIndexEntry object reference
+  const updatedContents = { ...contents, n2: `${contents.n2}\n### 新增排查节\n` };
+  const idx2 = buildVaultIndex(nodes, updatedContents, cache);
+  assert.strictEqual(idx2.byId.get('n1'), entryN1First);
+  assert.notStrictEqual(idx2.byId.get('n2'), entryN2First);
+  assert.equal(idx2.byId.get('n2')?.headings.some(h => h.text === '新增排查节'), true);
+
+  // Removing n3 prunes it from cache
+  const fewerNodes = nodes.filter(n => n.id !== 'n3');
+  const idx3 = buildVaultIndex(fewerNodes, updatedContents, cache);
+  assert.equal(idx3.byId.has('n3'), false);
+  assert.equal(cache.has('n3'), false);
+});
+
+test('notebook outline layout, performance, and file-tree cursor safety invariants hold', () => {
+  const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
+  const notesTs = readFileSync(new URL('../src/cloudNotes.ts', import.meta.url), 'utf8');
+
+  // Issue 1: Outline items never flex-shrink/clip, center stage clips overflow, bar wraps cleanly, drawer layers cleanly
+  assert.match(css, /\.cnOutlineItem\s*\{[\s\S]*?flex:\s*none;/);
+  assert.match(css, /\.cnOutlineList\s*\{[\s\S]*?flex:\s*none;/);
+  assert.match(css, /\.cnStage\s*\{[\s\S]*?overflow:\s*hidden;/);
+  assert.match(css, /\.cnBar\s*\{[\s\S]*?flex-wrap:\s*wrap;/);
+  assert.match(css, /\.cnDrawer\s*\{[\s\S]*?position:\s*relative;/);
+  assert.match(notesTs, /cnBarActs/);
+  assert.match(notesTs, /btn\.title = heading\.text;/);
+
+  // Issue 2: Incremental index cache, memoized preview/outline, debounced edit sync, rAF resizer, CSS containment, no :has(.cnDrawer)
+  assert.match(notesTs, /vaultIndexCache/);
+  assert.match(notesTs, /lastPreviewKey/);
+  assert.match(notesTs, /lastOutlineKey/);
+  assert.match(notesTs, /scheduleEditSync/);
+  assert.match(notesTs, /createDocumentFragment/);
+  assert.match(notesTs, /requestAnimationFrame\(flushResizeFrame\)/);
+  assert.doesNotMatch(css, /\.cnShell:has\(\.cnDrawer/);
+  assert.match(css, /\.cnShell\.has-drawer\s+\.cnRail/);
+  assert.match(css, /\.cnDrawerBody\s*\{[\s\S]*?contain:\s*layout style;/);
+  assert.match(css, /\.cnPreview\s*\{[\s\S]*?contain:\s*layout style;/);
+  assert.match(css, /content-visibility:\s*auto;/);
+
+  // Issue 3: File tree rows use pointer cursor (no grab on edge hover), deliberate drag threshold, row-wide click
+  assert.match(css, /\.cnTreeRow\s*\{[^}]*cursor:\s*pointer;/);
+  assert.doesNotMatch(css, /\.cnTreeRow\s*\{[^}]*cursor:\s*grab/);
+  assert.doesNotMatch(css, /\.cnTreeRow:active\s*\{[^}]*cursor:\s*grabbing/);
+  assert.match(css, /\.cnShell\.cnDragging,\s*\.cnShell\.cnDragging \*\s*\{[^}]*cursor:\s*grabbing !important;/);
+  assert.match(notesTs, /TREE_DRAG_THRESHOLD_PX\s*=\s*12/);
+  assert.match(notesTs, /row\.addEventListener\('click'/);
+});

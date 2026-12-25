@@ -28,6 +28,7 @@ import {
   type CloudNoteNode,
   type NoteSyncState,
   type TabOpenMode,
+  type VaultIndexCache,
   type VaultKnowledgeIndex,
 } from './cloudNotesIndex.ts';
 
@@ -258,7 +259,13 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
   const savedUi = loadUiState();
   let nodes: CloudNoteNode[] = [];
   const contentsMap: Record<string, string> = {};
-  let vaultIndex: VaultKnowledgeIndex = buildVaultIndex([], {});
+  const vaultIndexCache: VaultIndexCache = new Map();
+  let vaultIndex: VaultKnowledgeIndex = buildVaultIndex([], {}, vaultIndexCache);
+  let vaultTitleSig = '';
+  let lastPreviewKey = '';
+  let lastPreviewPromise: Promise<void> = Promise.resolve();
+  let lastOutlineKey = '';
+  let lastDocHeadFmKey = '';
 
   let openTabs: string[] = Array.isArray(savedUi.openTabs) ? savedUi.openTabs : [];
   let previewTabId: string | null = null;
@@ -304,6 +311,7 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
   let drawerTab: DrawerTab = 'outline';
 
   let autosaveTimer: number | null = null;
+  let editSyncTimer: number | null = null;
   let pendingSave: { node: CloudNoteNode; content: string } | null = null;
   let openSeq = 0;
   let renderSeq = 0;
@@ -372,11 +380,13 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
     shell.querySelector('.cnDragGhost')?.remove();
   };
 
+  const TREE_DRAG_THRESHOLD_PX = 12;
+
   // Pointer-based internal tree drag-and-drop (works reliably in Windows WebView2
   // even when Tauri's native OS dragDropEnabled intercepts HTML5 drop events).
   const beginTreePointerDrag = (e: PointerEvent, node: CloudNoteNode, sourceRow: HTMLElement) => {
-    if (e.button !== 0) return;
-    if ((e.target as HTMLElement | null)?.closest('.cnRowActs')) return;
+    if (e.button !== 0 || e.pointerType === 'touch') return;
+    if ((e.target as HTMLElement | null)?.closest('.cnRowActs, button, input, select')) return;
     cancelPointerDrag?.();
 
     const startX = e.clientX;
@@ -384,15 +394,15 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
     const label = node.isFolder ? node.name : noteTitleFromName(node.name);
     let active = false;
     let ghost: HTMLDivElement | null = null;
+    let shellRect: DOMRect | null = null;
+    let scaleX = 1;
+    let scaleY = 1;
     let dropTarget: { valid: boolean; parentId: string | null } = { valid: false, parentId: null };
 
     const positionGhost = (clientX: number, clientY: number) => {
-      if (!ghost) return;
-      const rect = shell.getBoundingClientRect();
-      const scaleX = shell.offsetWidth > 0 ? rect.width / shell.offsetWidth : 1;
-      const scaleY = shell.offsetHeight > 0 ? rect.height / shell.offsetHeight : 1;
-      const x = (clientX - rect.left) / scaleX + 12;
-      const y = (clientY - rect.top) / scaleY + 10;
+      if (!ghost || !shellRect) return;
+      const x = (clientX - shellRect.left) / scaleX + 12;
+      const y = (clientY - shellRect.top) / scaleY + 10;
       ghost.style.transform = `translate3d(${Math.round(x)}px, ${Math.round(y)}px, 0)`;
     };
 
@@ -456,9 +466,12 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
 
     const onMove = (ev: PointerEvent) => {
       if (!active) {
-        if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 6) return;
+        if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < TREE_DRAG_THRESHOLD_PX) return;
         active = true;
         suppressNextTreeClick = true;
+        shellRect = shell.getBoundingClientRect();
+        scaleX = shell.offsetWidth > 0 ? shellRect.width / shell.offsetWidth : 1;
+        scaleY = shell.offsetHeight > 0 ? shellRect.height / shell.offsetHeight : 1;
         shell.classList.add('cnDragging');
         sourceRow.classList.add('dragging');
         railBody.classList.add('internal-drag');
@@ -534,7 +547,8 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
   };
 
   const rebuildIndex = () => {
-    vaultIndex = buildVaultIndex(nodes, contentsMap);
+    vaultIndex = buildVaultIndex(nodes, contentsMap, vaultIndexCache);
+    vaultTitleSig = [...vaultIndex.titleMap.keys()].join('\u0001');
   };
 
   const availableModels = (): Settings[] => (nativeWindows ? getModels() : PREVIEW_AI_MODELS);
@@ -817,12 +831,9 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
     `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/></svg>`,
   );
 
-  bar.append(
-    toggleRailBtn,
-    focusWideBtn,
-    histBackBtn,
-    histFwdBtn,
-    crumbs,
+  const barActs = document.createElement('div');
+  barActs.className = 'cnBarActs';
+  barActs.append(
     modeSeg,
     sep1,
     syncBtn,
@@ -830,6 +841,15 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
     outlineBtn,
     linksBtn,
     aiBtn,
+  );
+
+  bar.append(
+    toggleRailBtn,
+    focusWideBtn,
+    histBackBtn,
+    histFwdBtn,
+    crumbs,
+    barActs,
   );
 
   // Conflict banner & side-by-side diff
@@ -965,12 +985,33 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
       const startX = e.clientX;
       const startWidth = side === 'left' ? railWidth : drawerWidth;
       const rect = shell.getBoundingClientRect();
+      const totalW = shell.offsetWidth || 960;
       const scaleX = shell.offsetWidth > 0 ? rect.width / shell.offsetWidth : 1;
+      let resizeRaf: number | null = null;
+      let pendingWidth: number | null = null;
 
       handle.classList.add('active');
       shell.classList.add('cnResizing');
 
+      const flushResizeFrame = () => {
+        resizeRaf = null;
+        if (pendingWidth === null) return;
+        if (side === 'left') {
+          railWidth = pendingWidth;
+          rail.style.width = `${railWidth}px`;
+        } else {
+          drawerWidth = pendingWidth;
+          drawer.style.width = `${drawerWidth}px`;
+        }
+        pendingWidth = null;
+      };
+
       const cleanup = () => {
+        if (resizeRaf !== null && typeof cancelAnimationFrame === 'function') {
+          cancelAnimationFrame(resizeRaf);
+          resizeRaf = null;
+        }
+        flushResizeFrame();
         window.removeEventListener('pointermove', onMove, true);
         window.removeEventListener('pointerup', onUp, true);
         window.removeEventListener('pointercancel', onUp, true);
@@ -982,15 +1023,20 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
       const onMove = (ev: PointerEvent) => {
         ev.preventDefault();
         const delta = (ev.clientX - startX) / scaleX;
-        const totalW = shell.offsetWidth || 960;
         if (side === 'left') {
           const maxLeft = Math.min(420, Math.max(180, totalW - (drawerOpen ? drawerWidth : 0) - 320));
-          railWidth = Math.max(168, Math.min(maxLeft, Math.round(startWidth + delta)));
+          pendingWidth = Math.max(168, Math.min(maxLeft, Math.round(startWidth + delta)));
         } else {
           const maxRight = Math.min(480, Math.max(240, totalW - (railCollapsed ? 0 : railWidth) - 320));
-          drawerWidth = Math.max(240, Math.min(maxRight, Math.round(startWidth - delta)));
+          pendingWidth = Math.max(240, Math.min(maxRight, Math.round(startWidth - delta)));
         }
-        applyPaneWidths();
+        if (resizeRaf === null) {
+          if (typeof requestAnimationFrame === 'function') {
+            resizeRaf = requestAnimationFrame(flushResizeFrame);
+          } else {
+            flushResizeFrame();
+          }
+        }
       };
 
       const onUp = () => {
@@ -1021,6 +1067,11 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
 
   /* ---------------- View / Render Helpers ---------------- */
   const setViewMode = (mode: NoteViewMode) => {
+    if (editSyncTimer !== null) {
+      window.clearTimeout(editSyncTimer);
+      editSyncTimer = null;
+      rebuildIndex();
+    }
     viewMode = mode;
     workArea.className = `cnWorkArea mode-${mode}`;
     editorWrap.hidden = mode === 'preview';
@@ -1035,14 +1086,16 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
     if (mode !== 'preview' && activeNote) textarea.focus();
   };
 
-  const renderPreview = async () => {
-    const seq = ++renderSeq;
+  const renderPreview = (force = false): Promise<void> => {
     const text = textarea.value;
     if (!activeNote) {
+      lastPreviewKey = '';
       preview.innerHTML = '<div class="cnEmpty">选择左侧笔记或新建一篇</div>';
-      return;
+      lastPreviewPromise = Promise.resolve();
+      return lastPreviewPromise;
     }
     if (!text.trim()) {
+      lastPreviewKey = '';
       preview.innerHTML = '';
       const emptyBtn = document.createElement('button');
       emptyBtn.type = 'button';
@@ -1053,16 +1106,26 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
         else textarea.focus();
       });
       preview.append(emptyBtn);
-      return;
+      lastPreviewPromise = Promise.resolve();
+      return lastPreviewPromise;
     }
-    try {
-      const mod = await loadNoteMarkdown();
-      if (seq !== renderSeq || disposed) return;
-      preview.replaceChildren(mod.renderNoteDocument(text, vaultIndex));
-    } catch {
-      if (seq !== renderSeq || disposed) return;
-      preview.textContent = text;
+    const nextKey = `${activeNote.id}\u0000${vaultTitleSig}\u0000${text}`;
+    if (!force && nextKey === lastPreviewKey) {
+      return lastPreviewPromise;
     }
+    lastPreviewKey = nextKey;
+    const seq = ++renderSeq;
+    lastPreviewPromise = (async () => {
+      try {
+        const mod = await loadNoteMarkdown();
+        if (seq !== renderSeq || disposed) return;
+        preview.replaceChildren(mod.renderNoteDocument(text, vaultIndex));
+      } catch {
+        if (seq !== renderSeq || disposed) return;
+        preview.textContent = text;
+      }
+    })();
+    return lastPreviewPromise;
   };
 
   const getFolderPath = (parentId: string | null): string[] => {
@@ -1245,6 +1308,7 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
 
   const renderDocHead = () => {
     if (!activeNote) {
+      lastDocHeadFmKey = '';
       docHead.hidden = true;
       titleInput.value = '';
       titleInput.disabled = true;
@@ -1262,6 +1326,7 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
 
     const raw = textarea.value;
     const fm = parseFrontmatter(raw);
+    lastDocHeadFmKey = `${activeNote.id}\u0000${fm.tags.join(',')}`;
     docProps.innerHTML = '';
     for (const tag of fm.tags) {
       const chip = document.createElement('span');
@@ -1596,8 +1661,14 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
               void openNote(node, true, '', mode);
             }
           };
-          main.addEventListener('click', () => activateNode('preview'));
-          main.addEventListener('dblclick', () => activateNode('pin'));
+          row.addEventListener('click', e => {
+            if ((e.target as HTMLElement | null)?.closest('.cnRowActs, button, input, select')) return;
+            activateNode('preview');
+          });
+          row.addEventListener('dblclick', e => {
+            if ((e.target as HTMLElement | null)?.closest('.cnRowActs, button, input, select')) return;
+            activateNode('pin');
+          });
           main.addEventListener('keydown', e => {
             if (e.key === 'Enter' || e.key === ' ') {
               e.preventDefault();
@@ -1843,44 +1914,92 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
   };
 
   /* ---------------- Right Drawer (Outline / Backlinks / AI) ---------------- */
+  const prefersReducedMotion = (): boolean =>
+    typeof window !== 'undefined'
+    && typeof window.matchMedia === 'function'
+    && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  const scrollToHeading = (headingId: string, headingLine: number) => {
+    if (viewMode === 'edit') {
+      const fm = parseFrontmatter(textarea.value);
+      const lines = textarea.value.split('\n');
+      const targetLine = Math.max(0, Math.min(lines.length - 1, fm.bodyLineOffset + headingLine));
+      const pos = lines.slice(0, targetLine).join('\n').length;
+      textarea.focus();
+      textarea.setSelectionRange(pos, pos);
+      if (lines.length > 1 && textarea.scrollHeight > textarea.clientHeight) {
+        const ratio = targetLine / Math.max(1, lines.length - 1);
+        textarea.scrollTop = Math.max(0, Math.round(ratio * (textarea.scrollHeight - textarea.clientHeight) - 24));
+      }
+      return;
+    }
+    const target = preview.querySelector<HTMLElement>(`#${headingId}`);
+    if (target) {
+      target.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'start' });
+    }
+  };
+
   const renderDrawer = () => {
     drawer.hidden = !drawerOpen;
     rightResizer.hidden = !drawerOpen;
-    if (!drawerOpen) return;
-    drawerBody.innerHTML = '';
+    shell.classList.toggle('has-drawer', drawerOpen);
+    if (!drawerOpen) {
+      lastOutlineKey = '';
+      return;
+    }
+    if (editSyncTimer !== null) {
+      window.clearTimeout(editSyncTimer);
+      editSyncTimer = null;
+      rebuildIndex();
+    }
 
     const entry = activeNote ? vaultIndex.byId.get(activeNote.id) ?? null : null;
 
     if (drawerTab === 'outline') {
       if (!entry || !entry.headings.length) {
+        lastOutlineKey = '';
+        drawerBody.innerHTML = '';
         const empty = document.createElement('div');
         empty.className = 'cnEmpty';
         empty.textContent = '当前笔记暂无标题层级';
         drawerBody.append(empty);
         return;
       }
+      const nextOutlineKey = `${entry.id}\u0000${entry.headings.map(h => `${h.level}:${h.id}:${h.text}`).join('\n')}`;
+      if (nextOutlineKey === lastOutlineKey && drawerBody.querySelector('.cnOutlineList')) {
+        return;
+      }
+      lastOutlineKey = nextOutlineKey;
+
+      const list = document.createElement('div');
+      list.className = 'cnOutlineList';
+      const frag = document.createDocumentFragment();
       for (const heading of entry.headings) {
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'cnOutlineItem';
-        btn.style.paddingLeft = `${8 + (heading.level - 1) * 14}px`;
+        btn.dataset.level = String(heading.level);
+        btn.dataset.headingId = heading.id;
+        btn.dataset.headingLine = String(heading.line);
+        btn.style.paddingLeft = `${8 + Math.min(heading.level - 1, 5) * 12}px`;
+        btn.title = heading.text;
         btn.textContent = heading.text;
-        btn.addEventListener('click', () => {
-          if (viewMode === 'edit') {
-            const fm = parseFrontmatter(textarea.value);
-            const lines = textarea.value.split('\n');
-            const pos = lines.slice(0, fm.bodyLineOffset + heading.line).join('\n').length;
-            textarea.focus();
-            textarea.setSelectionRange(pos, pos);
-          } else {
-            const target = preview.querySelector(`#${heading.id}`);
-            target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-          }
-        });
-        drawerBody.append(btn);
+        frag.append(btn);
       }
+      list.append(frag);
+      list.addEventListener('click', e => {
+        const btn = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>('.cnOutlineItem');
+        if (!btn) return;
+        const headingId = btn.dataset.headingId ?? '';
+        const headingLine = Number(btn.dataset.headingLine ?? '0');
+        if (headingId) scrollToHeading(headingId, headingLine);
+      });
+      drawerBody.replaceChildren(list);
       return;
     }
+
+    lastOutlineKey = '';
+    drawerBody.innerHTML = '';
 
     if (drawerTab === 'links') {
       if (!entry) {
@@ -2489,6 +2608,10 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
       window.clearTimeout(autosaveTimer);
       autosaveTimer = null;
     }
+    if (editSyncTimer !== null) {
+      window.clearTimeout(editSyncTimer);
+      editSyncTimer = null;
+    }
     if (!pendingSave) return;
     const { node, content } = pendingSave;
     pendingSave = null;
@@ -2640,6 +2763,10 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
       if (autosaveTimer !== null) {
         window.clearTimeout(autosaveTimer);
         autosaveTimer = null;
+      }
+      if (editSyncTimer !== null) {
+        window.clearTimeout(editSyncTimer);
+        editSyncTimer = null;
       }
       pendingSave = null;
       void saveLocalDraft(activeNote, nextContent);
@@ -3355,7 +3482,8 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
 
   const updateAutocomplete = () => {
     const pos = textarea.selectionStart;
-    const before = textarea.value.slice(0, pos);
+    const sliceStart = Math.max(0, pos - 200);
+    const before = textarea.value.slice(sliceStart, pos);
     const wikiM = before.match(/\[\[([^\]\n]*)$/);
     const tagM = !wikiM ? before.match(/(?:^|[\s(（【\[])#([\p{L}\p{N}_/-]*)$/u) : null;
 
@@ -3400,6 +3528,23 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
     replaceTextareaRange(s, e, left + sel + right, s + left.length, s + left.length + sel.length, false);
   };
 
+  const scheduleEditSync = () => {
+    if (editSyncTimer !== null) window.clearTimeout(editSyncTimer);
+    editSyncTimer = window.setTimeout(() => {
+      editSyncTimer = null;
+      if (disposed || !activeNote) return;
+      rebuildIndex();
+      const fm = parseFrontmatter(textarea.value);
+      const nextFmKey = `${activeNote.id}\u0000${fm.tags.join(',')}`;
+      if (nextFmKey !== lastDocHeadFmKey) {
+        lastDocHeadFmKey = nextFmKey;
+        renderDocHead();
+      }
+      if (viewMode !== 'edit') void renderPreview();
+      if (drawerOpen && drawerTab !== 'ai') renderDrawer();
+    }, 160);
+  };
+
   const scheduleAutosave = () => {
     if (autosaveTimer !== null) window.clearTimeout(autosaveTimer);
     pendingSave = activeNote ? { node: activeNote, content: textarea.value } : null;
@@ -3409,7 +3554,6 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
       pendingSave = null;
       if (target) void saveLocalDraft(target.node, target.content);
     }, 600);
-    if (viewMode !== 'edit') void renderPreview();
   };
 
   const trackSelection = () => {
@@ -3424,13 +3568,16 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
 
   textarea.addEventListener('input', () => {
     if (suppressTextareaInputSync || !activeNote) return;
+    const prevPreviewTab = previewTabId;
+    const prevSyncState = activeNote.syncState;
     if (previewTabId === activeNote.id) previewTabId = null;
     contentsMap[activeNote.id] = textarea.value;
     if (activeNote.syncState === 'synced') activeNote.syncState = 'dirty';
-    rebuildIndex();
-    renderDocHead();
-    renderTabs();
-    renderBarState();
+    if (prevPreviewTab !== previewTabId || prevSyncState !== activeNote.syncState) {
+      renderTabs();
+      renderBarState();
+    }
+    scheduleEditSync();
     scheduleAutosave();
     updateAutocomplete();
   });
@@ -3849,6 +3996,10 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
       if (autosaveTimer !== null) {
         window.clearTimeout(autosaveTimer);
         autosaveTimer = null;
+      }
+      if (editSyncTimer !== null) {
+        window.clearTimeout(editSyncTimer);
+        editSyncTimer = null;
       }
       activeAiStream?.stop();
       activeAiStream = null;

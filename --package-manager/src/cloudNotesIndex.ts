@@ -88,20 +88,21 @@ export function sanitizeNoteSegment(raw: string): string {
 }
 
 export function parseFrontmatter(raw: string): ParsedFrontmatter {
-  const m = raw.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
+  const normalized = raw.startsWith('\uFEFF') ? raw.slice(1) : raw;
+  const m = normalized.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
   if (!m) {
     return {
       hasFrontmatter: false,
       tags: [],
       aliases: [],
-      body: raw,
+      body: normalized,
       rawFrontmatter: '',
       bodyLineOffset: 0,
     };
   }
   const yaml = m[1];
   const rawFrontmatter = m[0];
-  const body = raw.slice(rawFrontmatter.length);
+  const body = normalized.slice(rawFrontmatter.length);
   const bodyLineOffset = rawFrontmatter.split(/\r?\n/).length - 1;
 
   const parseArrayField = (key: string): string[] => {
@@ -200,22 +201,74 @@ export function extractWikilinks(body: string): WikilinkRef[] {
   return out;
 }
 
+export interface CodeFenceSpec {
+  char: '`' | '~';
+  len: number;
+  info: string;
+}
+
+export function matchCodeFenceOpen(line: string): CodeFenceSpec | null {
+  const m = line.match(/^\s{0,3}(`{3,}|~{3,})(.*)$/);
+  if (!m) return null;
+  const char = m[1][0] as '`' | '~';
+  const info = m[2];
+  // CommonMark: backtick fence info strings cannot contain backticks (prevents inline ```code``` from opening a fence).
+  if (char === '`' && info.includes('`')) return null;
+  return { char, len: m[1].length, info };
+}
+
+export function isCodeFenceClose(line: string, fence: Pick<CodeFenceSpec, 'char' | 'len'>): boolean {
+  const m = line.match(/^\s{0,3}(`{3,}|~{3,})[ \t]*$/);
+  return Boolean(m && m[1][0] === fence.char && m[1].length >= fence.len);
+}
+
+export function matchAtxHeading(line: string): { level: number; rawText: string } | null {
+  const m = line.match(/^\s{0,3}(#{1,6})[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$/);
+  if (!m) return null;
+  const rawText = m[2].trim();
+  if (!rawText) return null;
+  return { level: m[1].length, rawText };
+}
+
+function cleanHeadingDisplayText(raw: string): string {
+  return raw
+    .replace(/\[\[([^\[\]\n]+)\]\]/g, (_, inner: string) => {
+      const [targetPart, aliasPart] = inner.split('|');
+      const [targetRaw, headingRaw] = targetPart.split('#');
+      const target = targetRaw.trim();
+      const heading = headingRaw?.trim() ?? '';
+      return aliasPart?.trim() || (heading ? `${target} › ${heading}` : target);
+    })
+    .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, '$1')
+    .replace(/`([^`\n]+)`/g, '$1')
+    .replace(/\*\*([^*\n]+)\*\*/g, '$1')
+    .replace(/~~([^~\n]+)~~/g, '$1')
+    .replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, '$1$2')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 export function extractHeadings(body: string): HeadingRef[] {
   const out: HeadingRef[] = [];
   const lines = body.split(/\r?\n/);
-  let inCode = false;
+  let openFence: CodeFenceSpec | null = null;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    if (/^\s*```/.test(line)) {
-      inCode = !inCode;
+    if (openFence) {
+      if (isCodeFenceClose(line, openFence)) openFence = null;
       continue;
     }
-    if (inCode) continue;
-    const m = line.match(/^(#{1,6})\s+(.+?)\s*#*\s*$/);
-    if (m) {
+    const opened = matchCodeFenceOpen(line);
+    if (opened) {
+      openFence = opened;
+      continue;
+    }
+    const h = matchAtxHeading(line);
+    if (h) {
+      const text = cleanHeadingDisplayText(h.rawText) || h.rawText;
       out.push({
-        level: m[1].length,
-        text: m[2].trim(),
+        level: h.level,
+        text,
         id: `h-${i}`,
         line: i,
       });
@@ -239,32 +292,45 @@ export function rewriteWikilinksOnRename(raw: string, oldTitle: string, newTitle
     .join('');
 }
 
-export function buildVaultIndex(
-  nodes: CloudNoteNode[],
-  contents: Record<string, string>,
-): VaultKnowledgeIndex {
-  const byId = new Map<string, NoteIndexEntry>();
-  const titleMap = new Map<string, string>();
-  const tagMap = new Map<string, Set<string>>();
-  const backlinksMap = new Map<string, BacklinkHit[]>();
+export interface CachedNoteIndexEntry {
+  name: string;
+  parentId: string | null;
+  raw: string;
+  entry: NoteIndexEntry;
+  linkSnippets: Map<string, string>;
+}
 
-  for (const node of nodes) {
-    if (node.isFolder) continue;
-    const raw = contents[node.id] ?? '';
-    const fm = parseFrontmatter(raw);
-    const title = noteTitleFromName(node.name);
-    const inlineTags = extractInlineTags(fm.body);
-    const tags = [...new Set([...fm.tags, ...inlineTags])];
-    const links = extractWikilinks(fm.body);
-    const headings = extractHeadings(fm.body);
-    const excerpt = fm.body
-      .replace(/```[\s\S]*?```/g, ' ')
-      .replace(/[#>*`[\]]/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .slice(0, 180);
+export type VaultIndexCache = Map<string, CachedNoteIndexEntry>;
 
-    const entry: NoteIndexEntry = {
+function buildNoteIndexRecord(node: CloudNoteNode, raw: string): CachedNoteIndexEntry {
+  const fm = parseFrontmatter(raw);
+  const title = noteTitleFromName(node.name);
+  const inlineTags = extractInlineTags(fm.body);
+  const tags = [...new Set([...fm.tags, ...inlineTags])];
+  const links = extractWikilinks(fm.body);
+  const headings = extractHeadings(fm.body);
+  const excerpt = fm.body
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/[#>*`[\]]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 180);
+
+  const linkSnippets = new Map<string, string>();
+  if (links.length) {
+    const lines = fm.body.split(/\r?\n/);
+    for (const link of links) {
+      if (linkSnippets.has(link.raw)) continue;
+      const matchedLine = lines.find(l => l.includes(link.raw)) ?? excerpt;
+      linkSnippets.set(link.raw, matchedLine.trim().slice(0, 110));
+    }
+  }
+
+  return {
+    name: node.name,
+    parentId: node.parentId,
+    raw,
+    entry: {
       id: node.id,
       title,
       parentId: node.parentId,
@@ -275,15 +341,44 @@ export function buildVaultIndex(
       headings,
       body: fm.body,
       excerpt,
-    };
+    },
+    linkSnippets,
+  };
+}
+
+export function buildVaultIndex(
+  nodes: CloudNoteNode[],
+  contents: Record<string, string>,
+  cache?: VaultIndexCache,
+): VaultKnowledgeIndex {
+  const byId = new Map<string, NoteIndexEntry>();
+  const titleMap = new Map<string, string>();
+  const tagMap = new Map<string, Set<string>>();
+  const backlinksMap = new Map<string, BacklinkHit[]>();
+  const activeNoteIds = cache ? new Set<string>() : null;
+  const snippetsById = new Map<string, Map<string, string>>();
+
+  for (const node of nodes) {
+    if (node.isFolder) continue;
+    activeNoteIds?.add(node.id);
+    const raw = contents[node.id] ?? '';
+    const cached = cache?.get(node.id);
+    const record =
+      cached && cached.name === node.name && cached.parentId === node.parentId && cached.raw === raw
+        ? cached
+        : buildNoteIndexRecord(node, raw);
+    if (cache && record !== cached) cache.set(node.id, record);
+
+    const { entry, linkSnippets } = record;
     byId.set(node.id, entry);
-    titleMap.set(title.toLowerCase(), node.id);
-    for (const alias of fm.aliases) {
+    if (linkSnippets.size) snippetsById.set(node.id, linkSnippets);
+    titleMap.set(entry.title.toLowerCase(), node.id);
+    for (const alias of entry.aliases) {
       if (!titleMap.has(alias.toLowerCase())) {
         titleMap.set(alias.toLowerCase(), node.id);
       }
     }
-    for (const tag of tags) {
+    for (const tag of entry.tags) {
       let bucket = tagMap.get(tag);
       if (!bucket) {
         bucket = new Set();
@@ -293,14 +388,20 @@ export function buildVaultIndex(
     }
   }
 
+  if (cache && activeNoteIds) {
+    for (const id of cache.keys()) {
+      if (!activeNoteIds.has(id)) cache.delete(id);
+    }
+  }
+
   for (const entry of byId.values()) {
+    if (!entry.links.length) continue;
     const seenTargets = new Set<string>();
-    const lines = entry.body.split(/\r?\n/);
+    const snippets = snippetsById.get(entry.id);
     for (const link of entry.links) {
       const targetId = titleMap.get(link.target.toLowerCase());
       if (!targetId || targetId === entry.id || seenTargets.has(targetId)) continue;
       seenTargets.add(targetId);
-      const matchedLine = lines.find(l => l.includes(link.raw)) ?? entry.excerpt;
       let list = backlinksMap.get(targetId);
       if (!list) {
         list = [];
@@ -309,7 +410,7 @@ export function buildVaultIndex(
       list.push({
         fromId: entry.id,
         fromTitle: entry.title,
-        snippet: matchedLine.trim().slice(0, 110),
+        snippet: snippets?.get(link.raw) ?? entry.excerpt.slice(0, 110),
       });
     }
   }
