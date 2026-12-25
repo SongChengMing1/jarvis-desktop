@@ -1,28 +1,8 @@
 import type { Token } from 'marked';
 import { addSvgPreview, svgImageUrl } from './chatSvg.ts';
 import { copyButton } from './copyButton.ts';
+import { hljs } from './highlight.ts';
 import { chatMarkdown, typeset } from './math.ts';
-import hljs from 'highlight.js/lib/core';
-import bash from 'highlight.js/lib/languages/bash';
-import c from 'highlight.js/lib/languages/c';
-import cpp from 'highlight.js/lib/languages/cpp';
-import csharp from 'highlight.js/lib/languages/csharp';
-import css from 'highlight.js/lib/languages/css';
-import go from 'highlight.js/lib/languages/go';
-import java from 'highlight.js/lib/languages/java';
-import javascript from 'highlight.js/lib/languages/javascript';
-import json from 'highlight.js/lib/languages/json';
-import powershell from 'highlight.js/lib/languages/powershell';
-import python from 'highlight.js/lib/languages/python';
-import rust from 'highlight.js/lib/languages/rust';
-import sql from 'highlight.js/lib/languages/sql';
-import typescript from 'highlight.js/lib/languages/typescript';
-import xml from 'highlight.js/lib/languages/xml';
-import yaml from 'highlight.js/lib/languages/yaml';
-
-const languages = { bash, c, cpp, csharp, css, go, java, javascript, json, powershell, python, rust, sql, typescript, xml, yaml };
-for (const [name, grammar] of Object.entries(languages)) hljs.registerLanguage(name, grammar);
-hljs.registerAliases(['shell', 'zsh'], { languageName: 'bash' });
 
 export { copyButton };
 
@@ -60,7 +40,7 @@ function codeBlock(source: string, hint: string, complete: boolean) {
   pre.append(code);
   block.append(head, pre);
   if (preview) addSvgPreview(head, pre, preview);
-  if (complete) head.append(copyButton('复制代码', source));
+  if (complete) head.append(copyButton('复制代码', source, 'codeActBtn'));
   return block;
 }
 
@@ -123,7 +103,16 @@ function appendTokens(parent: HTMLElement, tokens: Token[], complete: boolean) {
         parent.append(list);
         break;
       }
-      case 'checkbox': parent.append(token.checked ? '☑ ' : '☐ '); break;
+      case 'checkbox': {
+        const box = document.createElement('span');
+        box.className = token.checked ? 'mdCheck checked' : 'mdCheck';
+        box.setAttribute('aria-hidden', 'true');
+        if (token.checked) {
+          box.innerHTML = '<svg viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></svg>';
+        }
+        parent.append(box);
+        break;
+      }
       case 'link': {
         const safeHref = safeExternalHref(token.href);
         if (safeHref) {
@@ -179,6 +168,71 @@ function appendTokens(parent: HTMLElement, tokens: Token[], complete: boolean) {
       case 'escape': parent.append(token.text); break;
       default: parent.append(token.raw);
     }
+  }
+}
+
+export interface StreamMarkdownState {
+  root: HTMLDivElement;
+  entries: { raw: string; nodes: ChildNode[] }[];
+}
+
+export function createStreamMarkdown(): StreamMarkdownState {
+  const root = document.createElement('div');
+  root.className = 'markdown';
+  return { root, entries: [] };
+}
+
+export function updateStreamMarkdown(state: StreamMarkdownState, source: string): HTMLDivElement {
+  if (source.length > 96000) {
+    state.entries = [];
+    state.root.classList?.add('plain');
+    state.root.textContent = source;
+    return state.root;
+  }
+  if (state.root.classList?.contains('plain')) {
+    state.root.classList.remove('plain');
+    state.root.replaceChildren();
+    state.entries = [];
+  }
+  if (!('childNodes' in state.root) || typeof state.root.removeChild !== 'function') {
+    const fresh = renderMarkdown(source, false);
+    const kids = (fresh as unknown as { children?: Node[] }).children ?? [];
+    state.root.replaceChildren(...kids);
+    return state.root;
+  }
+  try {
+    const tokens = chatMarkdown.lexer(source);
+    let prefix = 0;
+    const maxStable = Math.max(0, tokens.length - 1);
+    while (
+      prefix < state.entries.length
+      && prefix < maxStable
+      && state.entries[prefix].raw === tokens[prefix].raw
+    ) {
+      prefix++;
+    }
+    for (let i = state.entries.length - 1; i >= prefix; i--) {
+      for (const node of state.entries[i].nodes) {
+        if (node.parentNode === state.root) state.root.removeChild(node);
+      }
+    }
+    state.entries.length = prefix;
+    for (let i = prefix; i < tokens.length; i++) {
+      const token = tokens[i];
+      const before = state.root.childNodes.length;
+      appendTokens(state.root, [token], false);
+      const nodes: ChildNode[] = [];
+      for (let j = before; j < state.root.childNodes.length; j++) {
+        nodes.push(state.root.childNodes[j] as ChildNode);
+      }
+      state.entries.push({ raw: token.raw, nodes });
+    }
+    return state.root;
+  } catch {
+    state.entries = [];
+    state.root.classList?.add('plain');
+    state.root.textContent = source;
+    return state.root;
   }
 }
 

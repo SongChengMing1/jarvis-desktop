@@ -75,6 +75,7 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
   const credentialBadge = document.getElementById('cloudCredentialBadge');
   const toggleDrawerBtn = document.getElementById('cloudToggleOauthDrawer') as HTMLButtonElement | null;
   const oauthDrawer = document.getElementById('cloudOauthDrawer');
+  const credBar = document.querySelector<HTMLElement>('.cloudCredBar');
   const oauthFileInput = document.getElementById('cloudOauthFile') as HTMLInputElement | null;
   const clientIdInput = document.getElementById('cloudClientId') as HTMLInputElement | null;
   const clientSecretInput = document.getElementById('cloudClientSecret') as HTMLInputElement | null;
@@ -93,6 +94,25 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
   let vaultPwSettings: VaultMasterPasswordSettingsController | null = null;
   let previewConnectTimer: number | null = null;
   let previewConnectReject: ((reason?: unknown) => void) | null = null;
+  const SECTION_REFRESH_COOLDOWN_MS = 30_000;
+  const lastSectionRefreshAt: Record<CloudSection, number> = { files: 0, notes: 0, vault: 0 };
+
+  const resetSectionCooldowns = () => {
+    lastSectionRefreshAt.files = 0;
+    lastSectionRefreshAt.notes = 0;
+    lastSectionRefreshAt.vault = 0;
+  };
+
+  const refreshSection = (section: CloudSection, force = false) => {
+    const now = Date.now();
+    if (!force && lastSectionRefreshAt[section] && now - lastSectionRefreshAt[section] < SECTION_REFRESH_COOLDOWN_MS) {
+      return;
+    }
+    lastSectionRefreshAt[section] = now;
+    if (section === 'files') filesController?.refresh();
+    else if (section === 'notes') notesController?.refresh();
+    else if (section === 'vault') secretsController?.refresh();
+  };
 
   const SPINNER_SVG = `<svg class="cvSpinner" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3.2-6.9"/></svg>`;
   const CHEVRON_DOWN_SVG = `<svg class="cvChevron" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>`;
@@ -118,6 +138,7 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
   const syncDrawerToggleLabel = () => {
     if (!toggleDrawerBtn || !oauthDrawer) return;
     const expanded = !oauthDrawer.hidden;
+    credBar?.classList.toggle('drawer-open', expanded);
     toggleDrawerBtn.setAttribute('aria-expanded', String(expanded));
     toggleDrawerBtn.setAttribute('aria-controls', 'cloudOauthDrawer');
     toggleDrawerBtn.innerHTML = expanded
@@ -172,9 +193,7 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
       if (pane) pane.hidden = key !== section;
     }
     if (loaded) {
-      if (section === 'files') filesController?.refresh();
-      else if (section === 'notes') notesController?.refresh();
-      else if (section === 'vault') secretsController?.refresh();
+      refreshSection(section);
     }
   };
 
@@ -288,7 +307,7 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
     options.onStatusChange?.(status, vaultUnlocked);
   };
 
-  const refreshStatus = async () => {
+  const refreshStatus = async (scope: 'status-only' | 'active-section' = 'active-section') => {
     try {
       const next = options.nativeWindows
         ? normalizeCloudStatus(await invoke<CloudStatus>('cloud_get_status'))
@@ -296,9 +315,11 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
       status = next;
       loaded = true;
       renderStatus();
-      filesController?.refresh();
-      notesController?.refresh();
-      secretsController?.refresh();
+      if (scope === 'status-only') {
+        secretsController?.refresh();
+      } else {
+        refreshSection(currentSection, true);
+      }
     } catch (err) {
       setNotice(String(err), 'err');
       renderStatus();
@@ -334,11 +355,11 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
         next = connectPreviewCloudDrive();
       }
       status = next;
+      resetSectionCooldowns();
       setNotice('Google Drive 已连接', 'ok');
       options.onToast?.('Google Drive 已连接', '云匣');
-      filesController?.refresh();
-      notesController?.refresh();
-      secretsController?.refresh();
+      if (!dialog.hidden) refreshSection(currentSection, true);
+      else secretsController?.refresh();
     } catch (err) {
       const msg = String(err);
       setNotice(msg, msg.includes('取消') ? 'warn' : 'err');
@@ -393,10 +414,10 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
         ? normalizeCloudStatus(await invoke<CloudStatus>('cloud_disconnect_google_drive'))
         : disconnectPreviewCloudDrive();
       status = next;
+      resetSectionCooldowns();
       setNotice('已断开连接', 'warn');
       secretsController?.lockNow();
-      filesController?.refresh();
-      notesController?.refresh();
+      if (!dialog.hidden) refreshSection(currentSection, true);
     } catch (err) {
       setNotice(String(err), 'err');
     } finally {
@@ -429,9 +450,9 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
       setNotice('连接凭据已保存', 'ok');
       options.onToast?.('连接凭据已保存', '云匣');
       if (wasConnected && !status.connected) {
+        resetSectionCooldowns();
         secretsController?.lockNow();
-        filesController?.refresh();
-        notesController?.refresh();
+        if (!dialog.hidden) refreshSection(currentSection, true);
       }
     } catch (err) {
       setCustomNotice(String(err), 'err');
@@ -459,9 +480,9 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
       syncCloudDirty();
       setNotice('已恢复默认凭据', 'ok');
       if (wasConnected && !status.connected) {
+        resetSectionCooldowns();
         secretsController?.lockNow();
-        filesController?.refresh();
-        notesController?.refresh();
+        if (!dialog.hidden) refreshSection(currentSection, true);
       }
     } catch (err) {
       setCustomNotice(String(err), 'err');
@@ -554,19 +575,17 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
         dialog.showModal();
       }
       if (!loaded) {
-        void refreshStatus();
+        void refreshStatus('active-section');
       } else {
         renderStatus();
         if (!switched) {
-          if (currentSection === 'files') filesController?.refresh();
-          else if (currentSection === 'notes') notesController?.refresh();
-          else if (currentSection === 'vault') secretsController?.refresh();
+          refreshSection(currentSection);
         }
       }
     },
     ensureLoaded() {
       if (!loaded) {
-        void refreshStatus();
+        void refreshStatus('status-only');
       } else {
         renderStatus();
         secretsController?.refresh();

@@ -4,7 +4,10 @@ use std::{
     fs,
     io::ErrorKind,
     path::{Path, PathBuf},
+    sync::Mutex,
 };
+
+static INDEX_IO_LOCK: Mutex<()> = Mutex::new(());
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -118,8 +121,8 @@ impl NotesCache {
         Ok(self.root.join("content").join(format!("{safe}.md")))
     }
 
-    pub fn load_nodes(&self) -> Result<Vec<CloudNoteNode>, String> {
-        match fs::read(&self.index_path()) {
+    fn load_nodes_unlocked(&self) -> Result<Vec<CloudNoteNode>, String> {
+        match fs::read(self.index_path()) {
             Ok(bytes) => {
                 let parsed: NotesIndexFile =
                     serde_json::from_slice(&bytes).map_err(|_| "本地笔记索引损坏")?;
@@ -130,7 +133,7 @@ impl NotesCache {
         }
     }
 
-    pub fn save_nodes(&self, nodes: &[CloudNoteNode]) -> Result<(), String> {
+    fn save_nodes_unlocked(&self, nodes: &[CloudNoteNode]) -> Result<(), String> {
         fs::create_dir_all(&self.root).map_err(|_| "创建本地笔记缓存目录失败")?;
         let data = serde_json::to_vec_pretty(&NotesIndexFile {
             nodes: nodes.to_vec(),
@@ -146,6 +149,28 @@ impl NotesCache {
             let _ = fs::remove_file(&tmp);
             "更新本地笔记索引失败".to_owned()
         })
+    }
+
+    pub fn load_nodes(&self) -> Result<Vec<CloudNoteNode>, String> {
+        let _lock = INDEX_IO_LOCK
+            .lock()
+            .map_err(|_| "本地笔记索引锁异常".to_owned())?;
+        self.load_nodes_unlocked()
+    }
+
+    /// Atomically runs a read-modify-write transaction on `index.json` under `INDEX_IO_LOCK`.
+    /// Callers must never perform slow network I/O inside `change`.
+    pub fn mutate_nodes<R>(
+        &self,
+        change: impl FnOnce(&mut Vec<CloudNoteNode>) -> Result<R, String>,
+    ) -> Result<R, String> {
+        let _lock = INDEX_IO_LOCK
+            .lock()
+            .map_err(|_| "本地笔记索引锁异常".to_owned())?;
+        let mut nodes = self.load_nodes_unlocked()?;
+        let result = change(&mut nodes)?;
+        self.save_nodes_unlocked(&nodes)?;
+        Ok(result)
     }
 
     pub fn read_content(&self, id: &str) -> Result<Option<String>, String> {
@@ -181,40 +206,40 @@ impl NotesCache {
     ) -> Result<CloudNoteNode, String> {
         let safe_id = sanitize_note_id(id)?;
         let safe_name = sanitize_entry_name(name, true)?;
-        let mut nodes = self.load_nodes()?;
-        let node = if let Some(existing) = nodes.iter_mut().find(|n| n.id == safe_id) {
-            existing.name = safe_name;
-            existing.parent_id = parent_id;
-            existing.local_updated_at = now;
-            existing.size = content.len() as u64;
-            existing.sync_state = if existing.remote_id.is_some() {
-                if existing.sync_state == NoteSyncState::Conflict {
-                    NoteSyncState::Conflict
+        self.mutate_nodes(|nodes| {
+            let node = if let Some(existing) = nodes.iter_mut().find(|n| n.id == safe_id) {
+                existing.name = safe_name;
+                existing.parent_id = parent_id;
+                existing.local_updated_at = now;
+                existing.size = content.len() as u64;
+                existing.sync_state = if existing.remote_id.is_some() {
+                    if existing.sync_state == NoteSyncState::Conflict {
+                        NoteSyncState::Conflict
+                    } else {
+                        NoteSyncState::Dirty
+                    }
                 } else {
-                    NoteSyncState::Dirty
-                }
+                    NoteSyncState::OfflineDraft
+                };
+                existing.clone()
             } else {
-                NoteSyncState::OfflineDraft
+                let created = CloudNoteNode {
+                    id: safe_id.clone(),
+                    remote_id: None,
+                    name: safe_name,
+                    parent_id,
+                    is_folder: false,
+                    sync_state: NoteSyncState::OfflineDraft,
+                    remote_modified_time: None,
+                    local_updated_at: now,
+                    size: content.len() as u64,
+                };
+                nodes.push(created.clone());
+                created
             };
-            existing.clone()
-        } else {
-            let created = CloudNoteNode {
-                id: safe_id.clone(),
-                remote_id: None,
-                name: safe_name,
-                parent_id,
-                is_folder: false,
-                sync_state: NoteSyncState::OfflineDraft,
-                remote_modified_time: None,
-                local_updated_at: now,
-                size: content.len() as u64,
-            };
-            nodes.push(created.clone());
-            created
-        };
-        self.write_content(&safe_id, content)?;
-        self.save_nodes(&nodes)?;
-        Ok(node)
+            self.write_content(&safe_id, content)?;
+            Ok(node)
+        })
     }
 
     pub fn merge_remote_list(
@@ -222,58 +247,60 @@ impl NotesCache {
         remote: &[RemoteNoteMeta],
         now: u64,
     ) -> Result<Vec<CloudNoteNode>, String> {
-        let local = self.load_nodes()?;
-        let mut by_remote: BTreeMap<String, CloudNoteNode> = BTreeMap::new();
-        let mut drafts: Vec<CloudNoteNode> = Vec::new();
-        for node in local {
-            if let Some(rid) = node.remote_id.clone() {
-                by_remote.insert(rid, node);
-            } else {
-                drafts.push(node);
+        self.mutate_nodes(|nodes| {
+            let local = std::mem::take(nodes);
+            let mut by_remote: BTreeMap<String, CloudNoteNode> = BTreeMap::new();
+            let mut drafts: Vec<CloudNoteNode> = Vec::new();
+            for node in local {
+                if let Some(rid) = node.remote_id.clone() {
+                    by_remote.insert(rid, node);
+                } else {
+                    drafts.push(node);
+                }
             }
-        }
 
-        let mut merged = Vec::with_capacity(remote.len() + drafts.len());
-        for item in remote {
-            if let Some(mut existing) = by_remote.remove(&item.remote_id) {
-                let remote_changed = item.modified_time.is_some()
-                    && existing.remote_modified_time != item.modified_time;
-                existing.name = item.name.clone();
-                existing.parent_id = item.parent_id.clone();
-                existing.is_folder = item.is_folder;
-                existing.size = item.size;
-                if !item.is_folder && remote_changed {
-                    match existing.sync_state {
-                        NoteSyncState::Dirty | NoteSyncState::Conflict => {
-                            existing.sync_state = NoteSyncState::Conflict;
-                        }
-                        _ => {
-                            existing.remote_modified_time = item.modified_time.clone();
-                            existing.sync_state = NoteSyncState::Synced;
+            let mut merged = Vec::with_capacity(remote.len() + drafts.len());
+            for item in remote {
+                if let Some(mut existing) = by_remote.remove(&item.remote_id) {
+                    let remote_changed = item.modified_time.is_some()
+                        && existing.remote_modified_time != item.modified_time;
+                    existing.name = item.name.clone();
+                    existing.parent_id = item.parent_id.clone();
+                    existing.is_folder = item.is_folder;
+                    existing.size = item.size;
+                    if !item.is_folder && remote_changed {
+                        match existing.sync_state {
+                            NoteSyncState::Dirty | NoteSyncState::Conflict => {
+                                existing.sync_state = NoteSyncState::Conflict;
+                            }
+                            _ => {
+                                existing.remote_modified_time = item.modified_time.clone();
+                                existing.sync_state = NoteSyncState::Synced;
+                            }
                         }
                     }
+                    merged.push(existing);
+                } else {
+                    merged.push(CloudNoteNode {
+                        id: item.remote_id.clone(),
+                        remote_id: Some(item.remote_id.clone()),
+                        name: item.name.clone(),
+                        parent_id: item.parent_id.clone(),
+                        is_folder: item.is_folder,
+                        sync_state: NoteSyncState::Synced,
+                        remote_modified_time: item.modified_time.clone(),
+                        local_updated_at: now,
+                        size: item.size,
+                    });
                 }
-                merged.push(existing);
-            } else {
-                merged.push(CloudNoteNode {
-                    id: item.remote_id.clone(),
-                    remote_id: Some(item.remote_id.clone()),
-                    name: item.name.clone(),
-                    parent_id: item.parent_id.clone(),
-                    is_folder: item.is_folder,
-                    sync_state: NoteSyncState::Synced,
-                    remote_modified_time: item.modified_time.clone(),
-                    local_updated_at: now,
-                    size: item.size,
-                });
             }
-        }
 
-        // Preserve unsynced local offline drafts even when remote refreshes.
-        merged.extend(drafts);
-        sort_nodes(&mut merged);
-        self.save_nodes(&merged)?;
-        Ok(merged)
+            // Preserve unsynced local offline drafts even when remote refreshes.
+            merged.extend(drafts);
+            sort_nodes(&mut merged);
+            *nodes = merged;
+            Ok(nodes.clone())
+        })
     }
 
     pub fn mark_synced(
@@ -286,34 +313,34 @@ impl NotesCache {
         size: u64,
         now: u64,
     ) -> Result<CloudNoteNode, String> {
-        let mut nodes = self.load_nodes()?;
-        let updated = if let Some(node) = nodes.iter_mut().find(|n| n.id == local_id) {
-            node.remote_id = Some(remote_id.to_owned());
-            node.name = name.to_owned();
-            node.parent_id = parent_id;
-            node.sync_state = NoteSyncState::Synced;
-            node.remote_modified_time = remote_modified_time;
-            node.local_updated_at = now;
-            node.size = size;
-            node.clone()
-        } else {
-            let node = CloudNoteNode {
-                id: local_id.to_owned(),
-                remote_id: Some(remote_id.to_owned()),
-                name: name.to_owned(),
-                parent_id,
-                is_folder: false,
-                sync_state: NoteSyncState::Synced,
-                remote_modified_time,
-                local_updated_at: now,
-                size,
+        self.mutate_nodes(|nodes| {
+            let updated = if let Some(node) = nodes.iter_mut().find(|n| n.id == local_id) {
+                node.remote_id = Some(remote_id.to_owned());
+                node.name = name.to_owned();
+                node.parent_id = parent_id;
+                node.sync_state = NoteSyncState::Synced;
+                node.remote_modified_time = remote_modified_time;
+                node.local_updated_at = now;
+                node.size = size;
+                node.clone()
+            } else {
+                let node = CloudNoteNode {
+                    id: local_id.to_owned(),
+                    remote_id: Some(remote_id.to_owned()),
+                    name: name.to_owned(),
+                    parent_id,
+                    is_folder: false,
+                    sync_state: NoteSyncState::Synced,
+                    remote_modified_time,
+                    local_updated_at: now,
+                    size,
+                };
+                nodes.push(node.clone());
+                node
             };
-            nodes.push(node.clone());
-            node
-        };
-        sort_nodes(&mut nodes);
-        self.save_nodes(&nodes)?;
-        Ok(updated)
+            sort_nodes(nodes);
+            Ok(updated)
+        })
     }
 
     pub fn upsert_local_folder(
@@ -325,22 +352,22 @@ impl NotesCache {
     ) -> Result<CloudNoteNode, String> {
         let safe_id = sanitize_note_id(id)?;
         let safe_name = sanitize_entry_name(name, false)?;
-        let mut nodes = self.load_nodes()?;
-        let node = CloudNoteNode {
-            id: safe_id,
-            remote_id: None,
-            name: safe_name,
-            parent_id,
-            is_folder: true,
-            sync_state: NoteSyncState::OfflineDraft,
-            remote_modified_time: None,
-            local_updated_at: now,
-            size: 0,
-        };
-        nodes.push(node.clone());
-        sort_nodes(&mut nodes);
-        self.save_nodes(&nodes)?;
-        Ok(node)
+        self.mutate_nodes(|nodes| {
+            let node = CloudNoteNode {
+                id: safe_id,
+                remote_id: None,
+                name: safe_name,
+                parent_id,
+                is_folder: true,
+                sync_state: NoteSyncState::OfflineDraft,
+                remote_modified_time: None,
+                local_updated_at: now,
+                size: 0,
+            };
+            nodes.push(node.clone());
+            sort_nodes(nodes);
+            Ok(node)
+        })
     }
 
     pub fn move_node(
@@ -354,73 +381,75 @@ impl NotesCache {
             Some(ref pid) if !pid.trim().is_empty() => Some(sanitize_note_id(pid)?),
             _ => None,
         };
-        let mut nodes = self.load_nodes()?;
-        let idx = nodes
-            .iter()
-            .position(|n| n.id == safe_id)
-            .ok_or("找不到指定笔记或目录")?;
-        if let Some(ref pid) = target_parent {
-            let parent_node = nodes
+        self.mutate_nodes(|nodes| {
+            let idx = nodes
                 .iter()
-                .find(|n| n.id == *pid)
-                .ok_or("目标目录不存在")?;
-            if !parent_node.is_folder {
-                return Err("目标位置不是目录".into());
-            }
-            if nodes[idx].is_folder {
-                let mut cur = Some(pid.as_str());
-                while let Some(cid) = cur {
-                    if cid == safe_id {
-                        return Err("不能将目录移动到自身或其子目录中".into());
+                .position(|n| n.id == safe_id)
+                .ok_or("找不到指定笔记或目录")?;
+            if let Some(ref pid) = target_parent {
+                let parent_node = nodes
+                    .iter()
+                    .find(|n| n.id == *pid)
+                    .ok_or("目标目录不存在")?;
+                if !parent_node.is_folder {
+                    return Err("目标位置不是目录".into());
+                }
+                if nodes[idx].is_folder {
+                    let mut cur = Some(pid.as_str());
+                    while let Some(cid) = cur {
+                        if cid == safe_id {
+                            return Err("不能将目录移动到自身或其子目录中".into());
+                        }
+                        cur = nodes
+                            .iter()
+                            .find(|n| n.id == cid)
+                            .and_then(|n| n.parent_id.as_deref());
                     }
-                    cur = nodes
-                        .iter()
-                        .find(|n| n.id == cid)
-                        .and_then(|n| n.parent_id.as_deref());
                 }
             }
-        }
-        nodes[idx].parent_id = target_parent;
-        nodes[idx].local_updated_at = now;
-        if nodes[idx].remote_id.is_some() && nodes[idx].sync_state == NoteSyncState::Synced {
-            nodes[idx].sync_state = NoteSyncState::Dirty;
-        }
-        let updated = nodes[idx].clone();
-        sort_nodes(&mut nodes);
-        self.save_nodes(&nodes)?;
-        Ok(updated)
+            nodes[idx].parent_id = target_parent;
+            nodes[idx].local_updated_at = now;
+            if nodes[idx].remote_id.is_some() && nodes[idx].sync_state == NoteSyncState::Synced {
+                nodes[idx].sync_state = NoteSyncState::Dirty;
+            }
+            let updated = nodes[idx].clone();
+            sort_nodes(nodes);
+            Ok(updated)
+        })
     }
 
     pub fn remove_subtree(&self, item_id: &str) -> Result<Vec<CloudNoteNode>, String> {
         let safe_id = sanitize_note_id(item_id)?;
-        let nodes = self.load_nodes()?;
-        let mut to_remove = vec![safe_id.clone()];
-        let mut cursor = 0;
-        while cursor < to_remove.len() {
-            let parent = to_remove[cursor].clone();
-            cursor += 1;
-            for node in &nodes {
-                if node.parent_id.as_deref() == Some(parent.as_str())
-                    && !to_remove.iter().any(|id| id == &node.id)
-                {
-                    to_remove.push(node.id.clone());
+        self.mutate_nodes(|nodes| {
+            let existing = std::mem::take(nodes);
+            let mut to_remove = vec![safe_id.clone()];
+            let mut cursor = 0;
+            while cursor < to_remove.len() {
+                let parent = to_remove[cursor].clone();
+                cursor += 1;
+                for node in &existing {
+                    if node.parent_id.as_deref() == Some(parent.as_str())
+                        && !to_remove.iter().any(|id| id == &node.id)
+                    {
+                        to_remove.push(node.id.clone());
+                    }
                 }
             }
-        }
-        let mut removed = Vec::new();
-        let mut kept = Vec::with_capacity(nodes.len());
-        for node in nodes {
-            if to_remove.iter().any(|id| id == &node.id) {
-                if !node.is_folder {
-                    self.remove_content(&node.id);
+            let mut removed = Vec::new();
+            let mut kept = Vec::with_capacity(existing.len());
+            for node in existing {
+                if to_remove.iter().any(|id| id == &node.id) {
+                    if !node.is_folder {
+                        self.remove_content(&node.id);
+                    }
+                    removed.push(node);
+                } else {
+                    kept.push(node);
                 }
-                removed.push(node);
-            } else {
-                kept.push(node);
             }
-        }
-        self.save_nodes(&kept)?;
-        Ok(removed)
+            *nodes = kept;
+            Ok(removed)
+        })
     }
 
     pub fn root(&self) -> &Path {
@@ -874,5 +903,153 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn concurrent_mutations_never_lose_index_updates_or_commit_errors() {
+        use std::sync::{Arc, Barrier};
+        use std::thread;
+
+        let dir = std::env::temp_dir().join(format!(
+            "jarvis-notes-cache-concurrent-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        let cache = NotesCache::new(dir.clone());
+
+        // Pre-seed remote nodes that will be concurrently marked synced and patched via mutate_nodes.
+        for i in 0..4 {
+            cache
+                .upsert_local_draft(
+                    &format!("seed-{i}"),
+                    &format!("seed-{i}.md"),
+                    None,
+                    &format!("# Seed {i}"),
+                    1,
+                )
+                .expect("seed draft");
+        }
+
+        let worker_count = 8usize;
+        let barrier = Arc::new(Barrier::new(worker_count));
+        let mut handles = Vec::with_capacity(worker_count);
+
+        for tid in 0..worker_count {
+            let root = dir.clone();
+            let bar = Arc::clone(&barrier);
+            handles.push(thread::spawn(move || {
+                let local_cache = NotesCache::new(root);
+                bar.wait();
+                match tid {
+                    0..=3 => {
+                        for k in 0..10 {
+                            let id = format!("draft-{tid}-{k}");
+                            let body = format!("# Note {tid}-{k}");
+                            local_cache
+                                .upsert_local_draft(&id, &format!("{id}.md"), None, &body, 100 + k)
+                                .expect("concurrent upsert_local_draft");
+                        }
+                    }
+                    4..=5 => {
+                        for k in 0..6 {
+                            let id = format!("dir-{tid}-{k}");
+                            local_cache
+                                .upsert_local_folder(&id, &format!("Folder-{tid}-{k}"), None, 200)
+                                .expect("concurrent upsert_local_folder");
+                        }
+                    }
+                    6 => {
+                        for i in 0..4 {
+                            let id = format!("seed-{i}");
+                            local_cache
+                                .mark_synced(
+                                    &id,
+                                    &format!("remote-{i}"),
+                                    &format!("seed-{i}.md"),
+                                    None,
+                                    Some(format!("t-{i}")),
+                                    8,
+                                    300,
+                                )
+                                .expect("concurrent mark_synced");
+                        }
+                    }
+                    _ => {
+                        for k in 0..8 {
+                            let id = format!("mut-{k}");
+                            local_cache
+                                .mutate_nodes(|nodes| {
+                                    nodes.push(CloudNoteNode {
+                                        id: id.clone(),
+                                        remote_id: None,
+                                        name: format!("{id}.md"),
+                                        parent_id: None,
+                                        is_folder: false,
+                                        sync_state: NoteSyncState::OfflineDraft,
+                                        remote_modified_time: None,
+                                        local_updated_at: 400 + k,
+                                        size: 0,
+                                    });
+                                    sort_nodes(nodes);
+                                    Ok(())
+                                })
+                                .expect("concurrent mutate_nodes");
+                        }
+                    }
+                }
+            }));
+        }
+
+        for handle in handles {
+            handle.join().expect("worker thread must not panic");
+        }
+
+        let nodes = cache.load_nodes().expect("load final nodes");
+        // Expected: 4 seeds + 4*10 drafts + 2*6 folders + 8 mutated = 64 unique nodes.
+        assert_eq!(nodes.len(), 64, "no concurrent update may be lost");
+        for tid in 0..4 {
+            for k in 0..10 {
+                let id = format!("draft-{tid}-{k}");
+                assert!(nodes.iter().any(|n| n.id == id), "missing {id}");
+                assert_eq!(
+                    cache.read_content(&id).unwrap().as_deref(),
+                    Some(format!("# Note {tid}-{k}").as_str())
+                );
+            }
+        }
+        for tid in 4..=5 {
+            for k in 0..6 {
+                let id = format!("dir-{tid}-{k}");
+                assert!(
+                    nodes.iter().any(|n| n.id == id && n.is_folder),
+                    "missing folder {id}"
+                );
+            }
+        }
+        for i in 0..4 {
+            let seed = nodes
+                .iter()
+                .find(|n| n.id == format!("seed-{i}"))
+                .expect("missing seed");
+            assert_eq!(seed.sync_state, NoteSyncState::Synced);
+            assert_eq!(
+                seed.remote_id.as_deref(),
+                Some(format!("remote-{i}").as_str())
+            );
+        }
+        for k in 0..8 {
+            let id = format!("mut-{k}");
+            assert!(nodes.iter().any(|n| n.id == id), "missing mutated {id}");
+        }
+
+        // Failed mutate_nodes transaction must not persist partial mutations.
+        let err = cache.mutate_nodes::<()>(|nodes| {
+            nodes.clear();
+            Err("simulated failure".into())
+        });
+        assert!(err.is_err());
+        assert_eq!(cache.load_nodes().unwrap().len(), 64);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

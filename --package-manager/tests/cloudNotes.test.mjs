@@ -189,7 +189,9 @@ test('notebook implementation wires rename/move/AI commands and omits excluded f
   assert.match(css, /\.cnHeadIconBtn\s*\{[\s\S]*?flex:\s*none;/);
   assert.match(css, /\.cnTreeChildren\s*\{[\s\S]*?border-left:/);
   assert.match(css, /\.cnResizer\s*\{[\s\S]*?cursor:\s*col-resize;/);
-  assert.match(css, /html\[data-theme="ivory"\]\s+\.cnRowActBtn\s*\{[\s\S]*?(?:#C47239|var\(--iv-accent-strong\))/);
+  assert.match(css, /\.cnRowActBtn\s*\{[\s\S]*?color:\s*var\(--ov-muted\)/);
+  assert.match(css, /\.cnRowActBtn:is\(:hover,\s*:focus-visible\)\s*\{[\s\S]*?color:\s*var\(--ov-accent-strong\)/);
+  assert.doesNotMatch(css, /html\[data-theme="ivory"\]\s+\.cnRowActBtn/);
   assert.match(css, /\.cnTab\.preview\s+\.cnTabTitle\s*\{[\s\S]*?font-style:\s*italic;/);
 });
 

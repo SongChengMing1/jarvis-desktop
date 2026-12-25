@@ -332,6 +332,7 @@ export function initCloudFiles(options: CloudFilesOptions): CloudFilesController
   let loadError: string | null = null;
   let loadSeq = 0;
   let lastLoadedAt = 0;
+  let filterDebounceTimer: number | null = null;
 
   container.innerHTML = '';
 
@@ -414,8 +415,16 @@ export function initCloudFiles(options: CloudFilesOptions): CloudFilesController
     }
   };
 
+  const clearFilterDebounce = () => {
+    if (filterDebounceTimer !== null) {
+      globalThis.clearTimeout(filterDebounceTimer);
+      filterDebounceTimer = null;
+    }
+  };
+
   const navigateToFolder = (nextStack: { id: string | null; name: string }[]) => {
     stack = nextStack;
+    clearFilterDebounce();
     if (searchQuery) {
       searchQuery = '';
       filterInput.value = '';
@@ -586,7 +595,9 @@ export function initCloudFiles(options: CloudFilesOptions): CloudFilesController
       makeSortHead('修改时间', 'modifiedTime', true),
       actsHead,
     );
-    listWrap.append(head);
+    const useFrag = typeof document.createDocumentFragment === 'function';
+    const fragHost: DocumentFragment | HTMLElement = useFrag ? document.createDocumentFragment() : listWrap;
+    fragHost.append(head);
 
     for (const item of list) {
       const row = document.createElement('div');
@@ -666,13 +677,15 @@ export function initCloudFiles(options: CloudFilesOptions): CloudFilesController
       });
 
       row.append(main, size, time, acts);
-      listWrap.append(row);
+      fragHost.append(row);
     }
+    if (useFrag) listWrap.append(fragHost);
   };
 
   const loadList = async () => {
     const seq = ++loadSeq;
     if (!isConnected()) {
+      clearFilterDebounce();
       stack = [{ id: null, name: 'Files' }];
       items = [];
       currentResolvedFolderId = null;
@@ -768,12 +781,17 @@ export function initCloudFiles(options: CloudFilesOptions): CloudFilesController
 
   filterInput.addEventListener('input', () => {
     searchQuery = filterInput.value;
-    renderList();
+    clearFilterDebounce();
+    filterDebounceTimer = Number(globalThis.setTimeout(() => {
+      filterDebounceTimer = null;
+      renderList();
+    }, 120));
   });
   filterInput.addEventListener('keydown', e => {
     if (e.key === 'Escape' && filterInput.value) {
       e.preventDefault();
       e.stopPropagation();
+      clearFilterDebounce();
       searchQuery = '';
       filterInput.value = '';
       renderList();
@@ -797,6 +815,7 @@ export function initCloudFiles(options: CloudFilesOptions): CloudFilesController
     },
     dispose() {
       loadSeq++;
+      clearFilterDebounce();
       container.removeEventListener('keydown', handleShortcutKeyDown);
       if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
         window.removeEventListener('focus', onWindowFocus);

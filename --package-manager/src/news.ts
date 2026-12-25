@@ -106,7 +106,9 @@ export function setupNews(
   let running = false;
   let pending = false;
   let refreshQueued = false;
-  let timer: number;
+  let timer = 0;
+  let searchDebounceTimer = 0;
+  let lastSourceSig = '';
   let next = 0;
   let translating = false;
   let aiError = '';
@@ -227,7 +229,7 @@ export function setupNews(
     } catch { feedback('请使用有效的 HTTPS RSS 或 Atom 地址。', true); }
   };
   const isExpandedOpen = () =>
-    Boolean(hostOptions.standalone || isDialogVisible(newsDialog) || newsDialog?.classList.contains('preview-open'));
+    Boolean(isDialogVisible(newsDialog) || newsDialog?.classList.contains('preview-open'));
 
   el('saveFeeds').onclick = () => {
     if (name.value.trim() || url.value.trim()) return feedback('请先添加订阅或清空输入框。', true);
@@ -241,9 +243,6 @@ export function setupNews(
     setSectionDirty('feeds', false);
     pruneCache();
     saveCache();
-    if (native) {
-      void invoke('broadcast_event', { event: 'jarvis:news-options-updated', payload: {} }).catch(() => {});
-    }
     if (!hostOptions.standalone && dialog?.open) dialog.close();
     toast('新闻设置已保存');
     render();
@@ -308,10 +307,14 @@ export function setupNews(
       const sourceNames = [...new Set([...sources.map(s => s.name), ...items.map(item => item.source)].filter(Boolean))];
       if (selectedSource && !sourceNames.includes(selectedSource)) selectedSource = '';
       if (sourceFilter) {
-        sourceFilter.replaceChildren(
-          new Option('全部来源', ''),
-          ...sourceNames.map(src => new Option(src, src)),
-        );
+        const sig = sourceNames.join('\u0001');
+        if (sig !== lastSourceSig || !sourceFilter.children?.length) {
+          lastSourceSig = sig;
+          sourceFilter.replaceChildren(
+            new Option('全部来源', ''),
+            ...sourceNames.map(src => new Option(src, src)),
+          );
+        }
         sourceFilter.value = selectedSource;
       }
       const q = searchQuery.trim().toLowerCase();
@@ -341,7 +344,9 @@ export function setupNews(
       });
       expanded.scrollTop = offset;
     }
-    renderList(list, items.slice(0, 10), emptyText, items.length > 4);
+    if (list && !list.hidden) {
+      renderList(list, items.slice(0, 10), emptyText, items.length > 4);
+    }
   }
 
   function renderList(
@@ -368,6 +373,7 @@ export function setupNews(
           clearBtn.className = 'h-btn';
           clearBtn.textContent = '清除筛选';
           clearBtn.onclick = () => {
+            clearSearchDebounce();
             selectedSource = '';
             searchQuery = '';
             if (sourceFilter) sourceFilter.value = '';
@@ -402,6 +408,8 @@ export function setupNews(
       container.append(empty);
       return;
     }
+    const useFrag = typeof document.createDocumentFragment === 'function';
+    const host: DocumentFragment | HTMLElement = useFrag ? document.createDocumentFragment() : container;
     for (const [i, item] of (rolling ? [...items, ...items] : items).entries()) {
       const row = document.createElement('li');
       const button = document.createElement('button');
@@ -458,8 +466,9 @@ export function setupNews(
       } else {
         row.append(button);
       }
-      container.append(row);
+      host.append(row);
     }
+    if (useFrag) container.append(host);
   }
 
   async function translateTitles() {
@@ -559,8 +568,16 @@ export function setupNews(
     }
   }
 
+  const clearSearchDebounce = () => {
+    if (searchDebounceTimer) {
+      window.clearTimeout(searchDebounceTimer);
+      searchDebounceTimer = 0;
+    }
+  };
+
   if (sourceFilter) {
     sourceFilter.onchange = () => {
+      clearSearchDebounce();
       selectedSource = sourceFilter.value;
       expanded.scrollTop = 0;
       render();
@@ -569,13 +586,18 @@ export function setupNews(
   if (searchInput) {
     searchInput.oninput = () => {
       searchQuery = searchInput.value;
-      expanded.scrollTop = 0;
-      render();
+      clearSearchDebounce();
+      searchDebounceTimer = window.setTimeout(() => {
+        searchDebounceTimer = 0;
+        expanded.scrollTop = 0;
+        render();
+      }, 120);
     };
     searchInput.onkeydown = event => {
       if (event.key === 'Escape' && searchInput.value) {
         event.preventDefault();
         event.stopPropagation();
+        clearSearchDebounce();
         searchQuery = '';
         searchInput.value = '';
         expanded.scrollTop = 0;
@@ -610,21 +632,56 @@ export function setupNews(
     else openSettings('feeds');
   };
   render();
-  const sync = (visible: boolean) => {
-    if (!native || visible === running) return;
-    running = visible;
-    clearInterval(timer);
-    if (!running) return;
-    function tick() {
-      if (pending) return;
+  const isDocHidden = () => Boolean(typeof document !== 'undefined' && document.hidden);
+  let pollingActive = false;
+  const stopPolling = () => {
+    pollingActive = false;
+    if (timer) {
+      window.clearInterval(timer);
+      timer = 0;
+    }
+  };
+  const tick = () => {
+    if (!running || isDocHidden() || pending) return;
+    if (list && !list.hidden) {
       Array.from(list.querySelectorAll('time')).forEach(time => {
         time.textContent = age(Number(time.dataset.time));
       });
-      if (Date.now() >= next) void update();
-      else if (options.model) void translateTitles();
     }
+    if (Date.now() >= next) void update();
+    else if (options.model) void translateTitles();
+  };
+  const startPolling = () => {
+    if (!native || !running || isDocHidden() || pollingActive) return;
+    pollingActive = true;
     tick();
     timer = window.setInterval(tick, 60000);
   };
-  return Object.assign(sync, { openView, reloadOptions, refresh: () => void update(true) });
+  const onVisibilityChange = () => {
+    if (!running) return;
+    if (isDocHidden()) stopPolling();
+    else startPolling();
+  };
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', onVisibilityChange);
+  }
+  const sync = (visible: boolean) => {
+    if (!native || visible === running) return;
+    running = visible;
+    if (!running) {
+      stopPolling();
+      clearSearchDebounce();
+      return;
+    }
+    startPolling();
+  };
+  const dispose = () => {
+    running = false;
+    stopPolling();
+    clearSearchDebounce();
+    if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    }
+  };
+  return Object.assign(sync, { openView, reloadOptions, refresh: () => void update(true), dispose });
 }

@@ -3,8 +3,8 @@ use std::{
     path::PathBuf,
     ptr::null_mut,
     sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        Mutex,
+        atomic::{AtomicU64, Ordering},
     },
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -81,7 +81,7 @@ pub(crate) struct DisplayInfo {
     scale_factor: f64,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct WorkbenchStateSnapshot {
     main_visible: bool,
@@ -109,18 +109,58 @@ struct WorkbenchInner {
     hotkey_error: Option<String>,
     quick_chat_height: f64,
     fullscreen_hidden: bool,
+    last_emitted_snapshot: Option<WorkbenchStateSnapshot>,
+}
+
+impl WorkbenchInner {
+    fn matches_last_emitted(
+        &self,
+        main_visible: bool,
+        main_maximized: bool,
+        quick_chat_visible: bool,
+    ) -> bool {
+        let Some(last) = self.last_emitted_snapshot.as_ref() else {
+            return false;
+        };
+        last.main_visible == main_visible
+            && last.main_maximized == main_maximized
+            && last.quick_chat_visible == quick_chat_visible
+            && last.capsule == self.capsule
+            && last.hotkey_enabled == self.hotkey_enabled
+            && last.hotkey_registered == self.hotkey_registered
+            && last.hotkey_error == self.hotkey_error
+            && last.fullscreen_hidden == self.fullscreen_hidden
+    }
+
+    fn build_snapshot(
+        &self,
+        main_visible: bool,
+        main_maximized: bool,
+        quick_chat_visible: bool,
+    ) -> WorkbenchStateSnapshot {
+        WorkbenchStateSnapshot {
+            main_visible,
+            main_maximized,
+            quick_chat_visible,
+            capsule: self.capsule,
+            hotkey_enabled: self.hotkey_enabled,
+            hotkey_registered: self.hotkey_registered,
+            hotkey_error: self.hotkey_error.clone(),
+            fullscreen_hidden: self.fullscreen_hidden,
+        }
+    }
 }
 
 pub(crate) struct WorkbenchState {
     inner: Mutex<WorkbenchInner>,
-    capsule_enabled_flag: Arc<AtomicBool>,
+    fullscreen_watch: win32::FullscreenWatchControl,
 }
 
 impl Default for WorkbenchState {
     fn default() -> Self {
         let capsule = CapsuleConfig::default();
         Self {
-            capsule_enabled_flag: Arc::new(AtomicBool::new(capsule.enabled)),
+            fullscreen_watch: win32::FullscreenWatchControl::new(capsule.enabled),
             inner: Mutex::new(WorkbenchInner {
                 capsule,
                 hotkey_enabled: true,
@@ -128,6 +168,7 @@ impl Default for WorkbenchState {
                 hotkey_error: None,
                 quick_chat_height: QUICK_CHAT_DEFAULT_LOGICAL_HEIGHT,
                 fullscreen_hidden: false,
+                last_emitted_snapshot: None,
             }),
         }
     }
@@ -136,12 +177,11 @@ impl Default for WorkbenchState {
 impl WorkbenchState {
     pub(crate) fn apply_initial_config(&self, capsule: CapsuleConfig, hotkey_enabled: bool) {
         let clean = capsule.sanitized();
-        self.capsule_enabled_flag
-            .store(clean.enabled, Ordering::Relaxed);
         if let Ok(mut guard) = self.inner.lock() {
             guard.capsule = clean;
             guard.hotkey_enabled = hotkey_enabled;
         }
+        self.fullscreen_watch.set_enabled(clean.enabled);
     }
 
     pub(crate) fn capsule(&self) -> CapsuleConfig {
@@ -150,16 +190,21 @@ impl WorkbenchState {
 
     pub(crate) fn set_capsule(&self, capsule: CapsuleConfig) -> CapsuleConfig {
         let clean = capsule.sanitized();
-        self.capsule_enabled_flag
-            .store(clean.enabled, Ordering::Relaxed);
-        if let Ok(mut guard) = self.inner.lock() {
+        let prev_enabled = if let Ok(mut guard) = self.inner.lock() {
+            let prev = guard.capsule.enabled;
             guard.capsule = clean;
+            prev
+        } else {
+            !clean.enabled
+        };
+        if prev_enabled != clean.enabled {
+            self.fullscreen_watch.set_enabled(clean.enabled);
         }
         clean
     }
 
-    pub(crate) fn capsule_enabled_flag(&self) -> Arc<AtomicBool> {
-        Arc::clone(&self.capsule_enabled_flag)
+    fn fullscreen_watch_control(&self) -> win32::FullscreenWatchControl {
+        self.fullscreen_watch.clone()
     }
 
     pub(crate) fn hotkey_enabled(&self) -> bool {
@@ -202,7 +247,7 @@ impl WorkbenchState {
             .unwrap_or(false)
     }
 
-    pub(crate) fn snapshot(&self, app: &AppHandle) -> WorkbenchStateSnapshot {
+    fn window_visibility_flags(app: &AppHandle) -> (bool, bool, bool) {
         let main_win = app.get_webview_window(MAIN_LABEL);
         let main_visible = main_win
             .as_ref()
@@ -216,7 +261,20 @@ impl WorkbenchState {
             .get_webview_window(QUICK_CHAT_LABEL)
             .and_then(|w| w.hwnd().ok())
             .is_some_and(|h| win32::is_window_effectively_shown(h.0.cast()));
+        (main_visible, main_maximized, quick_chat_visible)
+    }
 
+    pub(crate) fn snapshot(&self, app: &AppHandle) -> WorkbenchStateSnapshot {
+        let (main_visible, main_maximized, quick_chat_visible) = Self::window_visibility_flags(app);
+        self.snapshot_with_flags(main_visible, main_maximized, quick_chat_visible)
+    }
+
+    fn snapshot_with_flags(
+        &self,
+        main_visible: bool,
+        main_maximized: bool,
+        quick_chat_visible: bool,
+    ) -> WorkbenchStateSnapshot {
         let Ok(guard) = self.inner.lock() else {
             return WorkbenchStateSnapshot {
                 main_visible,
@@ -229,23 +287,78 @@ impl WorkbenchState {
                 fullscreen_hidden: false,
             };
         };
-        WorkbenchStateSnapshot {
-            main_visible,
-            main_maximized,
-            quick_chat_visible,
-            capsule: guard.capsule,
-            hotkey_enabled: guard.hotkey_enabled,
-            hotkey_registered: guard.hotkey_registered,
-            hotkey_error: guard.hotkey_error.clone(),
-            fullscreen_hidden: guard.fullscreen_hidden,
+        guard.build_snapshot(main_visible, main_maximized, quick_chat_visible)
+    }
+
+    fn snapshot_and_mark_emitted(&self, app: &AppHandle) -> (WorkbenchStateSnapshot, bool) {
+        let (main_visible, main_maximized, quick_chat_visible) = Self::window_visibility_flags(app);
+        self.snapshot_and_mark_emitted_with_flags(main_visible, main_maximized, quick_chat_visible)
+    }
+
+    fn snapshot_and_mark_emitted_with_flags(
+        &self,
+        main_visible: bool,
+        main_maximized: bool,
+        quick_chat_visible: bool,
+    ) -> (WorkbenchStateSnapshot, bool) {
+        let Ok(mut guard) = self.inner.lock() else {
+            return (
+                WorkbenchStateSnapshot {
+                    main_visible,
+                    main_maximized,
+                    quick_chat_visible,
+                    capsule: CapsuleConfig::default(),
+                    hotkey_enabled: true,
+                    hotkey_registered: false,
+                    hotkey_error: None,
+                    fullscreen_hidden: false,
+                },
+                true,
+            );
+        };
+        let changed = !guard.matches_last_emitted(main_visible, main_maximized, quick_chat_visible);
+        let snapshot = guard.build_snapshot(main_visible, main_maximized, quick_chat_visible);
+        if changed {
+            guard.last_emitted_snapshot = Some(snapshot.clone());
         }
+        (snapshot, changed)
+    }
+
+    fn take_changed_snapshot(&self, app: &AppHandle) -> Option<WorkbenchStateSnapshot> {
+        let (main_visible, main_maximized, quick_chat_visible) = Self::window_visibility_flags(app);
+        self.take_changed_snapshot_with_flags(main_visible, main_maximized, quick_chat_visible)
+    }
+
+    fn take_changed_snapshot_with_flags(
+        &self,
+        main_visible: bool,
+        main_maximized: bool,
+        quick_chat_visible: bool,
+    ) -> Option<WorkbenchStateSnapshot> {
+        let Ok(mut guard) = self.inner.lock() else {
+            return None;
+        };
+        if guard.matches_last_emitted(main_visible, main_maximized, quick_chat_visible) {
+            return None;
+        }
+        let snapshot = guard.build_snapshot(main_visible, main_maximized, quick_chat_visible);
+        guard.last_emitted_snapshot = Some(snapshot.clone());
+        Some(snapshot)
     }
 }
 
 fn emit_workbench_state(app: &AppHandle) -> WorkbenchStateSnapshot {
-    let snapshot = app.state::<WorkbenchState>().snapshot(app);
-    let _ = app.emit("trove:workbench-state", &snapshot);
+    let (snapshot, changed) = app.state::<WorkbenchState>().snapshot_and_mark_emitted(app);
+    if changed {
+        let _ = app.emit("trove:workbench-state", &snapshot);
+    }
     snapshot
+}
+
+fn emit_workbench_state_if_changed(app: &AppHandle) {
+    if let Some(snapshot) = app.state::<WorkbenchState>().take_changed_snapshot(app) {
+        let _ = app.emit("trove:workbench-state", &snapshot);
+    }
 }
 
 fn primary_work_area(window: &WebviewWindow) -> tauri::Result<Option<(WorkAreaRect, DisplayInfo)>> {
@@ -448,8 +561,11 @@ pub(crate) async fn drag_edge_capsule(app: AppHandle) -> Result<WorkbenchStateSn
     let current = state.capsule();
     let updated = capsule_from_cursor(area, info.scale_factor, pt.x, pt.y, current.enabled);
     state.set_capsule(updated);
-    position_capsule_window(&app, false).map_err(|e| e.to_string())?;
-    Ok(emit_workbench_state(&app))
+    position_capsule_window_in_area(&app, area, info.scale_factor, false)
+        .map_err(|e| e.to_string())?;
+    // Return the live snapshot directly to the dragging capsule window without
+    // broadcasting to main/quick-chat every frame; `commit_edge_capsule` broadcasts once on drop.
+    Ok(state.snapshot(&app))
 }
 
 #[tauri::command]
@@ -553,27 +669,27 @@ pub(crate) async fn open_capsule_menu(app: AppHandle) -> Result<(), String> {
         match chosen {
             MENU_QUICK_CHAT => {
                 let _ = show_quick_chat_window(&app_handle);
-                let _ = emit_workbench_state(&app_handle);
+                emit_workbench_state_if_changed(&app_handle);
             }
             MENU_TAB_CHAT => {
                 let _ = restore_main_window(&app_handle, Some("chat"), None, None);
-                let _ = emit_workbench_state(&app_handle);
+                emit_workbench_state_if_changed(&app_handle);
             }
             MENU_TAB_NEWS => {
                 let _ = restore_main_window(&app_handle, Some("news"), None, None);
-                let _ = emit_workbench_state(&app_handle);
+                emit_workbench_state_if_changed(&app_handle);
             }
             MENU_TAB_TRENDING => {
                 let _ = restore_main_window(&app_handle, Some("trending"), None, None);
-                let _ = emit_workbench_state(&app_handle);
+                emit_workbench_state_if_changed(&app_handle);
             }
             MENU_TAB_CLOUD => {
                 let _ = restore_main_window(&app_handle, Some("cloud"), None, None);
-                let _ = emit_workbench_state(&app_handle);
+                emit_workbench_state_if_changed(&app_handle);
             }
             MENU_TAB_SETTINGS => {
                 let _ = restore_main_window(&app_handle, Some("settings"), None, None);
-                let _ = emit_workbench_state(&app_handle);
+                emit_workbench_state_if_changed(&app_handle);
             }
             MENU_FLIP_SIDE => {
                 let next_side = match current.side {
@@ -688,7 +804,6 @@ fn restore_main_window(
     } else {
         let _ = main.set_focus();
     }
-    let _ = main.emit("trove:main-shown", ());
     if let Some(target_tab) = tab
         && !target_tab.is_empty()
     {
@@ -816,7 +931,7 @@ fn show_quick_chat_window(app: &AppHandle) -> Result<(), String> {
             if let Ok(hwnd) = win_clone.hwnd() {
                 win32::hide_window(hwnd.0.cast());
             }
-            let _ = emit_workbench_state(&app_clone);
+            emit_workbench_state_if_changed(&app_clone);
         }
         WindowEvent::CloseRequested { api, .. } => {
             api.prevent_close();
@@ -824,7 +939,7 @@ fn show_quick_chat_window(app: &AppHandle) -> Result<(), String> {
             if let Ok(hwnd) = win_clone.hwnd() {
                 win32::hide_window(hwnd.0.cast());
             }
-            let _ = emit_workbench_state(&app_clone);
+            emit_workbench_state_if_changed(&app_clone);
         }
         _ => {}
     });
@@ -901,15 +1016,24 @@ fn position_capsule_window(app: &AppHandle, update_size: bool) -> tauri::Result<
     let Some(main) = app.get_webview_window(MAIN_LABEL) else {
         return Ok(());
     };
-    let Some(capsule) = app.get_webview_window(CAPSULE_LABEL) else {
+    let Some((area, info)) = primary_work_area(&main)? else {
         return Ok(());
     };
-    let Some((area, info)) = primary_work_area(&main)? else {
+    position_capsule_window_in_area(app, area, info.scale_factor, update_size)
+}
+
+fn position_capsule_window_in_area(
+    app: &AppHandle,
+    area: WorkAreaRect,
+    scale_factor: f64,
+    update_size: bool,
+) -> tauri::Result<()> {
+    let Some(capsule) = app.get_webview_window(CAPSULE_LABEL) else {
         return Ok(());
     };
     let state = app.state::<WorkbenchState>();
     let cfg = state.capsule();
-    let rect = resolve_capsule_rect(area, cfg, info.scale_factor);
+    let rect = resolve_capsule_rect(area, cfg, scale_factor);
     state.set_capsule(CapsuleConfig {
         enabled: cfg.enabled,
         side: rect.side,
@@ -965,20 +1089,16 @@ pub(crate) fn refit_on_display_change(app: &AppHandle) -> tauri::Result<()> {
     {
         let _ = position_quick_chat_window(app, &qc);
     }
-    if let Some(main) = app.get_webview_window(MAIN_LABEL)
-        && let Ok(Some((_, info))) = primary_work_area(&main)
-    {
-        let _ = app.emit("hud-display-changed", info);
-    }
     Ok(())
 }
 
+#[allow(dead_code)]
 pub(crate) struct FullscreenMonitor(win32::FullscreenWatcher);
 
 impl FullscreenMonitor {
     pub(crate) fn start(app: AppHandle) -> io::Result<Self> {
-        let enabled_flag = app.state::<WorkbenchState>().capsule_enabled_flag();
-        let watcher = win32::FullscreenWatcher::start(enabled_flag, move |fullscreen| {
+        let watch_control = app.state::<WorkbenchState>().fullscreen_watch_control();
+        let watcher = win32::FullscreenWatcher::start(watch_control, move |fullscreen| {
             let handle = app.clone();
             let _ = app.run_on_main_thread(move || {
                 handle
@@ -990,7 +1110,7 @@ impl FullscreenMonitor {
                         format!("全屏状态变化时更新侧边胶囊失败：{error}"),
                     );
                 }
-                let _ = emit_workbench_state(&handle);
+                emit_workbench_state_if_changed(&handle);
             });
         })?;
         Ok(Self(watcher))
@@ -1012,7 +1132,7 @@ pub fn setup(app: &App, main: &WebviewWindow, autostart_launch: bool) -> tauri::
             if let Ok(hwnd) = main_close.hwnd() {
                 win32::hide_window(hwnd.0.cast());
             }
-            let _ = emit_workbench_state(&app_events);
+            emit_workbench_state_if_changed(&app_events);
         }
         WindowEvent::ScaleFactorChanged { .. } => {
             if let Err(error) = refit_on_display_change(&app_events) {
@@ -1020,7 +1140,7 @@ pub fn setup(app: &App, main: &WebviewWindow, autostart_launch: bool) -> tauri::
             }
         }
         WindowEvent::Focused(_) | WindowEvent::Resized(_) => {
-            let _ = emit_workbench_state(&app_events);
+            emit_workbench_state_if_changed(&app_events);
         }
         _ => {}
     });
@@ -1074,7 +1194,7 @@ pub fn setup(app: &App, main: &WebviewWindow, autostart_launch: bool) -> tauri::
                 let handle = app_handle.clone();
                 let _ = app_handle.run_on_main_thread(move || {
                     let _ = toggle_main_window(&handle);
-                    let _ = emit_workbench_state(&handle);
+                    emit_workbench_state_if_changed(&handle);
                 });
             }
         })
@@ -1083,21 +1203,21 @@ pub fn setup(app: &App, main: &WebviewWindow, autostart_launch: bool) -> tauri::
                 let handle = app.clone();
                 let _ = app.run_on_main_thread(move || {
                     let _ = restore_main_window(&handle, None, None, None);
-                    let _ = emit_workbench_state(&handle);
+                    emit_workbench_state_if_changed(&handle);
                 });
             }
             "quick-chat" => {
                 let handle = app.clone();
                 let _ = app.run_on_main_thread(move || {
                     let _ = show_quick_chat_window(&handle);
-                    let _ = emit_workbench_state(&handle);
+                    emit_workbench_state_if_changed(&handle);
                 });
             }
             "settings" => {
                 let handle = app.clone();
                 let _ = app.run_on_main_thread(move || {
                     let _ = restore_main_window(&handle, Some("settings"), None, None);
-                    let _ = emit_workbench_state(&handle);
+                    emit_workbench_state_if_changed(&handle);
                 });
             }
             "toggle-capsule" => {
@@ -1149,7 +1269,7 @@ pub fn setup(app: &App, main: &WebviewWindow, autostart_launch: bool) -> tauri::
                             format!("快捷键唤出快捷对话失败：{error}"),
                         );
                     }
-                    let _ = emit_workbench_state(&handle);
+                    emit_workbench_state_if_changed(&handle);
                 });
             })),
             on_display_change: Some(Box::new(move || {
@@ -1168,7 +1288,7 @@ pub fn setup(app: &App, main: &WebviewWindow, autostart_launch: bool) -> tauri::
                 let handle = app_wake.clone();
                 let _ = app_wake.run_on_main_thread(move || {
                     let _ = restore_main_window(&handle, None, None, None);
-                    let _ = emit_workbench_state(&handle);
+                    emit_workbench_state_if_changed(&handle);
                 });
             })),
         },
@@ -1186,7 +1306,7 @@ pub fn setup(app: &App, main: &WebviewWindow, autostart_launch: bool) -> tauri::
     if !autostart_launch {
         let _ = restore_main_window(app.handle(), None, None, None);
     }
-    let _ = emit_workbench_state(app.handle());
+    emit_workbench_state_if_changed(app.handle());
     Ok(())
 }
 
@@ -1297,4 +1417,55 @@ fn desktop_icons() -> Option<HWND> {
 
 fn wide(value: &str) -> Vec<u16> {
     value.encode_utf16().chain([0]).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn deduplicates_identical_workbench_state_snapshots_until_state_changes() {
+        let state = WorkbenchState::default();
+
+        // First call emits because nothing has been emitted yet.
+        let first = state.take_changed_snapshot_with_flags(true, false, false);
+        assert!(first.is_some());
+
+        // Repeated resize/focus ticks with unchanged flags must not emit.
+        assert!(
+            state
+                .take_changed_snapshot_with_flags(true, false, false)
+                .is_none()
+        );
+        let (_, changed) = state.snapshot_and_mark_emitted_with_flags(true, false, false);
+        assert!(!changed);
+
+        // Toggling main_maximized emits once, then suppresses repeats.
+        let (maxed, changed) = state.snapshot_and_mark_emitted_with_flags(true, true, false);
+        assert!(changed);
+        assert!(maxed.main_maximized);
+        assert!(
+            state
+                .take_changed_snapshot_with_flags(true, true, false)
+                .is_none()
+        );
+
+        // Capsule drag updates internal state without emitting, and commit emits once.
+        let dragged = CapsuleConfig {
+            enabled: true,
+            side: EdgeSide::Left,
+            y_ratio: 0.72,
+        };
+        state.set_capsule(dragged);
+        let live_drag_snap = state.snapshot_with_flags(true, true, false);
+        assert_eq!(live_drag_snap.capsule, dragged);
+        let (committed, changed) = state.snapshot_and_mark_emitted_with_flags(true, true, false);
+        assert!(changed);
+        assert_eq!(committed.capsule, dragged);
+        assert!(
+            state
+                .take_changed_snapshot_with_flags(true, true, false)
+                .is_none()
+        );
+    }
 }

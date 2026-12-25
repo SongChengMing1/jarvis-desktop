@@ -1,5 +1,4 @@
 import { invoke } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
 
 export type SettingsSection = 'models' | 'feeds' | 'trending' | 'cloud' | 'desktop';
 
@@ -235,7 +234,7 @@ export function openSettings(section: SettingsSection = 'models') {
   requestSectionChange(section);
 }
 
-export function setupSettings(native: boolean, toast: (message: string) => void) {
+export function setupSettings(_native: boolean, _toast: (message: string) => void) {
   const dialog = getDialog();
   const openBtn = document.getElementById('openSettings');
   const closeBtn = document.getElementById('closeSettings');
@@ -262,16 +261,4 @@ export function setupSettings(native: boolean, toast: (message: string) => void)
     updateNavBadges();
     hideUnsavedBanner();
   });
-
-  if (native) {
-    void listen<string>('jarvis:navigate-section', event => {
-      const target = event.payload as SettingsSection;
-      if (target && target in SECTION_LABELS) {
-        dirtySections.clear();
-        updateNavBadges();
-        dialog?.dispatchEvent(new Event('prepare-settings'));
-        applySection(target);
-      }
-    }).catch(() => toast('设置页签同步不可用'));
-  }
 }

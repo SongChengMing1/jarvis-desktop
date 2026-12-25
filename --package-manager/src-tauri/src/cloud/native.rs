@@ -687,20 +687,25 @@ pub(crate) fn with_valid_token_and_workspace<T>(
         let _guard = state.auth_lock.lock().map_err(|_| "云匣状态锁异常")?;
         read_auth_unlocked(&path)?
     };
+    let prev_access_token = snapshot.access_token.clone();
+    let prev_refresh_token = snapshot.refresh_token.clone();
+    let prev_expires_at = snapshot.expires_at_unix;
+    let existing_ws = snapshot.workspace.clone().filter(|ws| {
+        !ws.root_id.is_empty()
+            && !ws.files_id.is_empty()
+            && !ws.notes_id.is_empty()
+            && !ws.vault_id.is_empty()
+    });
+    let had_workspace = existing_ws.is_some();
     let token = ensure_valid_access_token(&mut snapshot)?;
-    let ws = match snapshot.workspace.clone() {
-        Some(existing)
-            if !existing.root_id.is_empty()
-                && !existing.files_id.is_empty()
-                && !existing.notes_id.is_empty()
-                && !existing.vault_id.is_empty() =>
-        {
-            existing
-        }
-        _ => ensure_workspace_folders(&token)?,
+    let ws = match existing_ws {
+        Some(existing) => existing,
+        None => ensure_workspace_folders(&token)?,
     };
-    let token_changed = snapshot.access_token.is_some();
-    if token_changed || snapshot.workspace.is_none() {
+    let token_changed = snapshot.access_token != prev_access_token
+        || snapshot.refresh_token != prev_refresh_token
+        || snapshot.expires_at_unix != prev_expires_at;
+    if token_changed || !had_workspace {
         let _guard = state.auth_lock.lock().map_err(|_| "云匣状态锁异常")?;
         let mut current = read_auth_unlocked(&path)?;
         current.access_token = snapshot.access_token;
@@ -872,61 +877,76 @@ fn wait_for_oauth_callback(
 #[tauri::command]
 pub(crate) async fn cloud_get_status(
     app: AppHandle,
-    state: State<'_, CloudState>,
+    _state: State<'_, CloudState>,
 ) -> Result<CloudStatus, String> {
-    let path = auth_path(&app)?;
-    let _guard = state.auth_lock.lock().map_err(|_| "云匣状态锁异常")?;
-    let auth = read_auth_unlocked(&path)?;
-    Ok(build_status(&auth))
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<CloudState>();
+        let path = auth_path(&app)?;
+        let _guard = state.auth_lock.lock().map_err(|_| "云匣状态锁异常")?;
+        let auth = read_auth_unlocked(&path)?;
+        Ok(build_status(&auth))
+    })
+    .await
+    .map_err(|_| "读取云匣状态任务意外中断".to_owned())?
 }
 
 #[tauri::command]
 pub(crate) async fn cloud_save_custom_oauth(
     app: AppHandle,
-    state: State<'_, CloudState>,
+    _state: State<'_, CloudState>,
     input: CustomOAuthInput,
 ) -> Result<CloudStatus, String> {
     let creds = resolve_custom_oauth_input(&input)?;
-    let path = auth_path(&app)?;
-    let _guard = state.auth_lock.lock().map_err(|_| "云匣状态锁异常")?;
-    let mut auth = read_auth_unlocked(&path)?;
-    let client_changed = auth
-        .custom_client
-        .as_ref()
-        .is_none_or(|existing| existing.client_id != creds.client_id);
-    auth.custom_client = Some(creds);
-    if client_changed {
-        auth.access_token = None;
-        auth.refresh_token = None;
-        auth.expires_at_unix = None;
-        auth.account_email = None;
-        auth.account_name = None;
-        auth.workspace = None;
-        auth.last_verified_at = None;
-    }
-    write_auth_unlocked(&path, &auth)?;
-    Ok(build_status(&auth))
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<CloudState>();
+        let path = auth_path(&app)?;
+        let _guard = state.auth_lock.lock().map_err(|_| "云匣状态锁异常")?;
+        let mut auth = read_auth_unlocked(&path)?;
+        let client_changed = auth
+            .custom_client
+            .as_ref()
+            .is_none_or(|existing| existing.client_id != creds.client_id);
+        auth.custom_client = Some(creds);
+        if client_changed {
+            auth.access_token = None;
+            auth.refresh_token = None;
+            auth.expires_at_unix = None;
+            auth.account_email = None;
+            auth.account_name = None;
+            auth.workspace = None;
+            auth.last_verified_at = None;
+        }
+        write_auth_unlocked(&path, &auth)?;
+        Ok(build_status(&auth))
+    })
+    .await
+    .map_err(|_| "保存 OAuth 凭据任务意外中断".to_owned())?
 }
 
 #[tauri::command]
 pub(crate) async fn cloud_clear_custom_oauth(
     app: AppHandle,
-    state: State<'_, CloudState>,
+    _state: State<'_, CloudState>,
 ) -> Result<CloudStatus, String> {
-    let path = auth_path(&app)?;
-    let _guard = state.auth_lock.lock().map_err(|_| "云匣状态锁异常")?;
-    let mut auth = read_auth_unlocked(&path)?;
-    if auth.custom_client.take().is_some() {
-        auth.access_token = None;
-        auth.refresh_token = None;
-        auth.expires_at_unix = None;
-        auth.account_email = None;
-        auth.account_name = None;
-        auth.workspace = None;
-        auth.last_verified_at = None;
-        write_auth_unlocked(&path, &auth)?;
-    }
-    Ok(build_status(&auth))
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<CloudState>();
+        let path = auth_path(&app)?;
+        let _guard = state.auth_lock.lock().map_err(|_| "云匣状态锁异常")?;
+        let mut auth = read_auth_unlocked(&path)?;
+        if auth.custom_client.take().is_some() {
+            auth.access_token = None;
+            auth.refresh_token = None;
+            auth.expires_at_unix = None;
+            auth.account_email = None;
+            auth.account_name = None;
+            auth.workspace = None;
+            auth.last_verified_at = None;
+            write_auth_unlocked(&path, &auth)?;
+        }
+        Ok(build_status(&auth))
+    })
+    .await
+    .map_err(|_| "清除 OAuth 凭据任务意外中断".to_owned())?
 }
 
 #[tauri::command]
@@ -937,19 +957,20 @@ pub(crate) fn cloud_cancel_oauth(state: State<'_, CloudState>) {
 #[tauri::command]
 pub(crate) async fn cloud_connect_google_drive(
     app: AppHandle,
-    state: State<'_, CloudState>,
+    _state: State<'_, CloudState>,
 ) -> Result<CloudStatus, String> {
-    let path = auth_path(&app)?;
-    let client = {
-        let _guard = state.auth_lock.lock().map_err(|_| "云匣状态锁异常")?;
-        let auth = read_auth_unlocked(&path)?;
-        active_client(&auth)?.0
-    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<CloudState>();
+        let path = auth_path(&app)?;
+        let client = {
+            let _guard = state.auth_lock.lock().map_err(|_| "云匣状态锁异常")?;
+            let auth = read_auth_unlocked(&path)?;
+            active_client(&auth)?.0
+        };
 
-    let start_gen = state.oauth_cancel_gen.fetch_add(1, Ordering::Relaxed) + 1;
-    let cancel_gen = Arc::clone(&state.oauth_cancel_gen);
+        let start_gen = state.oauth_cancel_gen.fetch_add(1, Ordering::Relaxed) + 1;
+        let cancel_gen = Arc::clone(&state.oauth_cancel_gen);
 
-    let (tokens, user_info, workspace) = tauri::async_runtime::spawn_blocking(move || {
         let verifier = base64url_no_pad(&random_bytes(32)?);
         let challenge = pkce_code_challenge(&verifier);
         let oauth_state = base64url_no_pad(&random_bytes(16)?);
@@ -971,63 +992,63 @@ pub(crate) async fn cloud_connect_google_drive(
         let tokens = exchange_auth_code(&client, &code, &verifier, &redirect_uri)?;
         let user_info = fetch_user_info(&tokens.access_token).ok();
         let workspace = ensure_workspace_folders(&tokens.access_token)?;
-        Ok::<_, String>((tokens, user_info, workspace))
+
+        let _guard = state.auth_lock.lock().map_err(|_| "云匣状态锁异常")?;
+        let mut auth = read_auth_unlocked(&path)?;
+        auth.access_token = Some(tokens.access_token);
+        auth.expires_at_unix = Some(now_unix_secs() + tokens.expires_in.unwrap_or(3600));
+        if let Some(refresh) = tokens.refresh_token
+            && !refresh.is_empty()
+        {
+            auth.refresh_token = Some(refresh);
+        }
+        if let Some(info) = user_info {
+            auth.account_email = info.email;
+            auth.account_name = info.name;
+        }
+        auth.workspace = Some(workspace);
+        auth.last_verified_at = Some(now_unix_secs());
+        write_auth_unlocked(&path, &auth)?;
+        Ok(build_status(&auth))
     })
     .await
-    .map_err(|_| "OAuth 授权任务意外中断".to_owned())??;
-
-    let _guard = state.auth_lock.lock().map_err(|_| "云匣状态锁异常")?;
-    let mut auth = read_auth_unlocked(&path)?;
-    auth.access_token = Some(tokens.access_token);
-    auth.expires_at_unix = Some(now_unix_secs() + tokens.expires_in.unwrap_or(3600));
-    if let Some(refresh) = tokens.refresh_token
-        && !refresh.is_empty()
-    {
-        auth.refresh_token = Some(refresh);
-    }
-    if let Some(info) = user_info {
-        auth.account_email = info.email;
-        auth.account_name = info.name;
-    }
-    auth.workspace = Some(workspace);
-    auth.last_verified_at = Some(now_unix_secs());
-    write_auth_unlocked(&path, &auth)?;
-    Ok(build_status(&auth))
+    .map_err(|_| "OAuth 授权任务意外中断".to_owned())?
 }
 
 #[tauri::command]
 pub(crate) async fn cloud_disconnect_google_drive(
     app: AppHandle,
-    state: State<'_, CloudState>,
+    _state: State<'_, CloudState>,
 ) -> Result<CloudStatus, String> {
-    if let Ok(mut guard) = state.vault_session.lock() {
-        if let Some(mut session) = guard.take() {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<CloudState>();
+        if let Ok(mut guard) = state.vault_session.lock()
+            && let Some(mut session) = guard.take()
+        {
             session.lock();
         }
-    }
-    let path = auth_path(&app)?;
-    let (token_to_revoke, updated_status) = {
-        let _guard = state.auth_lock.lock().map_err(|_| "云匣状态锁异常")?;
-        let mut auth = read_auth_unlocked(&path)?;
-        let token = auth
-            .refresh_token
-            .clone()
-            .or_else(|| auth.access_token.clone());
-        auth.access_token = None;
-        auth.refresh_token = None;
-        auth.expires_at_unix = None;
-        auth.account_email = None;
-        auth.account_name = None;
-        auth.workspace = None;
-        auth.last_verified_at = None;
-        write_auth_unlocked(&path, &auth)?;
-        (token, build_status(&auth))
-    };
+        let path = auth_path(&app)?;
+        let (token_to_revoke, updated_status) = {
+            let _guard = state.auth_lock.lock().map_err(|_| "云匣状态锁异常")?;
+            let mut auth = read_auth_unlocked(&path)?;
+            let token = auth
+                .refresh_token
+                .clone()
+                .or_else(|| auth.access_token.clone());
+            auth.access_token = None;
+            auth.refresh_token = None;
+            auth.expires_at_unix = None;
+            auth.account_email = None;
+            auth.account_name = None;
+            auth.workspace = None;
+            auth.last_verified_at = None;
+            write_auth_unlocked(&path, &auth)?;
+            (token, build_status(&auth))
+        };
 
-    if let Some(token) = token_to_revoke
-        && !token.is_empty()
-    {
-        let _ = tauri::async_runtime::spawn_blocking(move || {
+        if let Some(token) = token_to_revoke
+            && !token.is_empty()
+        {
             let form = format!("token={}", percent_encode_query_component(&token));
             let _ = google_http_request(
                 "POST",
@@ -1037,44 +1058,45 @@ pub(crate) async fn cloud_disconnect_google_drive(
                 Some(form.as_bytes()),
                 5000,
             );
-        })
-        .await;
-    }
+        }
 
-    Ok(updated_status)
+        Ok(updated_status)
+    })
+    .await
+    .map_err(|_| "断开云端连接任务意外中断".to_owned())?
 }
 
 #[tauri::command]
 pub(crate) async fn cloud_ensure_workspace(
     app: AppHandle,
-    state: State<'_, CloudState>,
+    _state: State<'_, CloudState>,
 ) -> Result<CloudStatus, String> {
-    let path = auth_path(&app)?;
-    let mut snapshot = {
-        let _guard = state.auth_lock.lock().map_err(|_| "云匣状态锁异常")?;
-        read_auth_unlocked(&path)?
-    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<CloudState>();
+        let path = auth_path(&app)?;
+        let mut snapshot = {
+            let _guard = state.auth_lock.lock().map_err(|_| "云匣状态锁异常")?;
+            read_auth_unlocked(&path)?
+        };
 
-    let (updated_auth, user_info, workspace) = tauri::async_runtime::spawn_blocking(move || {
         let token = ensure_valid_access_token(&mut snapshot)?;
         let user_info = fetch_user_info(&token).ok();
         let workspace = ensure_workspace_folders(&token)?;
-        Ok::<_, String>((snapshot, user_info, workspace))
+
+        let _guard = state.auth_lock.lock().map_err(|_| "云匣状态锁异常")?;
+        let mut auth = read_auth_unlocked(&path)?;
+        auth.access_token = snapshot.access_token;
+        auth.refresh_token = snapshot.refresh_token;
+        auth.expires_at_unix = snapshot.expires_at_unix;
+        if let Some(info) = user_info {
+            auth.account_email = info.email;
+            auth.account_name = info.name;
+        }
+        auth.workspace = Some(workspace);
+        auth.last_verified_at = Some(now_unix_secs());
+        write_auth_unlocked(&path, &auth)?;
+        Ok(build_status(&auth))
     })
     .await
-    .map_err(|_| "校验云端空间任务中断".to_owned())??;
-
-    let _guard = state.auth_lock.lock().map_err(|_| "云匣状态锁异常")?;
-    let mut auth = read_auth_unlocked(&path)?;
-    auth.access_token = updated_auth.access_token;
-    auth.refresh_token = updated_auth.refresh_token;
-    auth.expires_at_unix = updated_auth.expires_at_unix;
-    if let Some(info) = user_info {
-        auth.account_email = info.email;
-        auth.account_name = info.name;
-    }
-    auth.workspace = Some(workspace);
-    auth.last_verified_at = Some(now_unix_secs());
-    write_auth_unlocked(&path, &auth)?;
-    Ok(build_status(&auth))
+    .map_err(|_| "校验云端空间任务中断".to_owned())?
 }

@@ -2,11 +2,7 @@ use std::{
     io,
     mem::size_of,
     ptr::null_mut,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-        mpsc::{self, RecvTimeoutError, Sender},
-    },
+    sync::{Arc, Condvar, Mutex},
     thread::{self, JoinHandle},
     time::Duration,
 };
@@ -517,42 +513,132 @@ pub(super) fn is_fullscreen_app_active() -> bool {
     hr >= 0 && is_fullscreen_notification_state(state)
 }
 
+struct WatchState {
+    enabled: bool,
+    stopped: bool,
+}
+
+/// Shared state/condvar controller that wakes `FullscreenWatcher` immediately on
+/// capsule enable/disable or shutdown, and parks it with zero wakeups while disabled.
+#[derive(Clone)]
+pub(super) struct FullscreenWatchControl {
+    inner: Arc<(Mutex<WatchState>, Condvar)>,
+}
+
+impl FullscreenWatchControl {
+    pub(super) fn new(enabled: bool) -> Self {
+        Self {
+            inner: Arc::new((
+                Mutex::new(WatchState {
+                    enabled,
+                    stopped: false,
+                }),
+                Condvar::new(),
+            )),
+        }
+    }
+
+    pub(super) fn set_enabled(&self, enabled: bool) {
+        let (lock, cvar) = &*self.inner;
+        if let Ok(mut state) = lock.lock()
+            && state.enabled != enabled
+        {
+            state.enabled = enabled;
+            cvar.notify_all();
+        }
+    }
+
+    pub(super) fn stop(&self) {
+        let (lock, cvar) = &*self.inner;
+        if let Ok(mut state) = lock.lock() {
+            state.stopped = true;
+            cvar.notify_all();
+        }
+    }
+}
+
 /// Lightweight low-frequency watcher that hides the side capsule automatically during
 /// fullscreen games, videos, or presentations and restores it when leaving fullscreen.
+/// When the capsule is disabled, the worker parks on a `Condvar` with zero periodic wakeups.
 pub(super) struct FullscreenWatcher {
-    stop: Sender<()>,
+    control: FullscreenWatchControl,
     worker: Option<JoinHandle<()>>,
 }
 
 impl FullscreenWatcher {
     pub(super) fn start(
-        capsule_enabled: Arc<AtomicBool>,
+        control: FullscreenWatchControl,
         on_change: impl Fn(bool) + Send + 'static,
     ) -> io::Result<Self> {
-        let (stop, stopped) = mpsc::channel();
+        Self::start_with_probe(
+            control,
+            FULLSCREEN_POLL_INTERVAL,
+            is_fullscreen_app_active,
+            on_change,
+        )
+    }
+
+    fn start_with_probe(
+        control: FullscreenWatchControl,
+        poll_interval: Duration,
+        mut probe: impl FnMut() -> bool + Send + 'static,
+        on_change: impl Fn(bool) + Send + 'static,
+    ) -> io::Result<Self> {
+        let worker_control = control.clone();
         let worker = thread::Builder::new()
             .name("trove-fullscreen-watch".into())
             .spawn(move || {
                 let mut was_fullscreen = false;
+                let (lock, cvar) = &*worker_control.inner;
                 loop {
-                    let fullscreen = if capsule_enabled.load(Ordering::Relaxed) {
-                        is_fullscreen_app_active()
-                    } else {
-                        false
+                    let enabled = {
+                        let Ok(mut state) = lock.lock() else {
+                            break;
+                        };
+                        if !state.enabled && !state.stopped {
+                            if was_fullscreen {
+                                was_fullscreen = false;
+                                drop(state);
+                                on_change(false);
+                                continue;
+                            }
+                            while !state.enabled && !state.stopped {
+                                state = match cvar.wait(state) {
+                                    Ok(guard) => guard,
+                                    Err(_) => return,
+                                };
+                            }
+                        }
+                        if state.stopped {
+                            break;
+                        }
+                        state.enabled
                     };
+
+                    if !enabled {
+                        continue;
+                    }
+
+                    let fullscreen = probe();
                     if fullscreen != was_fullscreen {
                         was_fullscreen = fullscreen;
                         on_change(fullscreen);
                     }
-                    if stopped.recv_timeout(FULLSCREEN_POLL_INTERVAL)
-                        != Err(RecvTimeoutError::Timeout)
-                    {
+
+                    let Ok(state) = lock.lock() else {
+                        break;
+                    };
+                    if state.stopped {
                         break;
                     }
+                    if !state.enabled {
+                        continue;
+                    }
+                    let _ = cvar.wait_timeout(state, poll_interval);
                 }
             })?;
         Ok(Self {
-            stop,
+            control,
             worker: Some(worker),
         })
     }
@@ -560,9 +646,71 @@ impl FullscreenWatcher {
 
 impl Drop for FullscreenWatcher {
     fn drop(&mut self) {
-        let _ = self.stop.send(());
+        self.control.stop();
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::mpsc;
+
+    #[test]
+    fn fullscreen_watcher_parks_with_zero_wakeups_when_disabled_and_wakes_on_enable() {
+        let control = FullscreenWatchControl::new(false);
+        let probes = Arc::new(AtomicUsize::new(0));
+        let fullscreen_flag = Arc::new(AtomicBool::new(true));
+        let (tx, rx) = mpsc::channel();
+
+        let probes_worker = Arc::clone(&probes);
+        let fs_worker = Arc::clone(&fullscreen_flag);
+        let watcher = FullscreenWatcher::start_with_probe(
+            control.clone(),
+            Duration::from_millis(15),
+            move || {
+                probes_worker.fetch_add(1, Ordering::SeqCst);
+                fs_worker.load(Ordering::SeqCst)
+            },
+            move |value| {
+                let _ = tx.send(value);
+            },
+        )
+        .expect("watcher should start");
+
+        // While disabled, the worker must never wake to probe.
+        thread::sleep(Duration::from_millis(80));
+        assert_eq!(probes.load(Ordering::SeqCst), 0);
+
+        // Enabling wakes the worker immediately and reports fullscreen=true.
+        control.set_enabled(true);
+        assert_eq!(
+            rx.recv_timeout(Duration::from_millis(300)),
+            Ok(true),
+            "should report fullscreen immediately upon enabling"
+        );
+        assert!(probes.load(Ordering::SeqCst) >= 1);
+
+        // Disabling resets fullscreen=false and parks the thread again.
+        control.set_enabled(false);
+        assert_eq!(
+            rx.recv_timeout(Duration::from_millis(300)),
+            Ok(false),
+            "should reset fullscreen state when disabled"
+        );
+        thread::sleep(Duration::from_millis(30));
+        let probes_after_disable = probes.load(Ordering::SeqCst);
+        thread::sleep(Duration::from_millis(80));
+        assert_eq!(
+            probes.load(Ordering::SeqCst),
+            probes_after_disable,
+            "must not continue polling while disabled"
+        );
+
+        // Dropping while parked must join cleanly without hanging.
+        drop(watcher);
     }
 }

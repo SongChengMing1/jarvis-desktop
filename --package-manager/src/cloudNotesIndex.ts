@@ -46,6 +46,10 @@ export interface NoteIndexEntry {
   headings: HeadingRef[];
   body: string;
   excerpt: string;
+  titleLower?: string;
+  aliasesLower?: string[];
+  tagsLower?: string[];
+  bodyLower?: string;
 }
 
 export interface BacklinkHit {
@@ -341,6 +345,10 @@ function buildNoteIndexRecord(node: CloudNoteNode, raw: string): CachedNoteIndex
       headings,
       body: fm.body,
       excerpt,
+      titleLower: title.toLowerCase(),
+      aliasesLower: fm.aliases.map(a => a.toLowerCase()),
+      tagsLower: tags.map(t => t.toLowerCase()),
+      bodyLower: fm.body.toLowerCase(),
     },
     linkSnippets,
   };
@@ -436,11 +444,15 @@ export function searchVault(
       });
       continue;
     }
+    const titleLower = entry.titleLower ?? entry.title.toLowerCase();
+    const aliasesLower = entry.aliasesLower ?? entry.aliases.map(a => a.toLowerCase());
+    const tagsLower = entry.tagsLower ?? entry.tags.map(t => t.toLowerCase());
+    const bodyLower = entry.bodyLower ?? entry.body.toLowerCase();
     const titleHit =
-      entry.title.toLowerCase().includes(q) ||
-      entry.aliases.some(a => a.toLowerCase().includes(q));
-    const tagHit = tagQ.length > 0 && entry.tags.some(t => t.toLowerCase().includes(tagQ));
-    const bodyIdx = entry.body.toLowerCase().indexOf(q);
+      titleLower.includes(q) ||
+      aliasesLower.some(a => a.includes(q));
+    const tagHit = tagQ.length > 0 && tagsLower.some(t => t.includes(tagQ));
+    const bodyIdx = bodyLower.indexOf(q);
 
     if (!titleHit && !tagHit && bodyIdx < 0) continue;
 

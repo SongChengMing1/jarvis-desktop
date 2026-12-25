@@ -42,23 +42,153 @@ label.h-btn:focus-visible,
   outline-offset: 2px;
 }
 
-/* Subtle themed scrollbars across Workbench & Quick Chat */
-#wbStage *,
-#dockRoot * {
+/* Subtle themed scrollbars on explicit scrollable containers (avoids universal * matching) */
+#chatLog,
+#replyTxt,
+#cmdIn,
+#expandedNews,
+#trendList,
+.cfList,
+.cnTree,
+.cnPreview,
+.cnTextarea,
+.cnDrawerBody,
+.cnTabs,
+.cnAiCompose textarea,
+.cnAiDiffBox,
+.cnConflictCol,
+.cnAcPop,
+.cvCards,
+.cvDetailCol,
+.cloudTextarea,
+.settingsBody,
+#aiForm,
+#chatHistoryList,
+#dockModelPop,
+#feedSources,
+.cloudConnPage,
+.codeBlock pre,
+.markdown .tableScroll,
+.markdown .mathDisplay,
+.markdown .mathInline {
   scrollbar-width: thin;
   scrollbar-color: var(--ov-scroll-thumb) transparent;
 }
-#wbStage *::-webkit-scrollbar,
-#dockRoot *::-webkit-scrollbar { width: 7px; height: 7px; }
-#wbStage *::-webkit-scrollbar-track,
-#dockRoot *::-webkit-scrollbar-track { background: transparent; }
-#wbStage *::-webkit-scrollbar-thumb,
-#dockRoot *::-webkit-scrollbar-thumb {
+#chatLog::-webkit-scrollbar,
+#replyTxt::-webkit-scrollbar,
+#cmdIn::-webkit-scrollbar,
+#expandedNews::-webkit-scrollbar,
+#trendList::-webkit-scrollbar,
+.cfList::-webkit-scrollbar,
+.cnTree::-webkit-scrollbar,
+.cnPreview::-webkit-scrollbar,
+.cnTextarea::-webkit-scrollbar,
+.cnDrawerBody::-webkit-scrollbar,
+.cnTabs::-webkit-scrollbar,
+.cnAiCompose textarea::-webkit-scrollbar,
+.cnAiDiffBox::-webkit-scrollbar,
+.cnConflictCol::-webkit-scrollbar,
+.cnAcPop::-webkit-scrollbar,
+.cvCards::-webkit-scrollbar,
+.cvDetailCol::-webkit-scrollbar,
+.cloudTextarea::-webkit-scrollbar,
+.settingsBody::-webkit-scrollbar,
+#aiForm::-webkit-scrollbar,
+#chatHistoryList::-webkit-scrollbar,
+#dockModelPop::-webkit-scrollbar,
+#feedSources::-webkit-scrollbar,
+.cloudConnPage::-webkit-scrollbar,
+.codeBlock pre::-webkit-scrollbar,
+.markdown .tableScroll::-webkit-scrollbar,
+.markdown .mathDisplay::-webkit-scrollbar,
+.markdown .mathInline::-webkit-scrollbar { width: 7px; height: 7px; }
+#chatLog::-webkit-scrollbar-track,
+#replyTxt::-webkit-scrollbar-track,
+#cmdIn::-webkit-scrollbar-track,
+#expandedNews::-webkit-scrollbar-track,
+#trendList::-webkit-scrollbar-track,
+.cfList::-webkit-scrollbar-track,
+.cnTree::-webkit-scrollbar-track,
+.cnPreview::-webkit-scrollbar-track,
+.cnTextarea::-webkit-scrollbar-track,
+.cnDrawerBody::-webkit-scrollbar-track,
+.cnTabs::-webkit-scrollbar-track,
+.cnAiCompose textarea::-webkit-scrollbar-track,
+.cnAiDiffBox::-webkit-scrollbar-track,
+.cnConflictCol::-webkit-scrollbar-track,
+.cnAcPop::-webkit-scrollbar-track,
+.cvCards::-webkit-scrollbar-track,
+.cvDetailCol::-webkit-scrollbar-track,
+.cloudTextarea::-webkit-scrollbar-track,
+.settingsBody::-webkit-scrollbar-track,
+#aiForm::-webkit-scrollbar-track,
+#chatHistoryList::-webkit-scrollbar-track,
+#dockModelPop::-webkit-scrollbar-track,
+#feedSources::-webkit-scrollbar-track,
+.cloudConnPage::-webkit-scrollbar-track,
+.codeBlock pre::-webkit-scrollbar-track,
+.markdown .tableScroll::-webkit-scrollbar-track,
+.markdown .mathDisplay::-webkit-scrollbar-track,
+.markdown .mathInline::-webkit-scrollbar-track { background: transparent; }
+#chatLog::-webkit-scrollbar-thumb,
+#replyTxt::-webkit-scrollbar-thumb,
+#cmdIn::-webkit-scrollbar-thumb,
+#expandedNews::-webkit-scrollbar-thumb,
+#trendList::-webkit-scrollbar-thumb,
+.cfList::-webkit-scrollbar-thumb,
+.cnTree::-webkit-scrollbar-thumb,
+.cnPreview::-webkit-scrollbar-thumb,
+.cnTextarea::-webkit-scrollbar-thumb,
+.cnDrawerBody::-webkit-scrollbar-thumb,
+.cnTabs::-webkit-scrollbar-thumb,
+.cnAiCompose textarea::-webkit-scrollbar-thumb,
+.cnAiDiffBox::-webkit-scrollbar-thumb,
+.cnConflictCol::-webkit-scrollbar-thumb,
+.cnAcPop::-webkit-scrollbar-thumb,
+.cvCards::-webkit-scrollbar-thumb,
+.cvDetailCol::-webkit-scrollbar-thumb,
+.cloudTextarea::-webkit-scrollbar-thumb,
+.settingsBody::-webkit-scrollbar-thumb,
+#aiForm::-webkit-scrollbar-thumb,
+#chatHistoryList::-webkit-scrollbar-thumb,
+#dockModelPop::-webkit-scrollbar-thumb,
+#feedSources::-webkit-scrollbar-thumb,
+.cloudConnPage::-webkit-scrollbar-thumb,
+.codeBlock pre::-webkit-scrollbar-thumb,
+.markdown .tableScroll::-webkit-scrollbar-thumb,
+.markdown .mathDisplay::-webkit-scrollbar-thumb,
+.markdown .mathInline::-webkit-scrollbar-thumb {
   background: var(--ov-scroll-thumb);
   border-radius: 999px;
 }
-#wbStage *::-webkit-scrollbar-thumb:hover,
-#dockRoot *::-webkit-scrollbar-thumb:hover {
+#chatLog::-webkit-scrollbar-thumb:hover,
+#replyTxt::-webkit-scrollbar-thumb:hover,
+#cmdIn::-webkit-scrollbar-thumb:hover,
+#expandedNews::-webkit-scrollbar-thumb:hover,
+#trendList::-webkit-scrollbar-thumb:hover,
+.cfList::-webkit-scrollbar-thumb:hover,
+.cnTree::-webkit-scrollbar-thumb:hover,
+.cnPreview::-webkit-scrollbar-thumb:hover,
+.cnTextarea::-webkit-scrollbar-thumb:hover,
+.cnDrawerBody::-webkit-scrollbar-thumb:hover,
+.cnTabs::-webkit-scrollbar-thumb:hover,
+.cnAiCompose textarea::-webkit-scrollbar-thumb:hover,
+.cnAiDiffBox::-webkit-scrollbar-thumb:hover,
+.cnConflictCol::-webkit-scrollbar-thumb:hover,
+.cnAcPop::-webkit-scrollbar-thumb:hover,
+.cvCards::-webkit-scrollbar-thumb:hover,
+.cvDetailCol::-webkit-scrollbar-thumb:hover,
+.cloudTextarea::-webkit-scrollbar-thumb:hover,
+.settingsBody::-webkit-scrollbar-thumb:hover,
+#aiForm::-webkit-scrollbar-thumb:hover,
+#chatHistoryList::-webkit-scrollbar-thumb:hover,
+#dockModelPop::-webkit-scrollbar-thumb:hover,
+#feedSources::-webkit-scrollbar-thumb:hover,
+.cloudConnPage::-webkit-scrollbar-thumb:hover,
+.codeBlock pre::-webkit-scrollbar-thumb:hover,
+.markdown .tableScroll::-webkit-scrollbar-thumb:hover,
+.markdown .mathDisplay::-webkit-scrollbar-thumb:hover,
+.markdown .mathInline::-webkit-scrollbar-thumb:hover {
   background: var(--ov-scroll-thumb-hover);
 }
 
@@ -162,7 +292,7 @@ html[data-view="preview"] #workbenchShell.hidden-win {
   width: 18px; height: 18px; fill: none; stroke: currentColor;
   stroke-width: 1.85; stroke-linecap: round; stroke-linejoin: round;
 }
-.wb-nav-btn:hover { background: var(--ov-hover); color: var(--ov-ink); }
+.wb-nav-btn:is(:hover, :focus-visible) { background: var(--ov-hover); color: var(--ov-ink); }
 .wb-nav-btn.active {
   background: var(--ov-top); color: var(--ov-accent-strong); font-weight: 600;
   box-shadow: var(--ov-elev-sm), inset 0 0 0 1px var(--ov-line-soft);
@@ -215,8 +345,8 @@ html[data-view="preview"] #wbTitlebar:active { cursor: grabbing; }
   width: 15px; height: 15px; fill: none; stroke: currentColor;
   stroke-width: 1.85; stroke-linecap: round; stroke-linejoin: round;
 }
-.win-btn:hover { background: var(--ov-hover); color: var(--ov-ink); }
-.win-btn.close:hover { background: var(--ov-danger); color: var(--ov-on-danger); }
+.win-btn:is(:hover, :focus-visible) { background: var(--ov-hover); color: var(--ov-ink); }
+.win-btn.close:is(:hover, :focus-visible) { background: var(--ov-danger); color: var(--ov-on-danger); }
 
 /* View Stage hosting all 5 integrated module panels */
 #wbStage {
@@ -251,7 +381,7 @@ dialog.wb-panel[hidden], .wb-panel[hidden] { display: none !important; }
 .wb-subbar {
   min-height: 46px;
   padding: 6px 18px !important;
-  display: flex; align-items: center; gap: 10px;
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px;
   background: var(--ov-base) !important;
   border-bottom: 1px solid var(--ov-line-soft) !important;
   flex: none;
@@ -333,17 +463,17 @@ dialog.wb-panel[hidden], .wb-panel[hidden] { display: none !important; }
 /* ---- News & Trending inside Main Workbench ---- */
 .period-pills {
   display: inline-flex; align-items: center; gap: 2px;
-  padding: 3px; border-radius: 999px;
+  padding: 2px; height: 30px; border-radius: 999px;
   background: var(--ov-surface-2); border: 1px solid var(--ov-line-soft);
   flex: none;
 }
 .period-pills button {
-  height: 26px; padding: 0 11px; border: 0; border-radius: 999px;
+  height: 24px; padding: 0 11px; border: 0; border-radius: 999px;
   background: transparent; color: var(--ov-muted);
   font: 500 var(--fs-xs)/1 var(--sans); cursor: pointer;
   transition: background .16s var(--ease), color .16s var(--ease), box-shadow .16s var(--ease);
 }
-.period-pills button:hover { color: var(--ov-ink); background: var(--ov-hover); }
+.period-pills button:is(:hover, :focus-visible) { color: var(--ov-ink); background: var(--ov-hover); }
 .period-pills button.active {
   background: var(--ov-top); color: var(--ov-ink); font-weight: 600;
   box-shadow: var(--ov-elev-sm);
@@ -542,7 +672,7 @@ html[data-view="capsule"] #edgeCapsule { top: 0 !important; }
   width: 100%; padding: 7px 10px; border-radius: 8px; border: 0; background: transparent;
   display: flex; align-items: center; gap: 8px; font-size: var(--fs-sm); color: var(--ov-ink); text-align: left;
 }
-.ctx-menu button:hover { background: var(--ov-hover); }
+.ctx-menu button:is(:hover, :focus-visible) { background: var(--ov-hover); }
 .ctx-menu button .shortcut { margin-left: auto; font-family: var(--mono); font-size: var(--fs-xs); color: var(--ov-muted); }
 .ctx-menu .div { height: 1px; background: var(--ov-line-soft); margin: 4px 6px; }
 
@@ -699,7 +829,9 @@ html[data-view="preview"] #toast { top: 54px; }
     animation-duration: .001ms !important;
     transition-duration: .001ms !important;
   }
-  .h-btn:active, .dock-pill:active, .wb-nav-btn:active, .theme-card:active, .icon-btn:active, .micro-btn:active {
+  .h-btn:active, .dock-pill:active, .wb-nav-btn:active, .theme-card:active, .icon-btn:active, .micro-btn:active,
+  .codeBlock > div button:active, .codeBlock .codeActBtn:active,
+  .cnHeadIconBtn:active, .cnIconBtn:active, .cvIconBtn:active, .cfGhostBtn:active {
     transform: none !important;
   }
 }

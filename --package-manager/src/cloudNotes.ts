@@ -312,10 +312,14 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
 
   let autosaveTimer: number | null = null;
   let editSyncTimer: number | null = null;
+  let searchDebounceTimer: number | null = null;
+  let hydrateYieldTimer: number | null = null;
+  let aiChunkRaf = 0;
   let pendingSave: { node: CloudNoteNode; content: string } | null = null;
   let openSeq = 0;
   let renderSeq = 0;
   let hydrateSeq = 0;
+  const hydrateFailedIds = new Set<string>();
   let disposed = false;
 
   // Busy / spinner states for async Drive & I/O operations
@@ -398,6 +402,13 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
     let scaleX = 1;
     let scaleY = 1;
     let dropTarget: { valid: boolean; parentId: string | null } = { valid: false, parentId: null };
+    let lastHighlightEl: HTMLElement | null = null;
+    let dragRaf = 0;
+    let pendingX = startX;
+    let pendingY = startY;
+    let nodeById: Map<string, CloudNoteNode> | null = null;
+    let rowById: Map<string, HTMLElement> | null = null;
+    let rootZoneEl: HTMLElement | null = null;
 
     const positionGhost = (clientX: number, clientY: number) => {
       if (!ghost || !shellRect) return;
@@ -408,9 +419,15 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
 
     const clearHoverTargets = () => {
       railBody.classList.remove('drag-over');
-      for (const el of railBody.querySelectorAll('.drop-target')) {
-        el.classList.remove('drop-target');
+      if (lastHighlightEl) {
+        lastHighlightEl.classList.remove('drop-target');
+        lastHighlightEl = null;
       }
+    };
+
+    const setHighlight = (el: HTMLElement) => {
+      el.classList.add('drop-target');
+      lastHighlightEl = el;
     };
 
     const updateHoverTarget = (clientX: number, clientY: number) => {
@@ -421,7 +438,7 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
 
       const rootZone = hit.closest<HTMLElement>('.cnRootDropZone');
       if (rootZone && canDropIntoFolder(node.id, null)) {
-        rootZone.classList.add('drop-target');
+        setHighlight(rootZone);
         dropTarget = { valid: true, parentId: null };
         return;
       }
@@ -429,17 +446,15 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
       const targetRow = hit.closest<HTMLElement>('.cnTreeRow[data-node-id]');
       if (targetRow) {
         const targetId = targetRow.dataset.nodeId ?? '';
-        const targetNode = nodes.find(n => n.id === targetId);
+        const targetNode = nodeById?.get(targetId) ?? nodes.find(n => n.id === targetId);
         if (targetNode) {
           const candidateParent = targetNode.isFolder ? targetNode.id : targetNode.parentId;
           if (canDropIntoFolder(node.id, candidateParent)) {
             const highlightEl =
               !targetNode.isFolder && candidateParent
-                ? Array.from(railBody.querySelectorAll<HTMLElement>('.cnTreeRow[data-node-id]')).find(
-                    el => el.dataset.nodeId === candidateParent,
-                  ) ?? targetRow
+                ? rowById?.get(candidateParent) ?? targetRow
                 : targetRow;
-            highlightEl.classList.add('drop-target');
+            setHighlight(highlightEl);
             dropTarget = { valid: true, parentId: candidateParent };
             return;
           }
@@ -447,14 +462,25 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
       }
 
       if (hit.closest('.cnTree') && canDropIntoFolder(node.id, null)) {
-        const rz = railBody.querySelector<HTMLElement>('.cnRootDropZone');
-        if (rz && !rz.hidden) rz.classList.add('drop-target');
+        if (rootZoneEl && !rootZoneEl.hidden) setHighlight(rootZoneEl);
         else railBody.classList.add('drag-over');
         dropTarget = { valid: true, parentId: null };
       }
     };
 
+    const flushDragFrame = () => {
+      dragRaf = 0;
+      if (!active) return;
+      positionGhost(pendingX, pendingY);
+      updateHoverTarget(pendingX, pendingY);
+    };
+
     const cleanup = () => {
+      if (dragRaf && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(dragRaf);
+      }
+      dragRaf = 0;
+      clearHoverTargets();
       window.removeEventListener('pointermove', onMove, true);
       window.removeEventListener('pointerup', onUp, true);
       window.removeEventListener('pointercancel', onCancel, true);
@@ -462,6 +488,9 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
       cancelPointerDrag = null;
       clearDragVisuals();
       ghost = null;
+      nodeById = null;
+      rowById = null;
+      rootZoneEl = null;
     };
 
     const onMove = (ev: PointerEvent) => {
@@ -472,12 +501,17 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
         shellRect = shell.getBoundingClientRect();
         scaleX = shell.offsetWidth > 0 ? shellRect.width / shell.offsetWidth : 1;
         scaleY = shell.offsetHeight > 0 ? shellRect.height / shell.offsetHeight : 1;
+        nodeById = new Map(nodes.map(n => [n.id, n]));
+        rowById = new Map();
+        for (const el of railBody.querySelectorAll<HTMLElement>('.cnTreeRow[data-node-id]')) {
+          if (el.dataset.nodeId) rowById.set(el.dataset.nodeId, el);
+        }
+        rootZoneEl = railBody.querySelector<HTMLElement>('.cnRootDropZone');
         shell.classList.add('cnDragging');
         sourceRow.classList.add('dragging');
         railBody.classList.add('internal-drag');
-        if (node.parentId !== null) {
-          const rz = railBody.querySelector<HTMLElement>('.cnRootDropZone');
-          if (rz) rz.hidden = false;
+        if (node.parentId !== null && rootZoneEl) {
+          rootZoneEl.hidden = false;
         }
         ghost = document.createElement('div');
         ghost.className = 'cnDragGhost';
@@ -485,8 +519,13 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
         shell.append(ghost);
       }
       ev.preventDefault();
-      positionGhost(ev.clientX, ev.clientY);
-      updateHoverTarget(ev.clientX, ev.clientY);
+      pendingX = ev.clientX;
+      pendingY = ev.clientY;
+      if (typeof requestAnimationFrame === 'function') {
+        if (!dragRaf) dragRaf = requestAnimationFrame(flushDragFrame);
+      } else {
+        flushDragFrame();
+      }
     };
 
     const onUp = (ev: PointerEvent) => {
@@ -586,9 +625,14 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
     btn.setAttribute('aria-label', title);
     btn.innerHTML = svg;
     btn.addEventListener('click', () => {
+      if (searchDebounceTimer !== null) {
+        window.clearTimeout(searchDebounceTimer);
+        searchDebounceTimer = null;
+      }
       railMode = mode;
       if (mode !== 'tags') activeTagFilter = null;
       renderRail();
+      if (mode === 'search' || mode === 'tags') void hydrateNativeCacheIndex();
       if (mode === 'search') searchInput.focus();
     });
     return btn;
@@ -811,6 +855,9 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
       }
       renderBarState();
       renderDrawer();
+      if (drawerOpen && (drawerTab === 'links' || drawerTab === 'ai')) {
+        void hydrateNativeCacheIndex();
+      }
     });
     return btn;
   };
@@ -935,6 +982,9 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
       drawerTab = tab;
       renderBarState();
       renderDrawer();
+      if (drawerTab === 'links' || drawerTab === 'ai') {
+        void hydrateNativeCacheIndex();
+      }
     });
     drawerTabsWrap.append(b);
   }
@@ -1592,10 +1642,22 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
         return;
       }
 
-      const appendBranch = (parentId: string | null, host: HTMLElement, depth: number) => {
-        const children = nodes
-          .filter(n => n.parentId === parentId)
-          .sort((a, b) => Number(b.isFolder) - Number(a.isFolder) || a.name.localeCompare(b.name, 'zh-CN'));
+      const childrenByParent = new Map<string | null, CloudNoteNode[]>();
+      for (const n of nodes) {
+        const key = n.parentId ?? null;
+        let bucket = childrenByParent.get(key);
+        if (!bucket) {
+          bucket = [];
+          childrenByParent.set(key, bucket);
+        }
+        bucket.push(n);
+      }
+      for (const bucket of childrenByParent.values()) {
+        bucket.sort((a, b) => Number(b.isFolder) - Number(a.isFolder) || a.name.localeCompare(b.name, 'zh-CN'));
+      }
+
+      const appendBranch = (parentId: string | null, host: HTMLElement | DocumentFragment, depth: number) => {
+        const children = childrenByParent.get(parentId) ?? [];
         for (const node of children) {
           const isCollapsed = node.isFolder && collapsedDirs.has(node.id);
           const row = document.createElement('div');
@@ -1784,8 +1846,8 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
           host.append(row);
 
           if (node.isFolder && !isCollapsed) {
-            const hasChildren = nodes.some(n => n.parentId === node.id);
-            if (hasChildren) {
+            const subChildren = childrenByParent.get(node.id);
+            if (subChildren && subChildren.length > 0) {
               const branch = document.createElement('div');
               branch.className = 'cnTreeChildren';
               branch.dataset.depth = String(Math.min(depth + 1, 4));
@@ -1796,14 +1858,17 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
         }
       };
 
-      appendBranch(null, railBody, 0);
+      const useFrag = typeof document.createDocumentFragment === 'function';
+      const treeHost: HTMLElement | DocumentFragment = useFrag ? document.createDocumentFragment() : railBody;
+      appendBranch(null, treeHost, 0);
 
       // Shown only while pointer-dragging an item from a subfolder to move back to root
       const rootZone = document.createElement('div');
       rootZone.className = 'cnRootDropZone';
       rootZone.textContent = '拖放至此移出到根目录';
       rootZone.hidden = true;
-      railBody.append(rootZone);
+      treeHost.append(rootZone);
+      if (useFrag) railBody.append(treeHost);
       railBody.scrollTop = prevScroll;
       return;
     }
@@ -2090,6 +2155,10 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
   };
 
   const stopAi = () => {
+    if (aiChunkRaf && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(aiChunkRaf);
+      aiChunkRaf = 0;
+    }
     activeAiStream?.stop();
     activeAiStream = null;
     aiStreaming = false;
@@ -2151,13 +2220,26 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
       onChunk(fullText) {
         if (!aiProposal || disposed || aiProposalNoteId !== (activeNote?.id ?? null)) return;
         aiProposal.streamText = fullText;
-        const box = drawerBody.querySelector('.cnAiDiffBox');
-        if (box) {
-          box.textContent = fullText;
-          box.scrollTop = box.scrollHeight;
+        const flushChunk = () => {
+          aiChunkRaf = 0;
+          if (!aiProposal || disposed) return;
+          const box = drawerBody.querySelector('.cnAiDiffBox');
+          if (box) {
+            box.textContent = aiProposal.streamText;
+            box.scrollTop = box.scrollHeight;
+          }
+        };
+        if (typeof requestAnimationFrame === 'function') {
+          if (!aiChunkRaf) aiChunkRaf = requestAnimationFrame(flushChunk);
+        } else {
+          flushChunk();
         }
       },
       onDone(fullText) {
+        if (aiChunkRaf && typeof cancelAnimationFrame === 'function') {
+          cancelAnimationFrame(aiChunkRaf);
+          aiChunkRaf = 0;
+        }
         if (disposed) return;
         activeAiStream = null;
         aiStreaming = false;
@@ -2181,6 +2263,10 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
         renderDrawer();
       },
       onError(message) {
+        if (aiChunkRaf && typeof cancelAnimationFrame === 'function') {
+          cancelAnimationFrame(aiChunkRaf);
+          aiChunkRaf = 0;
+        }
         if (disposed) return;
         activeAiStream = null;
         aiStreaming = false;
@@ -2263,23 +2349,24 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
       const b = document.createElement('button');
       b.type = 'button';
       b.className = isPrimary ? 'cnAiChip primary' : 'cnAiChip';
+      b.dataset.aiAction = act;
       b.textContent = label;
       b.disabled = aiStreaming || !entry;
       b.addEventListener('click', () => runAiAction(act));
       chips.append(b);
     }
-    if (editorSel.text) {
-      const badge = document.createElement('span');
-      badge.className = 'cnAiSelBadge';
-      badge.textContent = `已选 ${editorSel.text.length} 字`;
-      chips.append(badge);
-    }
+    const selBadge = document.createElement('span');
+    selBadge.className = 'cnAiSelBadge';
+    selBadge.hidden = !editorSel.text;
+    selBadge.textContent = editorSel.text ? `已选 ${editorSel.text.length} 字` : '';
+    chips.append(selBadge);
     drawerBody.append(chips);
 
     const compose = document.createElement('div');
     compose.className = 'cnAiCompose';
     const input = document.createElement('textarea');
     input.placeholder = entry ? '输入写作或修改指令，AI 将自动参考现有标签与双链…' : '输入主题起草一篇新笔记…';
+    input.setAttribute('aria-label', entry ? 'AI 写作或修改指令' : '新笔记起草主题');
     input.value = aiPromptDraft;
     input.addEventListener('input', () => {
       aiPromptDraft = input.value;
@@ -2529,28 +2616,72 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
   };
 
   /* ---------------- Data / Persistence Operations ---------------- */
-  const hydrateNativeCacheIndex = async () => {
-    if (!nativeWindows) return;
-    const seq = ++hydrateSeq;
-    const noteIds = nodes.filter(n => !n.isFolder && contentsMap[n.id] === undefined).map(n => n.id);
-    for (const id of noteIds) {
-      if (seq !== hydrateSeq || disposed) return;
-      try {
-        const doc = await invoke<CloudNoteDocument>('cloud_notes_read', { noteId: id });
-        if (seq !== hydrateSeq || disposed) return;
-        contentsMap[id] = doc.content;
-      } catch {
-        // Skip unread remote-only file until opened explicitly.
-      }
-    }
-    if (seq === hydrateSeq && !disposed) {
-      rebuildIndex();
-      if (railMode !== 'tree') renderRail();
-      if (drawerOpen) renderDrawer();
+  const HYDRATE_CONCURRENCY = 3;
+  const HYDRATE_BATCH_SIZE = 24;
+
+  const needsVaultHydration = () =>
+    railMode !== 'tree' || (drawerOpen && drawerTab !== 'outline');
+
+  const clearHydrateYieldTimer = () => {
+    if (hydrateYieldTimer !== null) {
+      window.clearTimeout(hydrateYieldTimer);
+      hydrateYieldTimer = null;
     }
   };
 
+  const hydrateNativeCacheIndex = async () => {
+    if (!nativeWindows) return;
+    clearHydrateYieldTimer();
+    const seq = ++hydrateSeq;
+
+    const runNextBatch = async (): Promise<void> => {
+      if (seq !== hydrateSeq || disposed || !needsVaultHydration()) return;
+      const unread = nodes.filter(
+        n => !n.isFolder && contentsMap[n.id] === undefined && !hydrateFailedIds.has(n.id),
+      );
+      if (!unread.length) return;
+      // Prioritize local dirty/offline notes first (always cached locally, zero Drive download),
+      // then hydrate remaining notes in responsive batches without silently truncating large vaults.
+      unread.sort((a, b) => Number(a.syncState === 'synced') - Number(b.syncState === 'synced'));
+      const batch = unread.slice(0, HYDRATE_BATCH_SIZE).map(n => n.id);
+      let cursor = 0;
+      const worker = async () => {
+        while (cursor < batch.length) {
+          if (seq !== hydrateSeq || disposed) return;
+          const id = batch[cursor++];
+          try {
+            const doc = await invoke<CloudNoteDocument>('cloud_notes_read', { noteId: id });
+            if (seq !== hydrateSeq || disposed) return;
+            contentsMap[id] = doc.content;
+          } catch {
+            // Skip unread remote-only file until opened explicitly or list reloads.
+            hydrateFailedIds.add(id);
+          }
+        }
+      };
+      const workers = Array.from({ length: Math.min(HYDRATE_CONCURRENCY, batch.length) }, () => worker());
+      await Promise.all(workers);
+      if (seq !== hydrateSeq || disposed) return;
+      rebuildIndex();
+      if (railMode !== 'tree') renderRail();
+      if (drawerOpen) renderDrawer();
+
+      const hasMore = nodes.some(
+        n => !n.isFolder && contentsMap[n.id] === undefined && !hydrateFailedIds.has(n.id),
+      );
+      if (hasMore && needsVaultHydration()) {
+        hydrateYieldTimer = window.setTimeout(() => {
+          hydrateYieldTimer = null;
+          void runNextBatch();
+        }, 60);
+      }
+    };
+
+    await runNextBatch();
+  };
+
   const loadList = async (refreshRemote: boolean) => {
+    hydrateFailedIds.clear();
     loadingTree = true;
     renderRail();
     try {
@@ -2572,7 +2703,9 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
         if (fresh) {
           activeNote = fresh;
           renderAll();
-          void hydrateNativeCacheIndex();
+          if (railMode !== 'tree' || (drawerOpen && drawerTab !== 'outline')) {
+            void hydrateNativeCacheIndex();
+          }
           return;
         }
       }
@@ -2587,7 +2720,9 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
         activeNote = null;
         renderAll();
       }
-      void hydrateNativeCacheIndex();
+      if (railMode !== 'tree' || (drawerOpen && drawerTab !== 'outline')) {
+        void hydrateNativeCacheIndex();
+      }
     } catch (err) {
       onToast?.(String(err), '笔记本');
     } finally {
@@ -2703,11 +2838,39 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
     }
   };
 
+  const patchRailSyncDot = (node: CloudNoteNode) => {
+    if (railMode !== 'tree') return false;
+    const rows = railBody.querySelectorAll<HTMLElement>('.cnTreeRow[data-node-id]');
+    for (const row of rows) {
+      if (row.dataset.nodeId !== node.id) continue;
+      const main = row.querySelector<HTMLElement>('.cnTreeMain');
+      if (!main) return false;
+      const existing = main.querySelector<HTMLElement>('.cnDot');
+      if (node.syncState === 'synced') {
+        existing?.remove();
+      } else if (existing) {
+        existing.className = `cnDot ${syncDotClass(node.syncState)}`;
+      } else {
+        const dot = document.createElement('i');
+        dot.className = `cnDot ${syncDotClass(node.syncState)}`;
+        main.append(dot);
+      }
+      return true;
+    }
+    return false;
+  };
+
   const saveLocalDraft = async (targetNode = activeNote, contentOverride?: string) => {
     if (!targetNode) return;
     const content = contentOverride ?? textarea.value;
     const name = targetNode.name;
+    const existingBefore = nodes.find(n => n.id === targetNode.id);
+    const prevName = existingBefore?.name ?? targetNode.name;
+    const prevParentId = existingBefore?.parentId ?? targetNode.parentId;
+    const prevSyncState = existingBefore?.syncState ?? targetNode.syncState;
+    const existedBefore = Boolean(existingBefore);
     contentsMap[targetNode.id] = content;
+    let savedNode: CloudNoteNode | null = null;
     try {
       if (nativeWindows) {
         const updated = await invoke<CloudNoteNode>('cloud_notes_save_local', {
@@ -2716,6 +2879,7 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
           parentId: targetNode.parentId,
           content,
         });
+        savedNode = updated;
         if (activeNote?.id === updated.id) activeNote = updated;
         const idx = nodes.findIndex(n => n.id === updated.id);
         if (idx >= 0) nodes[idx] = updated;
@@ -2728,6 +2892,7 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
           target.size = content.length;
           target.localUpdatedAt = Math.floor(Date.now() / 1000);
           target.syncState = target.remoteId ? (target.syncState === 'conflict' ? 'conflict' : 'dirty') : 'offline_draft';
+          savedNode = target;
         }
         store.contents[targetNode.id] = content;
         savePreviewNotes(store);
@@ -2736,9 +2901,21 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
       }
       if (disposed) return;
       rebuildIndex();
-      renderTabs();
+      const metaChanged =
+        !existedBefore
+        || !savedNode
+        || savedNode.name !== prevName
+        || savedNode.parentId !== prevParentId;
+      const syncStateChanged = !savedNode || savedNode.syncState !== prevSyncState;
+      if (metaChanged || syncStateChanged) {
+        renderTabs();
+      }
       renderBarState();
-      renderRail();
+      if (metaChanged || railMode !== 'tree') {
+        renderRail();
+      } else if (savedNode) {
+        if (!patchRailSyncDot(savedNode)) renderRail();
+      }
       if (drawerOpen && drawerTab !== 'ai') renderDrawer();
     } catch (err) {
       if (!disposed) onToast?.(String(err), '笔记本');
@@ -2752,11 +2929,15 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
     if (previewTabId === activeNote.id) previewTabId = null;
     const nextContent = textarea.value;
     contentsMap[activeNote.id] = nextContent;
+    const prevSyncState = activeNote.syncState;
     if (activeNote.syncState === 'synced') activeNote.syncState = 'dirty';
     rebuildIndex();
     renderDocHead();
     renderTabs();
     renderBarState();
+    if (prevSyncState !== activeNote.syncState) {
+      patchRailSyncDot(activeNote);
+    }
     if (viewMode !== 'edit') void renderPreview();
     if (drawerOpen && drawerTab !== 'ai') renderDrawer();
     if (saveNow) {
@@ -3562,7 +3743,15 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
     const text = e > s ? textarea.value.slice(s, e).trim() : '';
     if (text !== editorSel.text) {
       editorSel = { start: s, end: e, text };
-      if (drawerOpen && drawerTab === 'ai') renderDrawer();
+      if (drawerOpen && drawerTab === 'ai') {
+        const rewriteChip = drawerBody.querySelector<HTMLButtonElement>('.cnAiChip[data-ai-action="rewrite"]');
+        if (rewriteChip) rewriteChip.textContent = text ? '润色选区' : '润色精简';
+        const badge = drawerBody.querySelector<HTMLElement>('.cnAiSelBadge');
+        if (badge) {
+          badge.hidden = !text;
+          badge.textContent = text ? `已选 ${text.length} 字` : '';
+        }
+      }
     }
   };
 
@@ -3576,6 +3765,9 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
     if (prevPreviewTab !== previewTabId || prevSyncState !== activeNote.syncState) {
       renderTabs();
       renderBarState();
+      if (prevSyncState !== activeNote.syncState) {
+        patchRailSyncDot(activeNote);
+      }
     }
     scheduleEditSync();
     scheduleAutosave();
@@ -3804,13 +3996,21 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
 
   searchInput.addEventListener('input', () => {
     searchQuery = searchInput.value;
-    renderRail();
+    if (searchDebounceTimer !== null) window.clearTimeout(searchDebounceTimer);
+    searchDebounceTimer = window.setTimeout(() => {
+      searchDebounceTimer = null;
+      renderRail();
+    }, 120);
   });
   searchInput.addEventListener('keydown', e => {
     if (e.key === 'Escape') {
       e.stopPropagation();
       if (searchInput.value) {
         e.preventDefault();
+        if (searchDebounceTimer !== null) {
+          window.clearTimeout(searchDebounceTimer);
+          searchDebounceTimer = null;
+        }
         searchQuery = '';
         searchInput.value = '';
         renderRail();
@@ -3919,6 +4119,7 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
     railMode = 'search';
     persistUi();
     renderRail();
+    void hydrateNativeCacheIndex();
     searchInput.focus();
     if (typeof searchInput.select === 'function') searchInput.select();
   };
@@ -4000,6 +4201,15 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
       if (editSyncTimer !== null) {
         window.clearTimeout(editSyncTimer);
         editSyncTimer = null;
+      }
+      if (searchDebounceTimer !== null) {
+        window.clearTimeout(searchDebounceTimer);
+        searchDebounceTimer = null;
+      }
+      clearHydrateYieldTimer();
+      if (aiChunkRaf && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(aiChunkRaf);
+        aiChunkRaf = 0;
       }
       activeAiStream?.stop();
       activeAiStream = null;

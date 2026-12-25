@@ -1,5 +1,6 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
 import type { Settings } from './chat.ts';
+import { PREVIEW_AI_MODELS } from './previewModels.ts';
 import {
   extractInlineTags,
   extractWikilinks,
@@ -8,6 +9,8 @@ import {
   type VaultAiContext,
   type VaultKnowledgeIndex,
 } from './cloudNotesIndex.ts';
+
+export { PREVIEW_AI_MODELS };
 
 export type NotesAiAction = 'organize' | 'tags' | 'rewrite' | 'draft' | 'summary' | 'custom';
 
@@ -48,11 +51,6 @@ export interface NotesAiProposal {
   selection: NotesAiSelection | null;
   newNoteTitle: string;
 }
-
-export const PREVIEW_AI_MODELS: Settings[] = [
-  { id: 'preview-deepseek', name: 'DeepSeek Chat（预览）', baseUrl: 'https://example.org', model: 'deepseek-chat', protocol: 'chatCompletions' },
-  { id: 'preview-gpt', name: 'GPT-4.1（预览）', baseUrl: 'https://example.org', model: 'gpt-4.1', protocol: 'responses' },
-];
 
 export const AI_MODEL_PREF_KEY = 'jarvis.cloudVault.notes.aiModel.v1';
 

@@ -628,10 +628,11 @@ test('initCloudFiles preview mode supports read-only browsing, folder drill-in, 
     assert.equal(sortBtns[0].getAttribute('aria-sort'), null);
     assert.match(sortBtns[0].getAttribute('aria-label') ?? '', /按名称排序/);
 
-    // Filter with no matches renders 清除筛选 button
+    // Filter with no matches renders 清除筛选 button (after 120ms debounce)
     const searchInput = container.querySelector('.cfSearch');
     searchInput.value = 'does-not-exist';
     searchInput.dispatch('input');
+    await new Promise(resolve => setTimeout(resolve, 140));
     assert.ok(container.querySelector('.cfEmpty')?.textContent.includes('无匹配文件'));
     const clearBtn = container.querySelectorAll('.cfEmpty button').find(b => b.textContent === '清除筛选');
     assert.ok(clearBtn);
@@ -1117,9 +1118,11 @@ test('Round 2 Cloud Files (.cfCount, Alt+ArrowLeft, Ctrl+F) and Password Vault (
 
     filterInput.value = '设计';
     filterInput.dispatch('input');
+    await new Promise(resolve => setTimeout(resolve, 140));
     assert.match(countEl.textContent, /^\d+ \/ \d+ 项$/);
     filterInput.value = '';
     filterInput.dispatch('input');
+    await new Promise(resolve => setTimeout(resolve, 140));
 
     // Drill into first folder, then press Alt+ArrowLeft to go back to root.
     const folderBtn = filesContainer.querySelectorAll('.cfRow').find(r => r.textContent.includes('DIR'));

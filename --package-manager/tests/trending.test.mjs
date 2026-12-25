@@ -51,12 +51,16 @@ async function mountTrending(t, native, getModels, onInvoke, initialPrefs = { tr
   const copied = [];
   const toasts = [];
   const winListeners = new Map();
+  const pendingTimeouts = new Map();
+  let nextTimeoutId = 1;
   let prefs = { ...initialPrefs };
   const mocks = {
     document: {
+      hidden: false,
       getElementById: id => n[id],
       createElement: tag => mockNode(tag),
       querySelectorAll: () => [],
+      addEventListener() {},
     },
     window: {
       __TAURI_INTERNALS__: {
@@ -65,8 +69,14 @@ async function mountTrending(t, native, getModels, onInvoke, initialPrefs = { tr
       },
       setInterval: () => 1,
       clearInterval() {},
-      setTimeout: () => 1,
-      clearTimeout() {},
+      setTimeout(fn, ms) {
+        const id = nextTimeoutId++;
+        pendingTimeouts.set(id, { fn, ms });
+        return id;
+      },
+      clearTimeout(id) {
+        pendingTimeouts.delete(id);
+      },
       open() {},
       addEventListener(type, fn) {
         const list = winListeners.get(type) ?? [];
@@ -112,6 +122,14 @@ async function mountTrending(t, native, getModels, onInvoke, initialPrefs = { tr
     trending,
     copied,
     toasts,
+    flushTimeouts(maxMs = 200) {
+      for (const [id, entry] of [...pendingTimeouts.entries()]) {
+        if ((entry.ms ?? 0) <= maxMs) {
+          pendingTimeouts.delete(id);
+          entry.fn();
+        }
+      }
+    },
     dispatchWinKey(ev) {
       const event = Object.assign({
         key: '', ctrlKey: false, metaKey: false, shiftKey: false, altKey: false,
@@ -196,7 +214,7 @@ test('setupTrending: models-changed works with hidden=false, clears stale hint &
 });
 
 test('setupTrending: #trendSearch filters repos, clears on Esc, offers 清除筛选 CTA, and focuses on Ctrl+F', async t => {
-  const { n, trending, dispatchWinKey } = await mountTrending(
+  const { n, trending, flushTimeouts, dispatchWinKey } = await mountTrending(
     t,
     true,
     () => [],
@@ -216,15 +234,17 @@ test('setupTrending: #trendSearch filters repos, clears on Esc, offers 清除筛
 
   assert.equal(n.trendList.children.length, 2);
 
-  // Filter by description keyword.
+  // Filter by description keyword (debounced).
   n.trendSearch.value = 'visual editor';
   n.trendSearch.oninput();
+  flushTimeouts();
   assert.equal(n.trendList.children.length, 1);
   assert.equal(n.trendCount.textContent, '榜内 1 / 2 个仓库');
 
   // Empty filter state renders 清除筛选 button.
   n.trendSearch.value = 'no-such-repo-xyz';
   n.trendSearch.oninput();
+  flushTimeouts();
   assert.equal(n.trendList.children[0].className, 'trendEmpty');
   const clearBtn = n.trendList.children[1].children[0];
   assert.equal(clearBtn.textContent, '清除筛选');
@@ -232,9 +252,10 @@ test('setupTrending: #trendSearch filters repos, clears on Esc, offers 清除筛
   assert.equal(n.trendSearch.value, '');
   assert.equal(n.trendList.children.length, 2);
 
-  // Esc clears #trendSearch and Ctrl+F focuses #trendSearch.
+  // Esc clears #trendSearch immediately and Ctrl+F focuses #trendSearch.
   n.trendSearch.value = 'rust';
   n.trendSearch.oninput();
+  flushTimeouts();
   assert.equal(n.trendList.children.length, 1);
   let escPrevented = false;
   n.trendSearch.onkeydown({ key: 'Escape', preventDefault() { escPrevented = true; }, stopPropagation() {} });

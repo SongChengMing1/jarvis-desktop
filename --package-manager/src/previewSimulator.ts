@@ -1,0 +1,662 @@
+import {
+  capsuleFromPointer,
+  defaultCapsuleConfig,
+  loadPreviewCapsule,
+  resolveCapsuleTop,
+  savePreviewCapsule,
+  type CapsuleConfig,
+} from './capsule';
+import { bindDesktopSettingsControls } from './desktopSettings';
+import type { FontSizePreset, HudPreferences, ThemeId } from './preferences';
+import {
+  applySection,
+  configureSettingsHost,
+  requestCloseSettings,
+  requestLeaveSettings,
+  requestSectionChange,
+  setupSettings,
+  type SettingsSection,
+} from './settings';
+import type { Period } from './trendingData';
+
+type WorkbenchTab = 'chat' | 'news' | 'trending' | 'cloud' | 'settings';
+
+const TAB_TITLES: Record<WorkbenchTab, string> = {
+  chat: '对话',
+  news: '每日新闻',
+  trending: 'GitHub 热榜',
+  cloud: '云匣',
+  settings: '设置',
+};
+
+const VALID_TABS: readonly WorkbenchTab[] = ['chat', 'news', 'trending', 'cloud', 'settings'];
+
+export interface PreviewSimulatorHost {
+  fetchPreferencesSafe: () => Promise<HudPreferences>;
+  savePreferencesSafe: (next: HudPreferences) => Promise<HudPreferences>;
+  syncAppearance: (theme: ThemeId, fontSize: FontSizePreset) => void;
+  syncMaxButton: (maximized: boolean) => void;
+  toast: (message: string) => void;
+}
+
+export async function bootPreviewSimulator(host: PreviewSimulatorHost) {
+  const { fetchPreferencesSafe, savePreferencesSafe, syncAppearance, syncMaxButton, toast } = host;
+  const { setupChat } = await import('./chat');
+
+  let activeTab: WorkbenchTab = 'chat';
+  let prefs = await fetchPreferencesSafe();
+  syncAppearance(prefs.theme, prefs.fontSize);
+  let capsuleCfg: CapsuleConfig = loadPreviewCapsule();
+  let wbVisible = true;
+  let wbMinimized = false;
+  let wbMaximized = false;
+  let wbFocused = true;
+  let browserOpen = false;
+  let browserMinimized = false;
+  let fullscreen = false;
+  let quickChatOpen = false;
+
+  const workbenchEl = document.getElementById('workbenchShell');
+  const titleEl = document.getElementById('wbTitle');
+  const quickChatBackdrop = document.getElementById('quickChatBackdrop');
+  const quickChatRoot = document.getElementById('quickChatRoot');
+  const dockRoot = document.getElementById('dockRoot');
+  const composerSlot = document.getElementById('wbChatComposerSlot');
+  const cmdWrap = document.getElementById('cmdWrap');
+  const replyEl = document.getElementById('reply');
+  const edgeCapsule = document.getElementById('edgeCapsule') as HTMLButtonElement | null;
+  const edgeGuide = document.getElementById('edgeGuide');
+  const capsuleMenu = document.getElementById('capsuleMenu');
+  const trayMenu = document.getElementById('trayMenu');
+  const simBrowser = document.getElementById('simBrowser');
+  const simFullscreen = document.getElementById('simFullscreen');
+  const tbWorkbench = document.getElementById('tbWorkbench');
+  const tbBrowser = document.getElementById('tbBrowser');
+  const navBtns = Array.from(document.querySelectorAll<HTMLButtonElement>('#wbRail .wb-nav-btn[data-tab]'));
+  const panels: Record<WorkbenchTab, HTMLElement | null> = {
+    chat: document.getElementById('chatPanel'),
+    news: document.getElementById('newsDialog'),
+    trending: document.getElementById('trendDialog'),
+    cloud: document.getElementById('cloudVaultDialog'),
+    settings: document.getElementById('settingsDialog'),
+  };
+
+  const dockComposerToWorkbench = () => {
+    if (composerSlot && cmdWrap && cmdWrap.parentElement !== composerSlot) {
+      composerSlot.append(cmdWrap);
+    }
+  };
+  const dockComposerToQuickChat = () => {
+    if (dockRoot && cmdWrap && cmdWrap.parentElement !== dockRoot) {
+      dockRoot.prepend(cmdWrap);
+    }
+  };
+  dockComposerToWorkbench();
+
+  const hideMenus = () => {
+    if (capsuleMenu) capsuleMenu.hidden = true;
+    if (trayMenu) trayMenu.hidden = true;
+  };
+
+  const syncPreviewWindows = () => {
+    const shown = wbVisible && !wbMinimized;
+    workbenchEl?.classList.toggle('hidden-win', !shown);
+    workbenchEl?.classList.toggle('focused', shown && wbFocused);
+    workbenchEl?.classList.toggle('maximized', wbMaximized);
+    syncMaxButton(wbMaximized);
+
+    if (tbWorkbench) {
+      tbWorkbench.hidden = !wbVisible;
+      tbWorkbench.classList.toggle('open', wbVisible);
+      tbWorkbench.classList.toggle('focused', shown && wbFocused);
+    }
+    if (simBrowser) {
+      simBrowser.hidden = !browserOpen;
+      simBrowser.classList.toggle('minimized', browserOpen && browserMinimized);
+      simBrowser.classList.toggle('focused', browserOpen && !browserMinimized && !wbFocused);
+    }
+    if (tbBrowser) {
+      tbBrowser.hidden = !browserOpen;
+      tbBrowser.classList.toggle('open', browserOpen);
+      tbBrowser.classList.toggle('focused', browserOpen && !browserMinimized && !wbFocused);
+    }
+    if (quickChatBackdrop) quickChatBackdrop.hidden = !quickChatOpen;
+    if (quickChatRoot) quickChatRoot.hidden = !quickChatOpen;
+
+    if (edgeCapsule) {
+      edgeCapsule.hidden = !capsuleCfg.enabled || fullscreen;
+      edgeCapsule.dataset.side = capsuleCfg.side;
+      edgeCapsule.classList.toggle('active', shown);
+      const top = resolveCapsuleTop(capsuleCfg, Math.max(320, window.innerHeight - 46));
+      edgeCapsule.style.top = `${top}px`;
+    }
+    const flipLabel = document.getElementById('capsuleFlipBtn')?.querySelector('span');
+    if (flipLabel) flipLabel.textContent = capsuleCfg.side === 'right' ? '移至左侧边缘' : '移至右侧边缘';
+    const trayCapLabel = document.getElementById('trayCapsuleBtn')?.querySelector('span');
+    if (trayCapLabel) trayCapLabel.textContent = capsuleCfg.enabled ? '隐藏侧边胶囊' : '显示侧边胶囊';
+
+    if (simFullscreen) simFullscreen.hidden = !fullscreen;
+    document.getElementById('previewFsBtn')?.classList.toggle('active', fullscreen);
+    document.getElementById('previewBrowserBtn')?.classList.toggle('active', browserOpen && !browserMinimized);
+  };
+
+  const openQuickChat = () => {
+    quickChatOpen = true;
+    dockComposerToQuickChat();
+    chat.setHistoryOpen(false);
+    syncPreviewWindows();
+    window.setTimeout(() => chat.focusInput(), 20);
+  };
+
+  const closeQuickChat = () => {
+    if (!quickChatOpen) return;
+    quickChatOpen = false;
+    replyEl?.classList.remove('show');
+    dockComposerToWorkbench();
+    chat.setHistoryOpen(activeTab === 'chat');
+    syncPreviewWindows();
+  };
+
+  const wakeWorkbench = (tab?: WorkbenchTab, section?: SettingsSection) => {
+    closeQuickChat();
+    if (tab) switchTab(tab, section);
+    wbVisible = true;
+    wbMinimized = false;
+    wbFocused = true;
+    syncPreviewWindows();
+  };
+
+  const toggleWorkbench = () => {
+    if (wbVisible && !wbMinimized && wbFocused) {
+      wbMinimized = true;
+      wbFocused = false;
+      syncPreviewWindows();
+    } else {
+      wakeWorkbench();
+    }
+  };
+
+  type NewsCtrl = ReturnType<typeof import('./news').setupNews>;
+  type TrendingCtrl = ReturnType<typeof import('./trending').setupTrending>;
+  let newsCtrl: NewsCtrl | null = null;
+  let newsPromise: Promise<NewsCtrl> | null = null;
+  const ensureNews = () => {
+    newsPromise ??= import('./news').then(({ setupNews }) => {
+      newsCtrl = setupNews(false, () => chat.getModels(), toast, {
+        standalone: true,
+        onOpenSettings: () => switchTab('settings', 'feeds'),
+      });
+      return newsCtrl;
+    });
+    return newsPromise;
+  };
+
+  let trendingCtrl: TrendingCtrl | null = null;
+  let trendingPromise: Promise<TrendingCtrl> | null = null;
+  const ensureTrending = () => {
+    trendingPromise ??= import('./trending').then(({ setupTrending }) => {
+      trendingCtrl = setupTrending(false, () => chat.getModels(), toast, {
+        get: () => ({ trendingPeriod: prefs.trendingPeriod, trendingModelId: prefs.trendingModelId }),
+        save: async (patch: { trendingPeriod: Period; trendingModelId: string }) => {
+          prefs = await savePreferencesSafe({ ...prefs, ...patch });
+        },
+      }, { standalone: true });
+      return trendingCtrl;
+    });
+    return trendingPromise;
+  };
+
+  let cloudControllerPromise: Promise<{ open: (sec?: 'files' | 'notes' | 'vault') => void; ensureLoaded: () => void }> | null = null;
+  const ensureCloud = () => {
+    cloudControllerPromise ??= import('./cloudVault').then(({ initCloudVault }) => initCloudVault({
+      nativeWindows: false,
+      standalone: true,
+      getModels: () => chat.getModels(),
+      onOpenAiSettings: () => switchTab('settings', 'models'),
+      onOpenCloudSettings: () => switchTab('settings', 'cloud'),
+      onOpenCloudSecrets: () => switchTab('cloud', undefined, 'vault'),
+      onStatusChange: status => {
+        const dot = document.getElementById('cloudNavDot');
+        if (dot) dot.dataset.state = status.connected ? 'connected' : 'disconnected';
+      },
+      onToast: msg => toast(msg),
+    }));
+    return cloudControllerPromise;
+  };
+
+  panels.settings?.addEventListener('settings-section-changed', event => {
+    const sec = (event as CustomEvent<SettingsSection>).detail;
+    if (sec === 'cloud') {
+      void ensureCloud().then(ctrl => ctrl.ensureLoaded());
+    } else if (sec === 'feeds') {
+      void ensureNews().then(() => {
+        panels.settings?.dispatchEvent(new Event('prepare-settings'));
+      });
+    } else if (sec === 'trending') {
+      void ensureTrending().then(() => {
+        panels.settings?.dispatchEvent(new Event('prepare-settings'));
+      });
+    }
+  });
+
+  const applyTabSwitch = (
+    tab: WorkbenchTab,
+    section?: SettingsSection,
+    cloudSection?: 'files' | 'notes' | 'vault',
+  ) => {
+    activeTab = tab;
+    if (titleEl) titleEl.textContent = TAB_TITLES[tab];
+    for (const btn of navBtns) {
+      const selected = btn.dataset.tab === tab;
+      btn.classList.toggle('active', selected);
+      btn.setAttribute('aria-selected', String(selected));
+    }
+    for (const key of VALID_TABS) {
+      const panel = panels[key];
+      if (!panel) continue;
+      panel.hidden = key !== tab;
+      if (key === 'chat') panel.classList.toggle('open', key === tab);
+    }
+    newsCtrl?.(tab === 'news');
+    trendingCtrl?.sync(tab === 'trending');
+    if (tab === 'chat') {
+      chat.setHistoryOpen(!quickChatOpen);
+    } else if (tab === 'news') {
+      void ensureNews().then(ctrl => {
+        if (activeTab === 'news') {
+          ctrl(true);
+          ctrl.openView();
+        }
+      });
+    } else if (tab === 'trending') {
+      void ensureTrending().then(ctrl => {
+        if (activeTab === 'trending') {
+          ctrl.sync(true);
+          ctrl.openView();
+        }
+      });
+    } else if (tab === 'cloud') {
+      void ensureCloud().then(ctrl => ctrl.open(cloudSection));
+    } else if (tab === 'settings') {
+      const targetSec = section || 'models';
+      panels.settings?.dispatchEvent(new Event('prepare-settings'));
+      applySection(targetSec);
+      desktopCtrl.renderDesktopState();
+    }
+  };
+
+  const switchTab = (
+    tab: WorkbenchTab,
+    section?: SettingsSection,
+    cloudSection?: 'files' | 'notes' | 'vault',
+  ) => {
+    if (activeTab === 'settings' && tab === 'settings') {
+      if (section) requestSectionChange(section);
+      return;
+    }
+    if (activeTab === 'settings' && tab !== 'settings') {
+      requestLeaveSettings(() => applyTabSwitch(tab, section, cloudSection));
+      return;
+    }
+    applyTabSwitch(tab, section, cloudSection);
+  };
+
+  configureSettingsHost({
+    standalone: true,
+    onOpen: sec => wakeWorkbench('settings', sec),
+    onClose: () => switchTab('chat'),
+  });
+  setupSettings(false, toast);
+
+  const chat = setupChat(false, () => {}, toast, {
+    standaloneHistory: true,
+    standaloneSettings: true,
+    onOpenHistory: () => wakeWorkbench('chat'),
+    onOpenSettings: () => wakeWorkbench('settings', 'models'),
+  });
+
+  const desktopCtrl = bindDesktopSettingsControls({
+    nativeWindows: false,
+    toast,
+    getState: () => ({
+      capsule: capsuleCfg,
+      hotkeyEnabled: prefs.quickChatHotkeyEnabled,
+      hotkeyRegistered: prefs.quickChatHotkeyEnabled,
+      hotkeyError: null,
+    }),
+    getAppearance: () => ({ theme: prefs.theme, fontSize: prefs.fontSize }),
+    onChangeTheme: async theme => {
+      prefs = await savePreferencesSafe({ ...prefs, theme });
+    },
+    onChangeFontSize: async fontSize => {
+      prefs = await savePreferencesSafe({ ...prefs, fontSize });
+    },
+    onToggleHotkey: async enabled => {
+      prefs = await savePreferencesSafe({ ...prefs, quickChatHotkeyEnabled: enabled });
+    },
+    onToggleCapsule: async enabled => {
+      capsuleCfg = { ...capsuleCfg, enabled };
+      savePreviewCapsule(capsuleCfg);
+      syncPreviewWindows();
+    },
+    onChangeSide: async side => {
+      capsuleCfg = { ...capsuleCfg, side };
+      savePreviewCapsule(capsuleCfg);
+      syncPreviewWindows();
+    },
+    onResetCapsule: async () => {
+      capsuleCfg = defaultCapsuleConfig();
+      savePreviewCapsule(capsuleCfg);
+      syncPreviewWindows();
+    },
+  });
+
+  for (const btn of navBtns) {
+    btn.onclick = () => {
+      const target = btn.dataset.tab as WorkbenchTab;
+      if (VALID_TABS.includes(target)) switchTab(target);
+    };
+  }
+
+  /* ---- Preview Window Controls & Draggable Windows ---- */
+  const bindDrag = (win: HTMLElement | null, handle: HTMLElement | null, onFocus: () => void) => {
+    if (!win || !handle) return;
+    let pid: number | null = null;
+    let sx = 0; let sy = 0; let ox = 0; let oy = 0;
+    win.addEventListener('pointerdown', onFocus);
+    handle.addEventListener('pointerdown', event => {
+      if (event.button !== 0) return;
+      if ((event.target as HTMLElement | null)?.closest('button, input, select, textarea, a, label, [role="button"]')) return;
+      if (win === workbenchEl && wbMaximized) return;
+      pid = event.pointerId;
+      const rect = win.getBoundingClientRect();
+      sx = event.clientX; sy = event.clientY; ox = rect.left; oy = rect.top;
+      handle.setPointerCapture(pid);
+    });
+    handle.addEventListener('pointermove', event => {
+      if (pid !== event.pointerId) return;
+      const nx = Math.max(0, Math.min(window.innerWidth - 180, ox + (event.clientX - sx)));
+      const ny = Math.max(0, Math.min(window.innerHeight - 100, oy + (event.clientY - sy)));
+      win.style.left = `${Math.round(nx)}px`;
+      win.style.top = `${Math.round(ny)}px`;
+    });
+    const end = (event: PointerEvent) => {
+      if (pid === event.pointerId) { handle.releasePointerCapture(pid); pid = null; }
+    };
+    handle.addEventListener('pointerup', end);
+    handle.addEventListener('pointercancel', end);
+  };
+
+  bindDrag(workbenchEl, document.getElementById('wbTitlebar'), () => { wbFocused = true; syncPreviewWindows(); });
+  bindDrag(simBrowser, document.getElementById('simBrowserHead'), () => { wbFocused = false; syncPreviewWindows(); });
+  bindDrag(quickChatRoot, document.getElementById('cmd'), () => {});
+  bindDrag(quickChatRoot, document.querySelector('#reply .rh'), () => {});
+
+  document.getElementById('qcCloseBtn')?.addEventListener('click', () => closeQuickChat());
+
+  document.getElementById('wbQuickBtn')?.addEventListener('click', () => openQuickChat());
+  document.getElementById('wbMinBtn')?.addEventListener('click', () => {
+    wbMinimized = true; wbFocused = false; syncPreviewWindows();
+  });
+  document.getElementById('wbMaxBtn')?.addEventListener('click', () => {
+    wbMaximized = !wbMaximized; syncPreviewWindows();
+  });
+  document.getElementById('wbCloseBtn')?.addEventListener('click', () => {
+    wbVisible = false; wbFocused = false; syncPreviewWindows();
+    toast('已隐藏至托盘（按 Alt+Space 或点击侧边胶囊随时恢复）');
+  });
+  document.getElementById('simBrowserClose')?.addEventListener('click', () => {
+    browserOpen = false; browserMinimized = false; syncPreviewWindows();
+  });
+  quickChatBackdrop?.addEventListener('click', () => closeQuickChat());
+
+  /* ---- Preview Edge Capsule Drag, Click & Context Menu ---- */
+  if (edgeCapsule) {
+    let pid: number | null = null;
+    let sx = 0; let sy = 0; let moved = false;
+    edgeCapsule.addEventListener('pointerdown', event => {
+      if (event.button !== 0) return;
+      hideMenus();
+      pid = event.pointerId;
+      sx = event.clientX; sy = event.clientY; moved = false;
+      edgeCapsule.setPointerCapture(pid);
+    });
+    edgeCapsule.addEventListener('pointermove', event => {
+      if (pid !== event.pointerId) return;
+      if (!moved && Math.hypot(event.clientX - sx, event.clientY - sy) > 5) {
+        moved = true;
+        edgeCapsule.classList.add('dragging');
+      }
+      if (!moved) return;
+      capsuleCfg = capsuleFromPointer(
+        event.clientX,
+        event.clientY,
+        window.innerWidth,
+        Math.max(320, window.innerHeight - 46),
+        capsuleCfg.enabled,
+      );
+      if (edgeGuide) {
+        edgeGuide.dataset.side = capsuleCfg.side;
+        edgeGuide.classList.add('show');
+      }
+      syncPreviewWindows();
+    });
+    const end = (event: PointerEvent) => {
+      if (pid !== event.pointerId) return;
+      edgeCapsule.releasePointerCapture(pid);
+      pid = null;
+      edgeCapsule.classList.remove('dragging');
+      edgeGuide?.classList.remove('show');
+      if (moved) {
+        savePreviewCapsule(capsuleCfg);
+        desktopCtrl.renderDesktopState();
+        toast(`侧边胶囊已停靠至${capsuleCfg.side === 'left' ? '左侧' : '右侧'}边缘`);
+      } else {
+        toggleWorkbench();
+      }
+    };
+    edgeCapsule.addEventListener('pointerup', end);
+    edgeCapsule.addEventListener('pointercancel', end);
+
+    edgeCapsule.addEventListener('contextmenu', event => {
+      event.preventDefault();
+      hideMenus();
+      if (!capsuleMenu) return;
+      capsuleMenu.hidden = false;
+      const w = capsuleMenu.offsetWidth || 180;
+      const h = capsuleMenu.offsetHeight || 260;
+      const x = capsuleCfg.side === 'right' ? window.innerWidth - w - 44 : 44;
+      const y = Math.max(54, Math.min(window.innerHeight - 54 - h, event.clientY - 20));
+      capsuleMenu.style.left = `${x}px`;
+      capsuleMenu.style.top = `${y}px`;
+    });
+  }
+
+  capsuleMenu?.addEventListener('click', event => {
+    const btn = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>('button[data-act]');
+    if (!btn) return;
+    const act = btn.dataset.act || '';
+    hideMenus();
+    if (act === 'quick') openQuickChat();
+    else if (act.startsWith('tab:')) wakeWorkbench(act.slice(4) as WorkbenchTab);
+    else if (act === 'flip') {
+      capsuleCfg = { ...capsuleCfg, side: capsuleCfg.side === 'right' ? 'left' : 'right' };
+      savePreviewCapsule(capsuleCfg);
+      syncPreviewWindows();
+      desktopCtrl.renderDesktopState();
+    } else if (act === 'hide-capsule') {
+      capsuleCfg = { ...capsuleCfg, enabled: false };
+      savePreviewCapsule(capsuleCfg);
+      syncPreviewWindows();
+      desktopCtrl.renderDesktopState();
+      toast('已隐藏侧边胶囊，可在托盘或设置中重新开启');
+    }
+  });
+
+  document.getElementById('previewTrayBtn')?.addEventListener('click', event => {
+    event.stopPropagation();
+    if (!trayMenu) return;
+    const willOpen = trayMenu.hidden;
+    hideMenus();
+    if (!willOpen) return;
+    trayMenu.hidden = false;
+    const w = trayMenu.offsetWidth || 180;
+    const h = trayMenu.offsetHeight || 200;
+    trayMenu.style.left = `${window.innerWidth - w - 16}px`;
+    trayMenu.style.top = `${window.innerHeight - 52 - h}px`;
+  });
+
+  trayMenu?.addEventListener('click', event => {
+    const btn = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>('button[data-tact]');
+    if (!btn) return;
+    const act = btn.dataset.tact;
+    hideMenus();
+    if (act === 'show-main') wakeWorkbench();
+    else if (act === 'quick') openQuickChat();
+    else if (act === 'settings') wakeWorkbench('settings');
+    else if (act === 'toggle-capsule') {
+      capsuleCfg = { ...capsuleCfg, enabled: !capsuleCfg.enabled };
+      savePreviewCapsule(capsuleCfg);
+      syncPreviewWindows();
+      desktopCtrl.renderDesktopState();
+    } else if (act === 'reset-capsule') {
+      capsuleCfg = defaultCapsuleConfig();
+      savePreviewCapsule(capsuleCfg);
+      syncPreviewWindows();
+      desktopCtrl.renderDesktopState();
+      toast('已重置侧边胶囊位置');
+    }
+  });
+
+  tbWorkbench?.addEventListener('click', () => toggleWorkbench());
+  tbBrowser?.addEventListener('click', () => {
+    if (!browserOpen) return;
+    if (browserMinimized || wbFocused) {
+      browserMinimized = false;
+      wbFocused = false;
+    } else {
+      browserMinimized = true;
+    }
+    syncPreviewWindows();
+  });
+
+  /* ---- Preview Scenario Toolbar ---- */
+  const backdrop = document.getElementById('previewBackdrop');
+  for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('[data-wp-btn]'))) {
+    btn.onclick = () => {
+      if (backdrop) backdrop.dataset.wp = btn.dataset.wpBtn || 'morning';
+      for (const b of Array.from(document.querySelectorAll<HTMLButtonElement>('[data-wp-btn]'))) {
+        b.classList.toggle('active', b === btn);
+      }
+    };
+  }
+  document.getElementById('previewQuickBtn')?.addEventListener('click', () => {
+    if (quickChatOpen) closeQuickChat();
+    else openQuickChat();
+  });
+  document.getElementById('previewBrowserBtn')?.addEventListener('click', () => {
+    browserOpen = true;
+    browserMinimized = false;
+    wbFocused = false;
+    syncPreviewWindows();
+  });
+  document.getElementById('previewWinDBtn')?.addEventListener('click', () => {
+    const anyShown = (wbVisible && !wbMinimized) || (browserOpen && !browserMinimized);
+    if (anyShown) {
+      if (wbVisible) wbMinimized = true;
+      if (browserOpen) browserMinimized = true;
+      wbFocused = false;
+      closeQuickChat();
+      syncPreviewWindows();
+      toast('Win+D 返回桌面：侧边胶囊稳留边缘，点击胶囊或任务栏即可恢复');
+    } else {
+      if (wbVisible) { wbMinimized = false; wbFocused = true; }
+      if (browserOpen) browserMinimized = false;
+      syncPreviewWindows();
+    }
+  });
+  document.getElementById('previewFsBtn')?.addEventListener('click', () => {
+    fullscreen = !fullscreen;
+    if (fullscreen) closeQuickChat();
+    syncPreviewWindows();
+    if (fullscreen) toast('全屏模式：侧边胶囊已自动隐藏');
+  });
+  document.getElementById('exitFsBtn')?.addEventListener('click', () => {
+    fullscreen = false;
+    syncPreviewWindows();
+  });
+
+  for (const ico of Array.from(document.querySelectorAll<HTMLButtonElement>('#previewDesktopIcons .desk-icon'))) {
+    ico.onclick = event => {
+      event.stopPropagation();
+      for (const other of Array.from(document.querySelectorAll('#previewDesktopIcons .desk-icon'))) {
+        other.classList.toggle('selected', other === ico);
+      }
+    };
+    ico.ondblclick = event => {
+      event.stopPropagation();
+      toast(`原生桌面启动：${ico.dataset.app || ''}`);
+    };
+  }
+
+  document.addEventListener('pointerdown', event => {
+    const target = event.target as HTMLElement | null;
+    if (!target?.closest('.ctx-menu, #previewTrayBtn')) hideMenus();
+    if (!target?.closest('.desk-icon')) {
+      for (const other of Array.from(document.querySelectorAll('#previewDesktopIcons .desk-icon'))) {
+        other.classList.remove('selected');
+      }
+    }
+  });
+
+  window.addEventListener('keydown', event => {
+    if (event.isComposing) return;
+    const targetEl = event.target as HTMLElement | null;
+    const isAltSpace = event.altKey && event.code === 'Space';
+    const inNotesOrInput = Boolean(
+      targetEl?.closest('#cloudNotesPane')
+      || (targetEl && (targetEl.tagName === 'TEXTAREA' || targetEl.tagName === 'INPUT') && !targetEl.closest('#quickChatRoot')),
+    );
+    const isCtrlK = (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' && !inNotesOrInput;
+    if ((isAltSpace || isCtrlK) && prefs.quickChatHotkeyEnabled) {
+      event.preventDefault();
+      if (quickChatOpen) closeQuickChat();
+      else openQuickChat();
+      return;
+    }
+    if (event.key === 'Escape') {
+      if ((capsuleMenu && !capsuleMenu.hidden) || (trayMenu && !trayMenu.hidden)) { hideMenus(); return; }
+      if (quickChatOpen) {
+        const sendBtn = document.getElementById('sendChat') as HTMLButtonElement | null;
+        if (sendBtn?.dataset.streaming === 'true' || document.getElementById('cmd')?.classList.contains('busy')) {
+          event.preventDefault();
+          sendBtn?.click();
+          return;
+        }
+        closeQuickChat();
+        return;
+      }
+      if (fullscreen) { fullscreen = false; syncPreviewWindows(); return; }
+      if (activeTab === 'settings') requestCloseSettings();
+      return;
+    }
+    if ((event.ctrlKey || event.metaKey) && wbVisible && !wbMinimized && wbFocused) {
+      const map: Record<string, WorkbenchTab> = {
+        '1': 'chat',
+        '2': 'news',
+        '3': 'trending',
+        '4': 'cloud',
+        ',': 'settings',
+      };
+      const target = map[event.key];
+      if (target) {
+        event.preventDefault();
+        switchTab(target);
+      }
+    }
+  });
+
+  window.addEventListener('resize', () => syncPreviewWindows());
+  switchTab('chat');
+  syncPreviewWindows();
+}

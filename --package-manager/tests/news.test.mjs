@@ -48,11 +48,15 @@ async function mountNews(t, native, getModels, onInvoke, hostOptions = {}) {
   const storage = new Map();
   const copied = [];
   const winListeners = new Map();
+  const pendingTimeouts = new Map();
+  let nextTimeoutId = 1;
   const mocks = {
     document: {
+      hidden: false,
       getElementById: id => n[id],
       createElement: tag => mockNode(tag),
       querySelectorAll: () => [],
+      addEventListener() {},
     },
     window: {
       __TAURI_INTERNALS__: {
@@ -61,8 +65,14 @@ async function mountNews(t, native, getModels, onInvoke, hostOptions = {}) {
       },
       setInterval: () => 1,
       clearInterval() {},
-      setTimeout: () => 1,
-      clearTimeout() {},
+      setTimeout(fn, ms) {
+        const id = nextTimeoutId++;
+        pendingTimeouts.set(id, { fn, ms });
+        return id;
+      },
+      clearTimeout(id) {
+        pendingTimeouts.delete(id);
+      },
       addEventListener(type, fn) {
         const list = winListeners.get(type) ?? [];
         list.push(fn);
@@ -97,6 +107,14 @@ async function mountNews(t, native, getModels, onInvoke, hostOptions = {}) {
     n,
     news,
     copied,
+    flushTimeouts(maxMs = 200) {
+      for (const [id, entry] of [...pendingTimeouts.entries()]) {
+        if ((entry.ms ?? 0) <= maxMs) {
+          pendingTimeouts.delete(id);
+          entry.fn();
+        }
+      }
+    },
     dispatchWinKey(ev) {
       const event = Object.assign({
         key: '', ctrlKey: false, metaKey: false, shiftKey: false, altKey: false,
@@ -197,7 +215,7 @@ test('setupNews: source filter, keyword search (Esc, clear CTA, Ctrl+F), and hov
     },
     { standalone: true },
   );
-  const { n, news, copied, dispatchWinKey } = mounted;
+  const { n, news, copied, flushTimeouts, dispatchWinKey } = mounted;
   n.newsDialog.hidden = false;
   news(true);
   await tick();
@@ -220,9 +238,10 @@ test('setupNews: source filter, keyword search (Esc, clear CTA, Ctrl+F), and hov
   assert.equal(n.expandedNews.children.length, 1);
   assert.equal(n.newsCount.textContent, '1 / 2 条');
 
-  // Keyword search narrows to empty and shows 清除筛选 CTA.
+  // Keyword search narrows to empty (debounced) and shows 清除筛选 CTA.
   n.newsSearch.value = '完全不匹配词';
   n.newsSearch.oninput();
+  flushTimeouts();
   assert.equal(n.expandedNews.children[0].className, 'empty');
   const clearBtn = n.expandedNews.children[0].children[1].children[0];
   assert.equal(clearBtn.textContent, '清除筛选');
@@ -231,9 +250,10 @@ test('setupNews: source filter, keyword search (Esc, clear CTA, Ctrl+F), and hov
   assert.equal(n.newsSearch.value, '');
   assert.equal(n.expandedNews.children.length, 2);
 
-  // Esc clears #newsSearch and Ctrl+F focuses #newsSearch when newsDialog is visible.
+  // Esc clears #newsSearch immediately and Ctrl+F focuses #newsSearch when newsDialog is visible.
   n.newsSearch.value = 'OpenAI';
   n.newsSearch.oninput();
+  flushTimeouts();
   assert.equal(n.expandedNews.children.length, 1);
   let escPrevented = false;
   n.newsSearch.onkeydown({ key: 'Escape', preventDefault() { escPrevented = true; }, stopPropagation() {} });

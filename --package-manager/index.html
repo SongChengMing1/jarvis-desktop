@@ -380,8 +380,8 @@
               <div id="settingsUnsaved" role="alert" hidden>
                 <span id="settingsUnsavedText"></span>
                 <div class="settingsUnsavedActions">
-                  <button type="button" id="settingsKeepEditing">继续编辑</button>
-                  <button type="button" id="settingsDiscardChanges">放弃修改</button>
+                  <button type="button" id="settingsKeepEditing" class="h-btn sm">继续编辑</button>
+                  <button type="button" id="settingsDiscardChanges" class="h-btn sm warn">放弃修改</button>
                 </div>
               </div>
 
@@ -533,7 +533,10 @@
                   <details id="cloudAdvancedCreds" class="cloudAdvancedCreds">
                     <summary class="cloudAdvancedSummary">
                       <span>高级设置 · 连接凭据</span>
-                      <span id="cloudCredentialBadge" class="badge">未配置</span>
+                      <span class="cloudAdvancedRight">
+                        <span id="cloudCredentialBadge" class="badge">未配置</span>
+                        <svg class="cvChevron" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+                      </span>
                     </summary>
                     <div class="cloudCredBar">
                       <div class="lbl"><span>自定义客户端</span></div>

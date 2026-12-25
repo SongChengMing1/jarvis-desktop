@@ -1,7 +1,7 @@
 import { copyButton } from './copyButton.ts';
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { openUrl } from '@tauri-apps/plugin-opener';
-import { PREVIEW_AI_MODELS } from './cloudNotesAi.ts';
+import { PREVIEW_AI_MODELS } from './previewModels.ts';
 import { notifyModelsChanged, openSettings, registerSectionReset, setSectionDirty } from './settings.ts';
 
 type MarkdownModule = typeof import('./markdown.ts');
@@ -344,6 +344,7 @@ export function setupChat(
     scrollBottomBtn.classList?.toggle('show', shouldShow);
   }
 
+  let scrollBottomRaf = 0;
   function scrollLogToBottom(smooth = false) {
     if (!log) return;
     autoFollowLog = true;
@@ -351,6 +352,15 @@ export function setupChat(
       log.scrollTo({ top: log.scrollHeight, behavior: 'smooth' });
     } else {
       log.scrollTop = log.scrollHeight;
+      if (typeof requestAnimationFrame === 'function') {
+        if (scrollBottomRaf && typeof cancelAnimationFrame === 'function') {
+          cancelAnimationFrame(scrollBottomRaf);
+        }
+        scrollBottomRaf = requestAnimationFrame(() => {
+          scrollBottomRaf = 0;
+          if (autoFollowLog && log) log.scrollTop = log.scrollHeight;
+        });
+      }
     }
     if (scrollBottomBtn) {
       scrollBottomBtn.hidden = true;
@@ -475,13 +485,14 @@ export function setupChat(
     if (!configs.length) {
       const empty = document.createElement('div');
       empty.className = 'pop-empty';
-      empty.textContent = native ? '尚未配置模型，请点击齿轮设置' : '浏览器预览模式（无实时模型）';
+      empty.textContent = native ? '尚未配置模型，请前往「设置 → AI 模型」配置' : '浏览器预览模式（无实时模型）';
       pop.append(empty);
       return;
     }
     for (const config of configs) {
       const item = document.createElement('button');
       item.type = 'button';
+      item.setAttribute('role', 'menuitem');
       item.className = saved?.id === config.id ? 'active' : '';
       const nm = document.createElement('span');
       nm.textContent = labelFor(config);
@@ -780,7 +791,13 @@ export function setupChat(
   }
 
   let historyDirty = false;
+  let renderedChatKey = '';
   let mdRenderSeq = 0;
+
+  function expectedChatKey() {
+    if (!current) return '';
+    return `${current.id}:${current.turns.length}:${current.updated}:${native && !saved ? 'unconfigured' : 'ready'}`;
+  }
 
   function showAnswer(target: HTMLElement, source: string, latest: boolean, statusNote = '') {
     const seq = String(++mdRenderSeq);
@@ -820,7 +837,10 @@ export function setupChat(
       historyDirty = true;
       return;
     }
+    const nextKey = expectedChatKey();
+    if (!historyDirty && renderedChatKey === nextKey) return;
     historyDirty = false;
+    renderedChatKey = nextKey;
     log.replaceChildren();
     if (!current.turns.length) {
       const notice = addMessage(
@@ -1154,6 +1174,7 @@ export function setupChat(
   }
 
   let stop: () => void;
+  let attachStreamToLog: (() => void) | null = null;
   async function submit(retry = false) {
     if (!ready || (!hostOptions.standaloneSettings && dialog?.open) || configuring) return;
     if (active) {
@@ -1177,90 +1198,157 @@ export function setupChat(
     const modelName = saved?.model || '浏览器预览';
     const messages = context(current, question, retry);
     el('replyModel').textContent = modelName;
-    const original = retry ? log.lastElementChild : null;
-    if (retry) {
-      original.remove();
-    } else {
+    let renderToLog = panelOpen;
+    let renderToQuick = !hostOptions.onReplyUpdate && !panelOpen;
+    let original = retry && renderToLog ? log.lastElementChild : null;
+    if (renderToLog) {
+      if (retry) {
+        original?.remove();
+      } else {
+        input.value = '';
+        resizeComposer(true);
+        if (!current.turns.length) log.replaceChildren();
+        log.querySelector('.regenerate')?.remove();
+        addUserMessage(question);
+      }
+    } else if (!retry) {
       input.value = '';
       resizeComposer(true);
-      if (!current.turns.length) log.replaceChildren();
-      log.querySelector('.regenerate')?.remove();
-      addUserMessage(question);
+      historyDirty = true;
+      renderedChatKey = '';
     }
-    const target = addMessage(modelName, '等待回复…');
-    answer.textContent = target.textContent;
+    let target = renderToLog ? addMessage(modelName, '等待回复…') : null;
+    if (renderToQuick) answer.textContent = '等待回复…';
     if (hostOptions.onReplyUpdate) {
       hostOptions.onReplyUpdate({ model: modelName, text: '等待回复…', complete: false, busy: true });
     } else {
       reply.classList.toggle('show', !panelOpen);
       notifyDockLayout();
     }
-    scrollLogToBottom(false);
+    if (renderToLog) scrollLogToBottom(false);
     busy(id);
     const seq = String(++mdRenderSeq);
-    target.dataset.mdSeq = seq;
-    answer.dataset.mdSeq = seq;
+    if (target) target.dataset.mdSeq = seq;
+    if (renderToQuick) answer.dataset.mdSeq = seq;
     let partial = '';
     let timer = 0;
+    let frameId = 0;
+    let streamState: ReturnType<MarkdownModule['createStreamMarkdown']> | null = null;
+    attachStreamToLog = () => {
+      if (active !== id || renderToLog || !panelOpen) return;
+      historyDirty = true;
+      renderedChatKey = '';
+      renderHistory();
+      if (retry) {
+        original = log.lastElementChild;
+        original?.remove();
+      } else {
+        if (!current.turns.length) log.replaceChildren();
+        log.querySelector('.regenerate')?.remove();
+        addUserMessage(question);
+      }
+      target = addMessage(modelName, partial || '等待回复…');
+      target.dataset.mdSeq = seq;
+      renderToLog = true;
+      renderToQuick = false;
+      streamState = null;
+      if (partial) display(partial, false);
+      scrollLogToBottom(false);
+    };
+    const cancelScheduledRender = () => {
+      clearTimeout(timer);
+      timer = 0;
+      if (frameId && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(frameId);
+      }
+      frameId = 0;
+    };
     function display(text: string, complete: boolean) {
       if (hostOptions.onReplyUpdate) {
         hostOptions.onReplyUpdate({ model: modelName, text, complete, busy: !complete });
       }
-      const follow = autoFollowLog && isNearBottom(log, 64);
-      const followQuick = isNearBottom(answer, 64);
+      const follow = renderToLog && autoFollowLog && isNearBottom(log, 64);
+      const followQuick = renderToQuick && isNearBottom(answer, 64);
       if (complete) {
-        showAnswer(target, text, true);
-        if (!hostOptions.onReplyUpdate) showAnswer(answer, text, true);
+        streamState = null;
+        if (target) showAnswer(target, text, true);
+        if (renderToQuick) showAnswer(answer, text, true);
       } else if (markdownModule) {
-        const markdown = markdownModule.renderMarkdown(text, false);
-        target.replaceChildren(markdown);
-        if (!hostOptions.onReplyUpdate) answer.replaceChildren(markdown.cloneNode(true));
+        if (!streamState) {
+          streamState = markdownModule.createStreamMarkdown();
+          if (target) target.replaceChildren(streamState.root);
+          else if (renderToQuick) answer.replaceChildren(streamState.root);
+        }
+        markdownModule.updateStreamMarkdown(streamState, text);
       } else {
-        target.replaceChildren(plainMarkdownFallback(text));
-        if (!hostOptions.onReplyUpdate) answer.replaceChildren(plainMarkdownFallback(text));
+        if (target) target.replaceChildren(plainMarkdownFallback(text));
+        if (renderToQuick) answer.replaceChildren(plainMarkdownFallback(text));
       }
-      if (follow) scrollLogToBottom(false);
-      else updateScrollBottomVisibility();
+      if (renderToLog) {
+        if (follow) scrollLogToBottom(false);
+        else updateScrollBottomVisibility();
+      }
       if (followQuick) answer.scrollTop = answer.scrollHeight;
-      if (!hostOptions.onReplyUpdate) notifyDockLayout();
+      if (renderToQuick) notifyDockLayout();
     }
     function receive(delta: string) {
       if (active !== id) return;
       partial += delta;
       if (!timer) timer = window.setTimeout(() => {
         timer = 0;
-        if (active === id) display(partial, false);
+        if (active !== id) return;
+        if (typeof requestAnimationFrame === 'function') {
+          if (frameId) return;
+          frameId = requestAnimationFrame(() => {
+            frameId = 0;
+            if (active === id) display(partial, false);
+          });
+        } else {
+          display(partial, false);
+        }
       }, 90);
     }
     function fail(message: string, stopped = false) {
-      clearTimeout(timer);
+      attachStreamToLog = null;
+      cancelScheduledRender();
+      streamState = null;
       if (retry) {
-        target.remove();
-        log.append(original);
-        scrollLogToBottom(false);
+        target?.remove();
+        if (original) log.append(original);
+        if (renderToLog) scrollLogToBottom(false);
         el('replyModel').textContent = previous.model;
         if (hostOptions.onReplyUpdate) {
           hostOptions.onReplyUpdate({ model: previous.model, text: previous.answer, complete: true, busy: false });
-        } else {
+        } else if (renderToQuick) {
           showAnswer(answer, previous.answer, true);
         }
         toast(message + '，已保留原回复');
       } else if (stopped && partial) {
-        showAnswer(target, partial, false, message);
-        if (!hostOptions.onReplyUpdate) showAnswer(answer, partial, false, message);
+        if (!renderToLog && panelOpen) {
+          if (!current.turns.length) log.replaceChildren();
+          addUserMessage(question);
+          target = addMessage(modelName, '');
+          target.dataset.mdSeq = seq;
+          renderToLog = true;
+        }
+        if (target) showAnswer(target, partial, false, message);
+        if (renderToQuick) showAnswer(answer, partial, false, message);
         hostOptions.onReplyUpdate?.({ model: modelName, text: partial, complete: true, busy: false });
-        updateScrollBottomVisibility();
+        if (renderToLog) updateScrollBottomVisibility();
+        renderedChatKey = '';
       } else {
         const errText = partial ? `${partial}\n\n〔${message}〕` : message;
-        target.textContent = answer.textContent = errText;
+        if (target) target.textContent = errText;
+        if (renderToQuick) answer.textContent = errText;
         hostOptions.onReplyUpdate?.({ model: modelName, text: errText, complete: true, busy: false });
+        renderedChatKey = '';
         if (!input.value) {
           input.value = question;
           resizeComposer();
         }
       }
       busy(0);
-      if (!hostOptions.onReplyUpdate) notifyDockLayout();
+      if (renderToQuick) notifyDockLayout();
     }
     stop = () => {
       if (native) void invoke('stop_chat', { id }).catch(() => toast('无法通知后台停止请求'));
@@ -1285,7 +1373,8 @@ export function setupChat(
         }
       }
       if (active !== id) return;
-      clearTimeout(timer);
+      attachStreamToLog = null;
+      cancelScheduledRender();
       await mdReady;
       if (active !== id) return;
       display(result, true);
@@ -1294,6 +1383,17 @@ export function setupChat(
       if (retry) current.turns[current.turns.length - 1] = turn;
       else current.turns.push(turn);
       current.updated = Date.now();
+      if (renderToLog) {
+        renderedChatKey = expectedChatKey();
+        historyDirty = false;
+      } else if (panelOpen) {
+        historyDirty = true;
+        renderedChatKey = '';
+        renderHistory();
+      } else {
+        historyDirty = true;
+        renderedChatKey = '';
+      }
       chats = [current, ...chats.filter(c => c.id !== current.id)];
       busy(0);
       refreshHistory();
@@ -1435,7 +1535,6 @@ export function setupChat(
     selectChat(initial, true);
     if (hostOptions.standaloneHistory && current.turns.length) {
       void loadMarkdown();
-      renderHistory();
     }
     ready = true;
     busy(0);
@@ -1451,8 +1550,15 @@ export function setupChat(
     setHistoryOpen(open: boolean) {
       panelOpen = open;
       if (open) {
+        if (active && attachStreamToLog) {
+          void loadMarkdown();
+          attachStreamToLog();
+          return;
+        }
         if (current?.turns.length) void loadMarkdown();
-        renderHistory();
+        if (historyDirty || renderedChatKey !== expectedChatKey()) {
+          renderHistory();
+        }
       }
     },
   };

@@ -97,7 +97,9 @@ export function setupTrending(
   let translating = false;
   let savingPrefs = false;
   let searchQuery = '';
-  let timer: number;
+  let timer = 0;
+  let searchDebounceTimer = 0;
+  let lastLangSig = '';
   if (native) {
     for (const p of Object.keys(periods) as Period[]) {
       const cached = load<Snapshot>(cacheKey(p), null);
@@ -175,6 +177,7 @@ export function setupTrending(
         clearBtn.className = 'h-btn';
         clearBtn.textContent = '清除筛选';
         clearBtn.onclick = () => {
+          clearSearchDebounce();
           language.value = '';
           searchQuery = '';
           if (searchInput) searchInput.value = '';
@@ -185,8 +188,11 @@ export function setupTrending(
       }
       return;
     }
+    const useFrag = typeof document.createDocumentFragment === 'function';
+    const host: DocumentFragment | HTMLElement = useFrag ? document.createDocumentFragment() : box;
     for (const repo of rows) {
       const button = document.createElement('button');
+      button.type = 'button';
       button.className = 'repo';
       const span = (className: string, text: string) => {
         const node = document.createElement('span');
@@ -244,11 +250,12 @@ export function setupTrending(
           }
         };
         row.append(button, copyBtn);
-        box.append(row);
+        host.append(row);
       } else {
-        box.append(button);
+        host.append(button);
       }
     }
+    if (useFrag) box.append(host);
     box.scrollTop = scroll;
   }
 
@@ -270,7 +277,7 @@ export function setupTrending(
     Boolean(node && (!node.hidden || Boolean(node.open)));
 
   const isExpandedOpen = () =>
-    Boolean(hostOptions.standalone || isDialogVisible(dialog) || dialog?.classList.contains('preview-open'));
+    Boolean(isDialogVisible(dialog) || dialog?.classList.contains('preview-open'));
 
   function render() {
     const snapshot = snapshots.get(current);
@@ -293,8 +300,13 @@ export function setupTrending(
     }
     const previous = language.value;
     const languages = [...new Set(rows.map(r => r.language).filter(Boolean))].sort();
-    language.replaceChildren(new Option('榜内全部语言', ''), ...languages.map(l => new Option(l, l)));
+    const langSig = languages.join('\u0001');
+    if (langSig !== lastLangSig || !language.children?.length) {
+      lastLangSig = langSig;
+      language.replaceChildren(new Option('榜内全部语言', ''), ...languages.map(l => new Option(l, l)));
+    }
     if (languages.includes(previous)) language.value = previous;
+    else if (previous) language.value = '';
     const visible = filtered();
     if (native && isExpandedOpen()) {
       if (!models().length) message.textContent = NO_MODEL_HINT;
@@ -302,7 +314,8 @@ export function setupTrending(
     }
     const empty = busy ? '正在加载 GitHub 趋势…' : error || '暂无仓库';
     const filterEmpty = !busy && rows.length > 0 && !visible.length && Boolean(language.value || searchQuery.trim());
-    renderList('repos', rows.slice(0, 5), empty);
+    const reposEl = el('repos');
+    if (reposEl && !reposEl.hidden) renderList('repos', rows.slice(0, 5), empty);
     if (isExpandedOpen()) renderList('trendList', visible, filterEmpty ? '没有匹配的仓库' : empty, filterEmpty);
     el('trendCount').textContent = '榜内 ' + visible.length + ' / ' + rows.length + ' 个仓库';
     translate.disabled = !native || !selectedModel() || translating || !visible.length;
@@ -363,12 +376,20 @@ export function setupTrending(
     finally { translating = false; render(); }
   };
 
+  const clearSearchDebounce = () => {
+    if (searchDebounceTimer) {
+      window.clearTimeout(searchDebounceTimer);
+      searchDebounceTimer = 0;
+    }
+  };
+
   for (const button of refresh) button.onclick = () => void update(true);
   if (typeof document.querySelectorAll === 'function') {
     for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>('#ghPeriodPills button'))) {
       btn.onclick = () => {
         const next = btn.dataset.period as Period | undefined;
         if (!next || next === current) return;
+        clearSearchDebounce();
         current = next;
         period.value = current;
         language.value = '';
@@ -396,6 +417,7 @@ export function setupTrending(
     else dialog.close();
   };
   period.onchange = () => {
+    clearSearchDebounce();
     current = period.value as Period;
     language.value = '';
     el('trendList').scrollTop = 0;
@@ -404,6 +426,7 @@ export function setupTrending(
     void update();
   };
   language.onchange = () => {
+    clearSearchDebounce();
     if (!translating) message.textContent = '';
     el('trendList').scrollTop = 0;
     render();
@@ -411,14 +434,19 @@ export function setupTrending(
   if (searchInput) {
     searchInput.oninput = () => {
       searchQuery = searchInput.value;
-      if (!translating) message.textContent = '';
-      el('trendList').scrollTop = 0;
-      render();
+      clearSearchDebounce();
+      searchDebounceTimer = window.setTimeout(() => {
+        searchDebounceTimer = 0;
+        if (!translating) message.textContent = '';
+        el('trendList').scrollTop = 0;
+        render();
+      }, 120);
     };
     searchInput.onkeydown = event => {
       if (event.key === 'Escape' && searchInput.value) {
         event.preventDefault();
         event.stopPropagation();
+        clearSearchDebounce();
         searchQuery = '';
         searchInput.value = '';
         if (!translating) message.textContent = '';
@@ -440,6 +468,7 @@ export function setupTrending(
     });
   }
   model.onchange = () => {
+    clearSearchDebounce();
     defaultModelId = model.value;
     if (native) save('trending.model.v1', model.value);
     if (prefsBridge) {
@@ -515,15 +544,52 @@ export function setupTrending(
     };
   }
 
+  const isDocHidden = () => Boolean(typeof document !== 'undefined' && document.hidden);
+  let pollingActive = false;
+  const stopPolling = () => {
+    pollingActive = false;
+    if (timer) {
+      window.clearInterval(timer);
+      timer = 0;
+    }
+  };
+  const startPolling = () => {
+    if (!running || isDocHidden() || pollingActive) return;
+    pollingActive = true;
+    render();
+    void update();
+    if (native) {
+      timer = window.setInterval(() => {
+        if (running && !isDocHidden()) void update();
+      }, 60_000);
+    }
+  };
+  const onVisibilityChange = () => {
+    if (!running) return;
+    if (isDocHidden()) stopPolling();
+    else startPolling();
+  };
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', onVisibilityChange);
+  }
+
   return {
     sync(active: boolean) {
       if (running === active) return;
       running = active;
-      window.clearInterval(timer);
-      if (running) {
-        render();
-        void update();
-        if (native) timer = window.setInterval(() => void update(), 60_000);
+      if (!running) {
+        stopPolling();
+        clearSearchDebounce();
+        return;
+      }
+      startPolling();
+    },
+    dispose() {
+      running = false;
+      stopPolling();
+      clearSearchDebounce();
+      if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+        document.removeEventListener('visibilitychange', onVisibilityChange);
       }
     },
     applyPreferences(prefs: TrendingPreferences) {

@@ -115,10 +115,10 @@ async function copyPlainText(text: string, btn: HTMLButtonElement, baseLabel = '
   try {
     await navigator.clipboard.writeText(text);
     btn.textContent = '已复制';
-    btn.classList.add('copied');
+    btn.classList.add('ok-flash', 'copied');
     window.setTimeout(() => {
       btn.textContent = baseLabel;
-      btn.classList.remove('copied');
+      btn.classList.remove('ok-flash', 'copied');
     }, 1200);
   } catch {
     btn.textContent = '复制失败';
@@ -224,6 +224,7 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
   let busy = false;
   let entryLoadSeq = 0;
   let deleteConfirmTimer: number | null = null;
+  let searchDebounceTimer: number | null = null;
   let genMode: 'random' | 'phrase' = 'random';
   let genOptions: PasswordGenOptions = {
     length: 18,
@@ -254,6 +255,10 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
 
   const wipeSensitiveDom = () => {
     clearDeleteConfirmTimer();
+    if (searchDebounceTimer !== null) {
+      window.clearTimeout(searchDebounceTimer);
+      searchDebounceTimer = null;
+    }
     clearDiscardArm();
     activeSearchInput = null;
     activeCancelBtn = null;
@@ -481,6 +486,10 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
   };
 
   const renderUnlocked = () => {
+    if (searchDebounceTimer !== null) {
+      window.clearTimeout(searchDebounceTimer);
+      searchDebounceTimer = null;
+    }
     unlockedView.innerHTML = '';
     if (!status.unlocked) return;
 
@@ -502,13 +511,21 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
     search.setAttribute('aria-label', '搜索密钥');
     search.addEventListener('input', () => {
       searchQuery = search.value;
-      renderCardsOnly(cardsHost);
+      if (searchDebounceTimer !== null) window.clearTimeout(searchDebounceTimer);
+      searchDebounceTimer = window.setTimeout(() => {
+        searchDebounceTimer = null;
+        renderCardsOnly(cardsHost);
+      }, 120);
     });
     search.addEventListener('keydown', e => {
       if (e.key === 'Escape') {
         e.stopPropagation();
         if (searchQuery) {
           e.preventDefault();
+          if (searchDebounceTimer !== null) {
+            window.clearTimeout(searchDebounceTimer);
+            searchDebounceTimer = null;
+          }
           searchQuery = '';
           search.value = '';
           renderCardsOnly(cardsHost);
@@ -1142,6 +1159,7 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
 
     const lenSlider = document.createElement('input');
     lenSlider.type = 'range';
+    lenSlider.className = 'cvRange';
     lenSlider.min = '12';
     lenSlider.max = '32';
     lenSlider.value = String(genOptions.length);
@@ -1233,7 +1251,7 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
     const customFields: VaultCustomField[] = seed?.customFields ? seed.customFields.map(f => ({ ...f })) : [];
     const moreDetails = document.createElement('details');
     moreDetails.className = 'cvMoreDetails';
-    moreDetails.innerHTML = `<summary>更多字段</summary>`;
+    moreDetails.innerHTML = `<summary><span>更多字段</span><svg class="cvChevron" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg></summary>`;
     const customList = document.createElement('div');
     customList.className = 'cvCustomList';
     const renderCustomList = () => {
@@ -1296,10 +1314,13 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
       markEditorDirty();
       renderCustomList();
     });
-    moreDetails.append(tagsF.wrap);
-    if (kind === 'website') moreDetails.append(contactF.wrap);
-    if (kind !== 'note') moreDetails.append(notesWrap);
-    moreDetails.append(customList, addCfBtn);
+    const moreBody = document.createElement('div');
+    moreBody.className = 'cvMoreBody';
+    moreBody.append(tagsF.wrap);
+    if (kind === 'website') moreBody.append(contactF.wrap);
+    if (kind !== 'note') moreBody.append(notesWrap);
+    moreBody.append(customList, addCfBtn);
+    moreDetails.append(moreBody);
 
     if (!existing) {
       for (const k of ['website', 'api_key', 'server', 'note'] as VaultEntryKind[]) {

@@ -55,14 +55,40 @@ export const chatMarkdown = new Marked({
   ],
 });
 
+const MAX_TYPESET_CACHE = 200;
+const typesetCache = new Map<string, string | null>();
+
+export function clearTypesetCache() {
+  typesetCache.clear();
+}
+
+export function getTypesetCacheSize() {
+  return typesetCache.size;
+}
+
 export function typeset(text: string, displayMode: boolean) {
   if (text.length > 8192) return null;
+  const cacheKey = `${displayMode ? 1 : 0}:${text}`;
+  if (typesetCache.has(cacheKey)) {
+    const cached = typesetCache.get(cacheKey)!;
+    // Refresh LRU recency
+    typesetCache.delete(cacheKey);
+    typesetCache.set(cacheKey, cached);
+    return cached;
+  }
+  let rendered: string | null = null;
   try {
-    return katex.renderToString(text, {
+    rendered = katex.renderToString(text, {
       displayMode, trust: false, throwOnError: true, strict: 'ignore',
       maxExpand: 500, maxSize: 16,
     });
   } catch {
-    return null;
+    rendered = null;
   }
+  if (typesetCache.size >= MAX_TYPESET_CACHE) {
+    const oldest = typesetCache.keys().next().value;
+    if (oldest !== undefined) typesetCache.delete(oldest);
+  }
+  typesetCache.set(cacheKey, rendered);
+  return rendered;
 }

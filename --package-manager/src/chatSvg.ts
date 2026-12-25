@@ -47,13 +47,17 @@ function enlarge(image: HTMLImageElement) {
   title.textContent = 'SVG 预览';
   const background = document.createElement('button');
   background.type = 'button';
+  background.className = 'h-btn sm';
   background.textContent = '深色背景';
   background.onclick = () => {
     background.textContent = dialog.classList.toggle('dark') ? '浅色背景' : '深色背景';
   };
   const close = document.createElement('button');
   close.type = 'button';
-  close.textContent = '关闭';
+  close.className = 'icon-btn bordered';
+  close.title = '关闭 (Esc)';
+  close.setAttribute('aria-label', '关闭');
+  close.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
   close.onclick = () => dialog.close();
   header.append(title, background, close);
   dialog.append(header, image.cloneNode());
@@ -68,9 +72,11 @@ export function addSvgPreview(head: HTMLElement, pre: HTMLElement, url: string) 
   image.draggable = false;
   const toggle = document.createElement('button');
   toggle.type = 'button';
+  toggle.className = 'codeActBtn';
   toggle.textContent = '查看源码';
   const zoom = document.createElement('button');
   zoom.type = 'button';
+  zoom.className = 'codeActBtn';
   zoom.textContent = '放大';
   zoom.setAttribute('aria-haspopup', 'dialog');
   zoom.onclick = () => enlarge(image);

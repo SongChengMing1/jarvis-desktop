@@ -1,20 +1,4 @@
-import hljs from 'highlight.js/lib/core';
-import bash from 'highlight.js/lib/languages/bash';
-import c from 'highlight.js/lib/languages/c';
-import cpp from 'highlight.js/lib/languages/cpp';
-import csharp from 'highlight.js/lib/languages/csharp';
-import css from 'highlight.js/lib/languages/css';
-import go from 'highlight.js/lib/languages/go';
-import java from 'highlight.js/lib/languages/java';
-import javascript from 'highlight.js/lib/languages/javascript';
-import json from 'highlight.js/lib/languages/json';
-import powershell from 'highlight.js/lib/languages/powershell';
-import python from 'highlight.js/lib/languages/python';
-import rust from 'highlight.js/lib/languages/rust';
-import sql from 'highlight.js/lib/languages/sql';
-import typescript from 'highlight.js/lib/languages/typescript';
-import xml from 'highlight.js/lib/languages/xml';
-import yaml from 'highlight.js/lib/languages/yaml';
+import { hljs } from './highlight.ts';
 import { copyButton } from './copyButton.ts';
 import {
   isCodeFenceClose,
@@ -25,18 +9,34 @@ import {
 } from './cloudNotesIndex.ts';
 import { typeset } from './math.ts';
 
-const languages = { bash, c, cpp, csharp, css, go, java, javascript, json, powershell, python, rust, sql, typescript, xml, yaml };
-for (const [name, grammar] of Object.entries(languages)) {
-  if (!hljs.getLanguage(name)) hljs.registerLanguage(name, grammar);
-}
-hljs.registerAliases(['shell', 'zsh'], { languageName: 'bash' });
-
 const CALLOUT_LABELS: Record<string, string> = {
   note: 'NOTE',
   tip: 'TIP',
   warning: 'WARNING',
   important: 'IMPORTANT',
 };
+
+const EXT_LINK_RE = /\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/y;
+const INLINE_TAG_RE = /#([\p{L}\p{N}_/-]{1,48})/uy;
+const MAX_HL_CACHE = 128;
+const highlightCache = new Map<string, string>();
+
+function highlightCached(source: string, lang: string): string {
+  const key = `${lang}\u0000${source}`;
+  const hit = highlightCache.get(key);
+  if (hit !== undefined) {
+    highlightCache.delete(key);
+    highlightCache.set(key, hit);
+    return hit;
+  }
+  const value = hljs.highlight(source, { language: lang }).value;
+  if (highlightCache.size >= MAX_HL_CACHE) {
+    const oldest = highlightCache.keys().next().value;
+    if (oldest !== undefined) highlightCache.delete(oldest);
+  }
+  highlightCache.set(key, value);
+  return value;
+}
 
 function renderMathNode(expr: string, display: boolean): HTMLElement | null {
   const html = typeset(expr, display);
@@ -59,13 +59,13 @@ function renderCodeBlock(source: string, langHint: string): HTMLElement {
   const head = document.createElement('div');
   const label = document.createElement('span');
   label.textContent = lang.slice(0, 32) || '代码';
-  head.append(label, copyButton('复制代码', source));
+  head.append(label, copyButton('复制代码', source, 'codeActBtn'));
 
   const pre = document.createElement('pre');
   const code = document.createElement('code');
   code.textContent = source;
   if (source.length <= 24000 && hljs.getLanguage(lang)) {
-    code.innerHTML = hljs.highlight(source, { language: lang }).value;
+    code.innerHTML = highlightCached(source, lang);
   }
   pre.append(code);
   block.append(head, pre);
@@ -75,32 +75,33 @@ function renderCodeBlock(source: string, langHint: string): HTMLElement {
 function appendInline(parent: HTMLElement, text: string, index: VaultKnowledgeIndex): void {
   let i = 0;
   const n = text.length;
-  let plain = '';
+  let plainStart = 0;
 
-  const flushPlain = () => {
-    if (!plain) return;
-    parent.append(document.createTextNode(plain));
-    plain = '';
+  const flushPlain = (end: number) => {
+    if (end <= plainStart) return;
+    parent.append(document.createTextNode(text.slice(plainStart, end)));
+    plainStart = end;
   };
 
   while (i < n) {
-    const rest = text.slice(i);
+    const ch = text[i];
 
     // Inline code `...`
-    if (text[i] === '`') {
+    if (ch === '`') {
       const end = text.indexOf('`', i + 1);
       if (end > i + 1) {
-        flushPlain();
+        flushPlain(i);
         const code = document.createElement('code');
         code.textContent = text.slice(i + 1, end);
         parent.append(code);
         i = end + 1;
+        plainStart = i;
         continue;
       }
     }
 
     // Inline KaTeX $...$
-    if (text[i] === '$' && text[i + 1] !== '$' && text[i + 1] && !/\s/.test(text[i + 1])) {
+    if (ch === '$' && text[i + 1] !== '$' && text[i + 1] && !/\s/.test(text[i + 1])) {
       let end = -1;
       for (let j = i + 1; j < n && j < i + 2048; j++) {
         if (text[j] === '\\') { j++; continue; }
@@ -112,24 +113,26 @@ function appendInline(parent: HTMLElement, text: string, index: VaultKnowledgeIn
       if (end > i + 1) {
         const mathNode = renderMathNode(text.slice(i + 1, end).trim(), false);
         if (mathNode) {
-          flushPlain();
+          flushPlain(i);
           parent.append(mathNode);
           i = end + 1;
+          plainStart = i;
           continue;
         }
       }
     }
 
     // Wikilink [[target#heading|alias]]
-    if (rest.startsWith('[[')) {
+    if (ch === '[' && text[i + 1] === '[') {
       const end = text.indexOf(']]', i + 2);
-      if (end > i + 2 && !text.slice(i + 2, end).includes('\n')) {
+      const nl = end > i + 2 ? text.indexOf('\n', i + 2) : -1;
+      if (end > i + 2 && (nl === -1 || nl > end)) {
         const inner = text.slice(i + 2, end);
         const [targetPart, aliasPart] = inner.split('|');
         const [targetRaw, headingRaw] = targetPart.split('#');
         const target = targetRaw.trim();
         if (target) {
-          flushPlain();
+          flushPlain(i);
           const heading = headingRaw?.trim() ?? '';
           const label = (aliasPart?.trim() || (heading ? `${target} › ${heading}` : target));
           const exists = index.titleMap.has(target.toLowerCase());
@@ -142,16 +145,18 @@ function appendInline(parent: HTMLElement, text: string, index: VaultKnowledgeIn
           a.textContent = label;
           parent.append(a);
           i = end + 2;
+          plainStart = i;
           continue;
         }
       }
     }
 
     // External link [label](https://...)
-    if (text[i] === '[') {
-      const lm = rest.match(/^\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/);
+    if (ch === '[') {
+      EXT_LINK_RE.lastIndex = i;
+      const lm = EXT_LINK_RE.exec(text);
       if (lm) {
-        flushPlain();
+        flushPlain(i);
         const a = document.createElement('a');
         a.className = 'cnExtLink';
         a.href = lm[2];
@@ -162,56 +167,61 @@ function appendInline(parent: HTMLElement, text: string, index: VaultKnowledgeIn
         a.textContent = lm[1];
         parent.append(a);
         i += lm[0].length;
+        plainStart = i;
         continue;
       }
     }
 
     // Strong **...**
-    if (rest.startsWith('**')) {
+    if (ch === '*' && text[i + 1] === '*') {
       const end = text.indexOf('**', i + 2);
       if (end > i + 2) {
-        flushPlain();
+        flushPlain(i);
         const strong = document.createElement('strong');
         appendInline(strong, text.slice(i + 2, end), index);
         parent.append(strong);
         i = end + 2;
+        plainStart = i;
         continue;
       }
     }
 
     // Strikethrough ~~...~~
-    if (rest.startsWith('~~')) {
+    if (ch === '~' && text[i + 1] === '~') {
       const end = text.indexOf('~~', i + 2);
       if (end > i + 2) {
-        flushPlain();
+        flushPlain(i);
         const del = document.createElement('del');
         appendInline(del, text.slice(i + 2, end), index);
         parent.append(del);
         i = end + 2;
+        plainStart = i;
         continue;
       }
     }
 
     // Emphasis *...*
-    if (text[i] === '*' && text[i + 1] !== '*' && text[i + 1] && !/\s/.test(text[i + 1])) {
+    if (ch === '*' && text[i + 1] !== '*' && text[i + 1] && !/\s/.test(text[i + 1])) {
       const end = text.indexOf('*', i + 1);
       if (end > i + 1 && !/\s/.test(text[end - 1])) {
-        flushPlain();
+        flushPlain(i);
         const em = document.createElement('em');
         appendInline(em, text.slice(i + 1, end), index);
         parent.append(em);
         i = end + 1;
+        plainStart = i;
         continue;
       }
     }
 
     // Inline #tag
-    if (text[i] === '#' && (i === 0 || /[\s(（【\[]/.test(text[i - 1]))) {
-      const tm = rest.match(/^#([\p{L}\p{N}_/-]{1,48})/u);
+    if (ch === '#' && (i === 0 || /[\s(（【\[]/.test(text[i - 1]))) {
+      INLINE_TAG_RE.lastIndex = i;
+      const tm = INLINE_TAG_RE.exec(text);
       if (tm && !/^\d+$/.test(tm[1])) {
         const tag = tm[1].replace(/[.,;:!?。，；：！？]+$/, '');
         if (tag) {
-          flushPlain();
+          flushPlain(i);
           const span = document.createElement('span');
           span.className = 'cnInlineTag';
           span.dataset.tag = tag;
@@ -221,16 +231,16 @@ function appendInline(parent: HTMLElement, text: string, index: VaultKnowledgeIn
           span.textContent = `#${tag}`;
           parent.append(span);
           i += tag.length + 1;
+          plainStart = i;
           continue;
         }
       }
     }
 
-    plain += text[i];
     i++;
   }
 
-  flushPlain();
+  flushPlain(n);
 }
 
 export function renderNoteDocument(raw: string, index: VaultKnowledgeIndex): HTMLElement {

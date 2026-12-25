@@ -168,7 +168,6 @@ pub(crate) async fn save_hud_preferences(
     .await
     .map_err(|error| format!("无法保存偏好设置（{error}）"))??;
     let _ = app.emit("trove:preferences-updated", &saved);
-    let _ = app.emit("jarvis:preferences-updated", &saved);
     Ok(saved)
 }
 
