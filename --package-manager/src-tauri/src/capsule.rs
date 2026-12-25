@@ -2,10 +2,11 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Logical CSS size (width, height) of the lightweight side floating capsule window,
-/// including subtle shadow margin on the desktop-facing sides.
-pub(crate) const CAPSULE_LOGICAL_WIDTH: u32 = 46;
-pub(crate) const CAPSULE_LOGICAL_HEIGHT: u32 = 112;
+/// Logical CSS size (width, height) of the lightweight side floating capsule window:
+/// 36px capsule + 4px horizontal hover-slide headroom, and exact 96px vertical height
+/// (zero drop-shadow margin).
+pub(crate) const CAPSULE_LOGICAL_WIDTH: u32 = 40;
+pub(crate) const CAPSULE_LOGICAL_HEIGHT: u32 = 96;
 
 const LOGICAL_TOP_MARGIN: f64 = 24.0;
 const LOGICAL_BOTTOM_MARGIN: f64 = 28.0;
@@ -170,6 +171,8 @@ mod tests {
         let rect = resolve_capsule_rect(AREA_1080P, cfg, 1.0);
         assert!(cfg.enabled);
         assert_eq!(rect.side, EdgeSide::Right);
+        assert_eq!(rect.width, CAPSULE_LOGICAL_WIDTH);
+        assert_eq!(rect.height, CAPSULE_LOGICAL_HEIGHT);
         assert_eq!(rect.x + rect.width as i32, 1920);
         assert!(rect.y >= 24);
         assert!(rect.y + rect.height as i32 <= 1032 - 28);

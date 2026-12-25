@@ -3,7 +3,12 @@ import type { Settings } from './chat';
 import type { HudVisibility } from './preferences';
 import { initCloudFiles } from './cloudFiles';
 import { initCloudNotes } from './cloudNotes';
-import { initCloudSecrets } from './cloudSecrets';
+import {
+  initCloudSecrets,
+  initVaultMasterPasswordSettings,
+  type VaultMasterPasswordSettingsController,
+} from './cloudSecrets';
+import { registerSectionReset, setSectionDirty } from './settings';
 import {
   clearPreviewCustomOAuth,
   connectPreviewCloudDrive,
@@ -24,6 +29,7 @@ export interface CloudVaultOptions {
   getModels?: () => Settings[];
   onOpenAiSettings?: () => void;
   onOpenCloudSettings?: () => void;
+  onOpenCloudSecrets?: () => void;
   onStatusChange?: (status: CloudStatus, vaultUnlocked?: boolean) => void;
   onToast?: (message: string, title?: string) => void;
   onClose?: () => void;
@@ -83,6 +89,8 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
   let busyOp: '' | 'verify' | 'disconnect' | 'save_custom' | 'clear_custom' = '';
   let connecting = false;
   let vaultUnlocked = false;
+  let vaultPwDirty = false;
+  let vaultPwSettings: VaultMasterPasswordSettingsController | null = null;
   let previewConnectTimer: number | null = null;
   let previewConnectReject: ((reason?: unknown) => void) | null = null;
 
@@ -117,8 +125,41 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
       : `<span>手动填写</span>${CHEVRON_DOWN_SVG}`;
   };
 
+  const isOauthDraftDirty = () => Boolean(
+    oauthDrawer && !oauthDrawer.hidden && (
+      (clientIdInput?.value.trim().length ?? 0) > 0
+      || (clientSecretInput?.value.trim().length ?? 0) > 0
+    ),
+  );
+
+  const syncCloudDirty = () => {
+    setSectionDirty('cloud', vaultPwDirty || isOauthDraftDirty());
+  };
+
+  const resetCloudSection = () => {
+    vaultPwSettings?.resetForm(true);
+    if (clientIdInput) clientIdInput.value = '';
+    if (clientSecretInput) clientSecretInput.value = '';
+    setCustomNotice('');
+    vaultPwDirty = false;
+    setSectionDirty('cloud', false);
+  };
+
+  registerSectionReset('cloud', resetCloudSection);
+
   const openCloudSettings = () => {
     options.onOpenCloudSettings?.();
+  };
+
+  const openCloudSecrets = () => {
+    if (options.onOpenCloudSecrets) {
+      options.onOpenCloudSecrets();
+      return;
+    }
+    switchSection('vault');
+    if (!options.standalone && !dialog.open && typeof dialog.showModal === 'function') {
+      dialog.showModal();
+    }
   };
 
   const switchSection = (section: CloudSection) => {
@@ -173,9 +214,27 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
           vaultUnlocked = unlocked;
           options.onStatusChange?.(status, vaultUnlocked);
         },
+        onStatusChange(vaultStatus) {
+          vaultPwSettings?.syncStatus(vaultStatus);
+        },
         onToast: options.onToast,
       })
     : null;
+
+  vaultPwSettings = initVaultMasterPasswordSettings({
+    initialStatus: secretsController?.getStatus(),
+    onNavigateVault: openCloudSecrets,
+    onRefreshStatus: () => secretsController?.refresh(),
+    onChangeMasterPassword: (currentPassword, newPassword) => {
+      if (!secretsController) return Promise.reject(new Error('密码本未就绪'));
+      return secretsController.changeMasterPassword(currentPassword, newPassword);
+    },
+    onToast: options.onToast,
+    onDirtyChange(dirty) {
+      vaultPwDirty = dirty;
+      syncCloudDirty();
+    },
+  });
 
   const renderStatus = () => {
     const connected = status.connected;
@@ -366,6 +425,7 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
       if (clientSecretInput) clientSecretInput.value = '';
       if (oauthDrawer) oauthDrawer.hidden = true;
       setCustomNotice('');
+      syncCloudDirty();
       setNotice('连接凭据已保存', 'ok');
       options.onToast?.('连接凭据已保存', '云匣');
       if (wasConnected && !status.connected) {
@@ -396,6 +456,7 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
       if (clientIdInput) clientIdInput.value = '';
       if (clientSecretInput) clientSecretInput.value = '';
       setCustomNotice('');
+      syncCloudDirty();
       setNotice('已恢复默认凭据', 'ok');
       if (wasConnected && !status.connected) {
         secretsController?.lockNow();
@@ -426,8 +487,11 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
     if (oauthDrawer) {
       oauthDrawer.hidden = !oauthDrawer.hidden;
       syncDrawerToggleLabel();
+      syncCloudDirty();
     }
   });
+  clientIdInput?.addEventListener('input', syncCloudDirty);
+  clientSecretInput?.addEventListener('input', syncCloudDirty);
   saveCustomBtn?.addEventListener('click', () => {
     void saveCustomInput({
       clientId: clientIdInput?.value.trim() || undefined,
@@ -469,6 +533,16 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
     // Password vault intentionally stays unlocked until app/PC restart or explicit manual lock.
   });
 
+  const settingsDialog = document.getElementById('settingsDialog');
+  const clearOauthDraft = () => {
+    if (clientIdInput) clientIdInput.value = '';
+    if (clientSecretInput) clientSecretInput.value = '';
+    setCustomNotice('');
+    syncCloudDirty();
+  };
+  settingsDialog?.addEventListener('prepare-settings', clearOauthDraft);
+  settingsDialog?.addEventListener('close', clearOauthDraft);
+
   switchSection(currentSection);
   renderStatus();
 
@@ -495,6 +569,7 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
         void refreshStatus();
       } else {
         renderStatus();
+        secretsController?.refresh();
       }
     },
     onVisibilityChange(_visibility: HudVisibility) {

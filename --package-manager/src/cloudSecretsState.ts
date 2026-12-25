@@ -455,8 +455,10 @@ export class PreviewVaultStore {
   }
 
   changeMasterPassword(currentPw: string, newPw: string): VaultPublicStatus {
+    if (!this.unlocked) throw new Error('密码本已锁定，请先解锁');
     const data = this.read();
-    if (!data || data.masterPassword !== currentPw) throw new Error('当前主密码错误');
+    if (!data) throw new Error('密码库未初始化');
+    if (data.masterPassword !== currentPw) throw new Error('当前主密码错误');
     if (Array.from(newPw).length < 6) throw new Error('新主密码至少需要 6 个字符');
     data.masterPassword = newPw;
     this.write(data);

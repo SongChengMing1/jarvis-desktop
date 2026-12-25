@@ -24,6 +24,10 @@ import {
   maskAccountHint,
   parseSmartPaste,
 } from '../src/cloudSecretsState.ts';
+import {
+  initCloudSecrets,
+  initVaultMasterPasswordSettings,
+} from '../src/cloudSecrets.ts';
 
 function createMockDom() {
   class MockClassList {
@@ -67,6 +71,7 @@ function createMockDom() {
       this.children = [];
       this.parentNode = null;
       this.attributes = new Map();
+      this.dataset = {};
       this.listeners = new Map();
       this.classList = new MockClassList(this);
       this._textContent = '';
@@ -78,6 +83,13 @@ function createMockDom() {
       this.placeholder = '';
       this.type = '';
       this.focused = false;
+      this.scrollTop = 0;
+    }
+    get id() {
+      return this.attributes.get('id') ?? '';
+    }
+    set id(val) {
+      this.attributes.set('id', String(val ?? ''));
     }
     get className() {
       return this.classList.toString();
@@ -107,13 +119,24 @@ function createMockDom() {
     }
     append(...nodes) {
       for (const node of nodes) {
-        if (!node) continue;
+        if (node === null || node === undefined) continue;
+        if (typeof node === 'string') {
+          const textNode = new MockElement('#TEXT');
+          textNode._textContent = node;
+          textNode.parentNode = this;
+          this.children.push(textNode);
+          continue;
+        }
         node.parentNode = this;
         this.children.push(node);
       }
     }
     setAttribute(k, v) {
       this.attributes.set(k, String(v));
+      if (k.startsWith('data-')) {
+        const key = k.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase());
+        this.dataset[key] = String(v);
+      }
     }
     getAttribute(k) {
       return this.attributes.has(k) ? this.attributes.get(k) : null;
@@ -122,9 +145,22 @@ function createMockDom() {
       if (!this.listeners.has(type)) this.listeners.set(type, []);
       this.listeners.get(type).push(fn);
     }
+    removeEventListener(type, fn) {
+      const list = this.listeners.get(type);
+      if (!list) return;
+      const idx = list.indexOf(fn);
+      if (idx >= 0) list.splice(idx, 1);
+    }
+    dispatchEvent(event) {
+      const type = event.type;
+      const handlers = this.listeners.get(type) ?? [];
+      for (const fn of [...handlers]) fn(event);
+      return true;
+    }
     focus() {
       this.focused = true;
     }
+    select() {}
     closest(selector) {
       let cur = this;
       while (cur) {
@@ -203,11 +239,35 @@ function createMockDom() {
     return true;
   }
 
+  const docListeners = new Map();
+  const byId = new Map();
   return {
     MockElement,
+    byId,
     document: {
       createElement(tag) {
         return new MockElement(tag);
+      },
+      createTextNode(text) {
+        const el = new MockElement('#TEXT');
+        el._textContent = String(text ?? '');
+        return el;
+      },
+      createDocumentFragment() {
+        return new MockElement('#FRAGMENT');
+      },
+      getElementById(id) {
+        return byId.get(id) ?? null;
+      },
+      querySelectorAll() {
+        return [];
+      },
+      addEventListener(type, fn) {
+        if (!docListeners.has(type)) docListeners.set(type, new Set());
+        docListeners.get(type).add(fn);
+      },
+      removeEventListener(type, fn) {
+        docListeners.get(type)?.delete(fn);
       },
     },
   };
@@ -316,6 +376,7 @@ test('PreviewVaultStore handles init, lock, unlock, CRUD, and master password ch
   store.lock();
   assert.equal(store.status().unlocked, false);
   assert.throws(() => store.listSummaries(), /锁定/);
+  assert.throws(() => store.changeMasterPassword('master-123', 'new-master-456'), /锁定/);
   assert.throws(() => store.unlock('wrong-pass'), /错误/);
 
   store.unlock('master-123');
@@ -663,4 +724,333 @@ test('bundle hygiene and excluded scope guardrails hold', () => {
   const notesTs = readFileSync(new URL('../src/cloudNotes.ts', import.meta.url), 'utf8');
   assert.match(notesTs, /cloud_notes_upload_md_files/);
   assert.match(notesTs, /cnIconBtn/);
+});
+
+test('password vault toolbar omits master password change and Settings cloud section handles uninitialized, locked, unlocked, validation, dirty tracking, and preview/native parity', async () => {
+  const mock = createMockDom();
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  globalThis.document = mock.document;
+  globalThis.window = {
+    setTimeout,
+    clearTimeout,
+    open() { return null; },
+  };
+
+  const registerEl = (tag, id, className = '') => {
+    const el = mock.document.createElement(tag);
+    el.id = id;
+    if (className) el.className = className;
+    mock.byId.set(id, el);
+    return el;
+  };
+
+  const buildSettingsVaultDom = () => {
+    mock.byId.clear();
+    const settingsDialog = registerEl('dialog', 'settingsDialog');
+    const uninitCard = registerEl('div', 'cloudVaultPwUninitialized', 'cloudVaultStateCard');
+    const lockedCard = registerEl('div', 'cloudVaultPwLocked', 'cloudVaultStateCard locked');
+    lockedCard.hidden = true;
+    const goInitBtn = registerEl('button', 'cloudVaultGoInitBtn', 'h-btn primary');
+    const goUnlockBtn = registerEl('button', 'cloudVaultGoUnlockBtn', 'h-btn primary');
+    const pwForm = registerEl('form', 'cloudVaultPwForm', 'cloudVaultPwCard');
+    pwForm.hidden = true;
+    const curPw = registerEl('input', 'cloudVaultCurPw', 'hud-input');
+    curPw.type = 'password';
+    const newPw = registerEl('input', 'cloudVaultNewPw', 'hud-input');
+    newPw.type = 'password';
+    const confirmPw = registerEl('input', 'cloudVaultConfirmPw', 'hud-input');
+    confirmPw.type = 'password';
+    const mkToggle = targetId => {
+      const btn = mock.document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'icon-btn bordered lg cloudPwToggle';
+      btn.setAttribute('data-target', targetId);
+      btn.setAttribute('aria-pressed', 'false');
+      return btn;
+    };
+    const curToggle = mkToggle('cloudVaultCurPw');
+    const newToggle = mkToggle('cloudVaultNewPw');
+    const confirmToggle = mkToggle('cloudVaultConfirmPw');
+    const statusEl = registerEl('span', 'cloudVaultPwStatus', 'cloudInlineStatus');
+    const saveBtn = registerEl('button', 'cloudVaultSavePwBtn', 'h-btn primary');
+    saveBtn.textContent = '更新主密码';
+    pwForm.append(curPw, curToggle, newPw, newToggle, confirmPw, confirmToggle, statusEl, saveBtn);
+    uninitCard.append(goInitBtn);
+    lockedCard.append(goUnlockBtn);
+    settingsDialog.append(uninitCard, lockedCard, pwForm);
+    return {
+      settingsDialog,
+      uninitCard,
+      lockedCard,
+      goInitBtn,
+      goUnlockBtn,
+      pwForm,
+      curPw,
+      newPw,
+      confirmPw,
+      curToggle,
+      newToggle,
+      confirmToggle,
+      statusEl,
+      saveBtn,
+    };
+  };
+
+  try {
+    // 1. Preview mode end-to-end: cloudSecrets + Settings master password card
+    const dom = buildSettingsVaultDom();
+    const secretsContainer = mock.document.createElement('div');
+    const storage = memoryStorage();
+    const toasts = [];
+    const dirtyEvents = [];
+    let navigateVaultClicks = 0;
+    let vaultSettings = null;
+
+    const secretsCtrl = initCloudSecrets({
+      container: secretsContainer,
+      nativeWindows: false,
+      isConnected: () => true,
+      onNavigateConnect() {},
+      onStatusChange(next) {
+        vaultSettings?.syncStatus(next);
+      },
+      onToast(message, title) {
+        toasts.push({ message, title });
+      },
+      storage,
+    });
+
+    vaultSettings = initVaultMasterPasswordSettings({
+      dialog: dom.settingsDialog,
+      initialStatus: secretsCtrl.getStatus(),
+      onNavigateVault() {
+        navigateVaultClicks++;
+      },
+      onRefreshStatus: () => secretsCtrl.refresh(),
+      onChangeMasterPassword: (cur, next) => secretsCtrl.changeMasterPassword(cur, next),
+      onToast(message, title) {
+        toasts.push({ message, title });
+      },
+      onDirtyChange(dirty) {
+        dirtyEvents.push(dirty);
+      },
+    });
+
+    // State a) Uninitialized
+    assert.equal(dom.uninitCard.hidden, false);
+    assert.equal(dom.lockedCard.hidden, true);
+    assert.equal(dom.pwForm.hidden, true);
+    dom.goInitBtn.dispatch('click');
+    assert.equal(navigateVaultClicks, 1);
+
+    // Initialize vault in cloudSecrets airlock form -> transitions to unlocked
+    const lockForm = secretsContainer.querySelector('.cvLockForm');
+    assert.ok(lockForm);
+    const lockInputs = lockForm.querySelectorAll('input');
+    lockInputs[0].value = 'alpha-123';
+    lockInputs[1].value = 'alpha-123';
+    lockForm.dispatch('submit');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // Password vault detail view must NOT have "修改主密码" or empty preview more-menu
+    assert.equal(secretsCtrl.isUnlocked(), true);
+    assert.equal(secretsContainer.querySelector('.cvMore'), null);
+    assert.equal(
+      secretsContainer.querySelectorAll('button').some(b => b.textContent.includes('修改主密码')),
+      false,
+    );
+
+    // Settings reactively switched to State c) Unlocked
+    assert.equal(dom.uninitCard.hidden, true);
+    assert.equal(dom.lockedCard.hidden, true);
+    assert.equal(dom.pwForm.hidden, false);
+
+    // Eye toggle reveals & hides password input cleanly
+    dom.curToggle.dispatch('click');
+    assert.equal(dom.curPw.type, 'text');
+    assert.equal(dom.curToggle.getAttribute('aria-pressed'), 'true');
+    assert.equal(dom.curToggle.classList.contains('active'), true);
+
+    // Client-side validation: empty current password
+    dom.pwForm.dispatch('submit');
+    assert.equal(dom.statusEl.textContent, '请输入当前主密码');
+    assert.equal(dom.statusEl.dataset.tone, 'warn');
+
+    // Client-side validation: short new password (< 6 chars)
+    dom.curPw.value = 'alpha-123';
+    dom.curPw.dispatch('input');
+    assert.equal(vaultSettings.isDirty(), true);
+    assert.equal(dirtyEvents.at(-1), true);
+    dom.newPw.value = '12345';
+    dom.confirmPw.value = '12345';
+    dom.pwForm.dispatch('submit');
+    assert.equal(dom.statusEl.textContent, '新主密码至少需要 6 位');
+    assert.equal(dom.statusEl.dataset.tone, 'warn');
+
+    // Client-side validation: confirmation mismatch
+    dom.newPw.value = 'beta-456';
+    dom.confirmPw.value = 'beta-999';
+    dom.pwForm.dispatch('submit');
+    assert.equal(dom.statusEl.textContent, '两次输入的新主密码不一致');
+    assert.equal(dom.statusEl.dataset.tone, 'err');
+
+    // Wrong current password surfaces error and keeps form usable
+    dom.curPw.value = 'wrong-pw';
+    dom.confirmPw.value = 'beta-456';
+    dom.pwForm.dispatch('submit');
+    await Promise.resolve();
+    assert.match(dom.statusEl.textContent, /当前主密码错误/);
+    assert.equal(dom.statusEl.dataset.tone, 'err');
+
+    // Valid master password change succeeds, clears fields, resets toggles & dirty flag
+    dom.curPw.value = 'alpha-123';
+    dom.newPw.value = 'beta-456';
+    dom.confirmPw.value = 'beta-456';
+    dom.pwForm.dispatch('submit');
+    await Promise.resolve();
+    assert.equal(dom.statusEl.textContent, '主密码已更新');
+    assert.equal(dom.statusEl.dataset.tone, 'ok');
+    assert.equal(dom.curPw.value, '');
+    assert.equal(dom.newPw.value, '');
+    assert.equal(dom.confirmPw.value, '');
+    assert.equal(dom.curPw.type, 'password');
+    assert.equal(dom.curToggle.getAttribute('aria-pressed'), 'false');
+    assert.equal(vaultSettings.isDirty(), false);
+    assert.equal(dirtyEvents.at(-1), false);
+    assert.ok(toasts.some(t => t.message === '主密码已更新'));
+
+    // Locking vault transitions Settings to State b) Locked and clears any unsaved draft
+    dom.curPw.value = 'unsaved-draft';
+    dom.curPw.dispatch('input');
+    assert.equal(vaultSettings.isDirty(), true);
+    secretsCtrl.lockNow();
+    await Promise.resolve();
+    assert.equal(dom.uninitCard.hidden, true);
+    assert.equal(dom.lockedCard.hidden, false);
+    assert.equal(dom.pwForm.hidden, true);
+    assert.equal(dom.curPw.value, '');
+    assert.equal(vaultSettings.isDirty(), false);
+    dom.goUnlockBtn.dispatch('click');
+    assert.equal(navigateVaultClicks, 2);
+
+    // Old password fails to unlock; new password succeeds
+    const relockForm = secretsContainer.querySelector('.cvLockForm');
+    const relockInputs = relockForm.querySelectorAll('input');
+    relockInputs[0].value = 'alpha-123';
+    relockForm.dispatch('submit');
+    await Promise.resolve();
+    assert.equal(secretsCtrl.isUnlocked(), false);
+
+    relockInputs[0].value = 'beta-456';
+    relockForm.dispatch('submit');
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(secretsCtrl.isUnlocked(), true);
+    assert.equal(dom.pwForm.hidden, false);
+
+    // prepare-settings clears typed inputs & dirty state
+    dom.newPw.value = 'temp-draft';
+    dom.newPw.dispatch('input');
+    assert.equal(vaultSettings.isDirty(), true);
+    dom.settingsDialog.dispatchEvent(new Event('prepare-settings'));
+    assert.equal(dom.newPw.value, '');
+    assert.equal(vaultSettings.isDirty(), false);
+
+    vaultSettings.dispose();
+    secretsCtrl.dispose();
+
+    // 2. Native mode parity: invokes cloud_vault_change_master_password and keeps export-only more-menu
+    const nativeDom = buildSettingsVaultDom();
+    const nativeContainer = mock.document.createElement('div');
+    const invokeCalls = [];
+    const unlockedStatus = {
+      initialized: true,
+      unlocked: true,
+      entryCount: 1,
+      idleLockMinutes: 0,
+      offlineOnly: false,
+      hasConflict: false,
+      remoteModifiedTime: '2026-12-25T00:00:00Z',
+      localSnapshotCount: 1,
+    };
+    const mockEntry = {
+      id: 'e-1',
+      kind: 'website',
+      title: 'GitHub',
+      url: 'https://github.com',
+      username: 'user',
+      password: 'secret',
+      contact: '',
+      baseUrl: '',
+      host: '',
+      port: '',
+      notes: '',
+      tags: [],
+      favorite: false,
+      customFields: [],
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    const nativeInvoke = async (cmd, args) => {
+      invokeCalls.push({ cmd, args });
+      if (cmd === 'cloud_vault_status') return unlockedStatus;
+      if (cmd === 'cloud_vault_list_summaries') {
+        return [{ id: 'e-1', kind: 'website', title: 'GitHub', subtitleMasked: 'u***r', tags: [], favorite: false, updatedAt: 1 }];
+      }
+      if (cmd === 'cloud_vault_get_entry') return mockEntry;
+      if (cmd === 'cloud_vault_change_master_password') return unlockedStatus;
+      throw new Error(`unexpected cmd: ${cmd}`);
+    };
+
+    let nativeVaultSettings = null;
+    const nativeSecrets = initCloudSecrets({
+      container: nativeContainer,
+      nativeWindows: true,
+      isConnected: () => true,
+      onNavigateConnect() {},
+      onStatusChange(next) {
+        nativeVaultSettings?.syncStatus(next);
+      },
+      invokeFn: nativeInvoke,
+    });
+    nativeVaultSettings = initVaultMasterPasswordSettings({
+      dialog: nativeDom.settingsDialog,
+      initialStatus: nativeSecrets.getStatus(),
+      onNavigateVault() {},
+      onRefreshStatus: () => nativeSecrets.refresh(),
+      onChangeMasterPassword: (cur, next) => nativeSecrets.changeMasterPassword(cur, next),
+      onDirtyChange() {},
+    });
+
+    nativeSecrets.refresh();
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    // Native detail view has more-menu with ONLY 导出加密备份, NO 修改主密码
+    const moreButtons = nativeContainer.querySelectorAll('.cvMorePop button').map(b => b.textContent);
+    assert.deepEqual(moreButtons, ['导出加密备份']);
+
+    // Settings form submits through native command cloud_vault_change_master_password
+    assert.equal(nativeDom.pwForm.hidden, false);
+    nativeDom.curPw.value = 'old-native-pw';
+    nativeDom.newPw.value = 'new-native-pw';
+    nativeDom.confirmPw.value = 'new-native-pw';
+    nativeDom.pwForm.dispatch('submit');
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    const changeCall = invokeCalls.find(c => c.cmd === 'cloud_vault_change_master_password');
+    assert.deepEqual(changeCall, {
+      cmd: 'cloud_vault_change_master_password',
+      args: { currentPassword: 'old-native-pw', newPassword: 'new-native-pw' },
+    });
+    assert.equal(nativeDom.statusEl.textContent, '主密码已更新');
+    assert.equal(nativeDom.curPw.value, '');
+
+    nativeVaultSettings.dispose();
+    nativeSecrets.dispose();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
 });

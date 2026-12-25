@@ -562,6 +562,7 @@ async function bootNativeMain() {
       getModels: () => chat.getModels(),
       onOpenAiSettings: () => switchTab('settings', 'models'),
       onOpenCloudSettings: () => switchTab('settings', 'cloud'),
+      onOpenCloudSecrets: () => switchTab('cloud', undefined, 'vault'),
       onStatusChange: status => {
         const dot = document.getElementById('cloudNavDot');
         if (dot) dot.dataset.state = status.connected ? 'connected' : 'disconnected';
@@ -577,7 +578,11 @@ async function bootNativeMain() {
     }
   });
 
-  const switchTab = (tab: WorkbenchTab, section?: SettingsSection) => {
+  const switchTab = (
+    tab: WorkbenchTab,
+    section?: SettingsSection,
+    cloudSection?: 'files' | 'notes' | 'vault',
+  ) => {
     activeTab = tab;
     if (titleEl) titleEl.textContent = TAB_TITLES[tab];
     for (const btn of navBtns) {
@@ -599,7 +604,7 @@ async function bootNativeMain() {
     } else if (tab === 'trending') {
       trending.openView();
     } else if (tab === 'cloud') {
-      void ensureCloud().then(ctrl => ctrl.open());
+      void ensureCloud().then(ctrl => ctrl.open(cloudSection));
     } else if (tab === 'settings') {
       const dialog = panels.settings;
       dialog?.dispatchEvent(new Event('prepare-settings'));
@@ -900,6 +905,7 @@ async function bootPreviewSimulator() {
       getModels: () => chat.getModels(),
       onOpenAiSettings: () => switchTab('settings', 'models'),
       onOpenCloudSettings: () => switchTab('settings', 'cloud'),
+      onOpenCloudSecrets: () => switchTab('cloud', undefined, 'vault'),
       onStatusChange: status => {
         const dot = document.getElementById('cloudNavDot');
         if (dot) dot.dataset.state = status.connected ? 'connected' : 'disconnected';
@@ -915,7 +921,11 @@ async function bootPreviewSimulator() {
     }
   });
 
-  const switchTab = (tab: WorkbenchTab, section?: SettingsSection) => {
+  const switchTab = (
+    tab: WorkbenchTab,
+    section?: SettingsSection,
+    cloudSection?: 'files' | 'notes' | 'vault',
+  ) => {
     activeTab = tab;
     if (titleEl) titleEl.textContent = TAB_TITLES[tab];
     for (const btn of navBtns) {
@@ -936,7 +946,7 @@ async function bootPreviewSimulator() {
     } else if (tab === 'trending') {
       trending.openView();
     } else if (tab === 'cloud') {
-      void ensureCloud().then(ctrl => ctrl.open());
+      void ensureCloud().then(ctrl => ctrl.open(cloudSection));
     } else if (tab === 'settings') {
       panels.settings?.dispatchEvent(new Event('prepare-settings'));
       applySection(section || 'models');

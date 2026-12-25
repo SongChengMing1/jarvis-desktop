@@ -306,8 +306,9 @@ test('Loop 1 polish invariants hold for Cloud Notes and Password Vault', () => {
   assert.match(secretsTs, /entryLoadSeq/);
   assert.match(secretsTs, /cvConflictPw/);
   assert.match(secretsTs, /Array\.from\(password\)\.length < 6/);
-  assert.match(secretsTs, /if \(changingPassword \|\| editingMode\) \{\s*if \(busy\) return;/);
-  assert.match(secretsTs, /if \(status\.unlocked && \(editingMode \|\| changingPassword \|\| busy\)\) return;/);
+  assert.doesNotMatch(secretsTs, /changingPassword|renderChangePasswordForm|修改主密码/);
+  assert.match(secretsTs, /if \(editingMode\) \{\s*if \(busy\) return;/);
+  assert.match(secretsTs, /if \(status\.unlocked && \(editingMode \|\| busy\)\) return;/);
   assert.match(secretsTs, /if \(succeeded\) render\(\)/);
 
   const secretsStateTs = readFileSync(new URL('../src/cloudSecretsState.ts', import.meta.url), 'utf8');

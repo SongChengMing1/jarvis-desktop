@@ -140,11 +140,23 @@ test('HTML, main.ts, and CSS respect single-workbench rail tab, 3-tab Cloud Vaul
   assert.doesNotMatch(dialogHtml, /cloudHeaderAccount|wb-subbar|data-section="connect"|nav-idx|nav-pill|nav-dot|cloudRail/);
   assert.doesNotMatch(dialogHtml, /cloudInspector|TELEMETRY|drive\.file|DPAPI|Argon2id|AES-256-GCM/);
 
-  // Verify Cloud Connection moved into Settings and advanced credentials default closed.
+  // Verify Cloud Connection & Password Vault master password moved into Settings and advanced credentials default closed.
   const settingsStart = html.indexOf('id="settingsDialog"');
   const settingsEnd = html.indexOf('</dialog>', settingsStart);
   const settingsHtml = html.slice(settingsStart, settingsEnd);
   assert.match(settingsHtml, /id="cloudConnectPane"/);
+  assert.match(settingsHtml, /<h3>Google Drive<\/h3>/);
+  assert.match(settingsHtml, /<h3>密码本主密码<\/h3>/);
+  assert.match(settingsHtml, /id="cloudVaultPwUninitialized"/);
+  assert.match(settingsHtml, /id="cloudVaultGoInitBtn"[^>]*>前往密码本</);
+  assert.match(settingsHtml, /id="cloudVaultPwLocked"[^>]*\bhidden\b/);
+  assert.match(settingsHtml, /id="cloudVaultGoUnlockBtn"[^>]*>前往解锁</);
+  assert.match(settingsHtml, /id="cloudVaultPwForm"[^>]*\bhidden\b/);
+  assert.match(settingsHtml, /id="cloudVaultCurPw"/);
+  assert.match(settingsHtml, /id="cloudVaultNewPw"/);
+  assert.match(settingsHtml, /id="cloudVaultConfirmPw"/);
+  assert.match(settingsHtml, /id="cloudVaultSavePwBtn"/);
+  assert.doesNotMatch(settingsHtml, /Argon2id|DPAPI|AES-256-GCM/);
   assert.doesNotMatch(settingsHtml, /nav-idx/);
   assert.doesNotMatch(settingsHtml, /<details[^>]*id="cloudAdvancedCreds"[^>]*\bopen\b/);
   assert.match(settingsHtml, /id="cloudOauthDrawer"[^>]*\bhidden\b/);
@@ -152,6 +164,7 @@ test('HTML, main.ts, and CSS respect single-workbench rail tab, 3-tab Cloud Vaul
   const mainTs = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
   assert.doesNotMatch(mainTs, /^import .*cloudVault/m);
   assert.match(mainTs, /import\('\.\/cloudVault'\)/);
+  assert.match(mainTs, /onOpenCloudSecrets:\s*\(\)\s*=>\s*switchTab\('cloud',\s*undefined,\s*'vault'\)/);
 
   const cloudVaultTs = readFileSync(new URL('../src/cloudVault.ts', import.meta.url), 'utf8');
   const renderStatusStart = cloudVaultTs.indexOf('const renderStatus = () => {');
@@ -161,6 +174,9 @@ test('HTML, main.ts, and CSS respect single-workbench rail tab, 3-tab Cloud Vaul
   assert.doesNotMatch(renderStatusBlock, /advancedCreds\.open\s*=\s*true|oauthDrawer\.hidden\s*=\s*false/);
   assert.match(cloudVaultTs, /const switched = Boolean\(section\);[\s\S]*?if \(!switched\)/);
   assert.match(cloudVaultTs, /if \(wasConnected && !status\.connected\)/);
+  assert.match(cloudVaultTs, /initVaultMasterPasswordSettings/);
+  assert.match(cloudVaultTs, /registerSectionReset\('cloud'/);
+  assert.match(cloudVaultTs, /setSectionDirty\('cloud'/);
 
   // Verify Rust lib.rs registers read-only cloud_list_files and retires Cloud Files write commands.
   const libRs = readFileSync(new URL('../src-tauri/src/lib.rs', import.meta.url), 'utf8');

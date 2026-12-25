@@ -43,7 +43,10 @@ const SUBCLASS_ID: usize = 1;
 const DISPLAY_REFIT_TIMER: usize = 0x5452;
 const DISPLAY_REFIT_DEBOUNCE_MS: u32 = 120;
 const DWMWA_WINDOW_CORNER_PREFERENCE: DWORD = 33;
+const DWMWA_BORDER_COLOR: DWORD = 34;
+const DWMWCP_DONOTROUND: u32 = 1;
 const DWMWCP_ROUND: u32 = 2;
+const DWMWA_COLOR_NONE: u32 = 0xFFFFFFFE;
 const ERROR_HOTKEY_ALREADY_REGISTERED: u32 = 1409;
 const FULLSCREEN_POLL_INTERVAL: Duration = Duration::from_millis(1000);
 
@@ -84,7 +87,8 @@ pub(super) fn apply_rounded_corners(hwnd: HWND) {
 }
 
 /// Configures the lightweight side floating capsule as an always-on-top, non-activating
-/// tool window so it is 100% immune to Win+D and never steals focus from foreground apps.
+/// tool window with Windows 11 DWM corner rounding and frame border explicitly disabled
+/// so it is 100% immune to Win+D, never steals focus, and casts no OS/DWM shadow halo.
 pub(super) fn configure_capsule_window_style(hwnd: HWND) {
     if hwnd.is_null() {
         return;
@@ -96,6 +100,22 @@ pub(super) fn configure_capsule_window_style(hwnd: HWND) {
         if next_style != ex_style {
             SetWindowLongW(hwnd, GWL_EXSTYLE, next_style as i32);
         }
+        // Opt out of Windows 11 DWM rounded-corner clipping/shadow and 1px frame border
+        // on the transparent toolwindow (gracefully ignored on Windows 10).
+        let corner = DWMWCP_DONOTROUND;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            (&corner as *const u32).cast(),
+            size_of::<u32>() as DWORD,
+        );
+        let border_color = DWMWA_COLOR_NONE;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_BORDER_COLOR,
+            (&border_color as *const u32).cast(),
+            size_of::<u32>() as DWORD,
+        );
         SetWindowPos(
             hwnd,
             HWND_TOPMOST,

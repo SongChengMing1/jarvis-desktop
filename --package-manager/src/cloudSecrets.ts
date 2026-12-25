@@ -16,7 +16,8 @@ import {
   type VaultEntryKind,
   type VaultEntrySummary,
   type VaultPublicStatus,
-} from './cloudSecretsState';
+} from './cloudSecretsState.ts';
+import { flashSettingsSync, registerSectionReset, setSectionDirty } from './settings.ts';
 
 export interface CloudSecretsOptions {
   container: HTMLElement;
@@ -24,13 +25,35 @@ export interface CloudSecretsOptions {
   isConnected: () => boolean;
   onNavigateConnect: () => void;
   onLockStateChange?: (unlocked: boolean) => void;
+  onStatusChange?: (status: VaultPublicStatus) => void;
   onToast?: (message: string, title?: string) => void;
+  storage?: { getItem(key: string): string | null; setItem(key: string, value: string): void } | null;
+  invokeFn?: <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
 }
 
 export interface CloudSecretsController {
   refresh(): void;
   lockNow(): void;
   isUnlocked(): boolean;
+  getStatus(): VaultPublicStatus;
+  changeMasterPassword(currentPassword: string, newPassword: string): Promise<VaultPublicStatus>;
+  dispose(): void;
+}
+
+export interface VaultMasterPasswordSettingsOptions {
+  dialog?: HTMLElement | null;
+  initialStatus?: VaultPublicStatus;
+  onNavigateVault: () => void;
+  onRefreshStatus?: () => void;
+  onChangeMasterPassword: (currentPassword: string, newPassword: string) => Promise<VaultPublicStatus>;
+  onToast?: (message: string, title?: string) => void;
+  onDirtyChange?: (dirty: boolean) => void;
+}
+
+export interface VaultMasterPasswordSettingsController {
+  syncStatus(status: VaultPublicStatus): void;
+  resetForm(clearStatus?: boolean): void;
+  isDirty(): boolean;
   dispose(): void;
 }
 
@@ -106,23 +129,35 @@ async function copyPlainText(text: string, btn: HTMLButtonElement, baseLabel = '
 }
 
 export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsController {
-  const { container, nativeWindows, isConnected, onNavigateConnect, onLockStateChange, onToast } = options;
-  const previewStore = new PreviewVaultStore();
+  const {
+    container,
+    nativeWindows,
+    isConnected,
+    onNavigateConnect,
+    onLockStateChange,
+    onStatusChange,
+    onToast,
+    storage,
+    invokeFn,
+  } = options;
+  const callInvoke = invokeFn ?? invoke;
+  const previewStore = new PreviewVaultStore(storage);
 
-  let status: VaultPublicStatus = {
-    initialized: false,
-    unlocked: false,
-    entryCount: null,
-    idleLockMinutes: 0,
-    offlineOnly: false,
-    hasConflict: false,
-    remoteModifiedTime: null,
-    localSnapshotCount: 0,
-  };
+  let status: VaultPublicStatus = nativeWindows
+    ? {
+        initialized: false,
+        unlocked: false,
+        entryCount: null,
+        idleLockMinutes: 0,
+        offlineOnly: false,
+        hasConflict: false,
+        remoteModifiedTime: null,
+        localSnapshotCount: 0,
+      }
+    : previewStore.status();
   let summaries: VaultEntrySummary[] = [];
   let activeEntry: VaultEntry | null = null;
   let editingMode = false;
-  let changingPassword = false;
   let editingDraftKind: VaultEntryKind = 'website';
   let editingDraft: Partial<VaultEntryInput> | null = null;
   let filter: CategoryFilter = 'all';
@@ -163,13 +198,13 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
     activeEntry = null;
     summaries = [];
     editingMode = false;
-    changingPassword = false;
     editingDraft = null;
     unlockedView.innerHTML = '';
   };
 
   const notifyLockState = () => {
     onLockStateChange?.(status.unlocked);
+    onStatusChange?.({ ...status });
   };
 
   const renderAirlock = () => {
@@ -273,8 +308,8 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
       try {
         if (nativeWindows) {
           status = status.initialized
-            ? await invoke<VaultPublicStatus>('cloud_vault_unlock', { masterPassword: password })
-            : await invoke<VaultPublicStatus>('cloud_vault_init', { masterPassword: password });
+            ? await callInvoke<VaultPublicStatus>('cloud_vault_unlock', { masterPassword: password })
+            : await callInvoke<VaultPublicStatus>('cloud_vault_init', { masterPassword: password });
         } else {
           status = status.initialized
             ? previewStore.unlock(password)
@@ -285,7 +320,7 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
         await loadSummaries();
         if (!activeEntry && summaries.length) {
           activeEntry = nativeWindows
-            ? await invoke<VaultEntry>('cloud_vault_get_entry', { entryId: summaries[0].id })
+            ? await callInvoke<VaultEntry>('cloud_vault_get_entry', { entryId: summaries[0].id })
             : previewStore.getEntry(summaries[0].id);
         }
         succeeded = true;
@@ -325,12 +360,12 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
         submitBtn.disabled = true;
         let succeeded = false;
         try {
-          status = await invoke<VaultPublicStatus>('cloud_vault_import_encrypted', { masterPassword: pw });
+          status = await callInvoke<VaultPublicStatus>('cloud_vault_import_encrypted', { masterPassword: pw });
           pw1.value = '';
           if (status.unlocked) {
             await loadSummaries();
             if (!activeEntry && summaries.length) {
-              activeEntry = await invoke<VaultEntry>('cloud_vault_get_entry', { entryId: summaries[0].id });
+              activeEntry = await callInvoke<VaultEntry>('cloud_vault_get_entry', { entryId: summaries[0].id });
             }
             succeeded = true;
             onToast?.('已导入并解锁加密备份', '云匣');
@@ -401,7 +436,6 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
     addBtn.innerHTML = ADD_ICON_SVG;
     addBtn.addEventListener('click', () => {
       editingMode = true;
-      changingPassword = false;
       editingDraftKind = 'website';
       editingDraft = null;
       activeEntry = null;
@@ -539,12 +573,11 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
       card.append(glyph, textWrap);
       card.addEventListener('click', async () => {
         editingMode = false;
-        changingPassword = false;
         editingDraft = null;
         const seq = ++entryLoadSeq;
         try {
           const loaded = nativeWindows
-            ? await invoke<VaultEntry>('cloud_vault_get_entry', { entryId: item.id })
+            ? await callInvoke<VaultEntry>('cloud_vault_get_entry', { entryId: item.id })
             : previewStore.getEntry(item.id);
           if (seq !== entryLoadSeq) return;
           activeEntry = loaded;
@@ -700,10 +733,6 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
       detailCol.append(conflictBar);
     }
 
-    if (changingPassword) {
-      renderChangePasswordForm(detailCol);
-      return;
-    }
     if (editingMode) {
       renderEditorForm(detailCol, activeEntry);
       return;
@@ -721,7 +750,6 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
         cta.textContent = '存入新密钥';
         cta.addEventListener('click', () => {
           editingMode = true;
-          changingPassword = false;
           editingDraftKind = 'website';
           editingDraft = null;
           activeEntry = null;
@@ -765,7 +793,6 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
     editBtn.textContent = '编辑';
     editBtn.addEventListener('click', () => {
       editingMode = true;
-      changingPassword = false;
       editingDraftKind = entry.kind;
       editingDraft = null;
       renderDetailOnly(detailCol);
@@ -799,44 +826,36 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
       void handleDelete(entry.id, delBtn);
     });
 
-    const moreMenu = document.createElement('details');
-    moreMenu.className = 'cvMore';
-    const moreSum = document.createElement('summary');
-    moreSum.className = 'cfGhostBtn cvMoreBtn';
-    moreSum.title = '更多操作';
-    moreSum.setAttribute('aria-label', '更多操作');
-    moreSum.innerHTML = MORE_ICON_SVG;
-    const morePop = document.createElement('div');
-    morePop.className = 'cvMorePop';
-
-    const changePwBtn = document.createElement('button');
-    changePwBtn.type = 'button';
-    changePwBtn.textContent = '修改主密码';
-    changePwBtn.addEventListener('click', () => {
-      moreMenu.open = false;
-      changingPassword = true;
-      renderDetailOnly(detailCol);
-    });
-    morePop.append(changePwBtn);
+    headActs.append(editBtn, delBtn);
 
     if (nativeWindows) {
+      const moreMenu = document.createElement('details');
+      moreMenu.className = 'cvMore';
+      const moreSum = document.createElement('summary');
+      moreSum.className = 'cfGhostBtn cvMoreBtn';
+      moreSum.title = '更多操作';
+      moreSum.setAttribute('aria-label', '更多操作');
+      moreSum.innerHTML = MORE_ICON_SVG;
+      const morePop = document.createElement('div');
+      morePop.className = 'cvMorePop';
+
       const exportBtn = document.createElement('button');
       exportBtn.type = 'button';
       exportBtn.textContent = '导出加密备份';
       exportBtn.addEventListener('click', async () => {
         moreMenu.open = false;
         try {
-          const path = await invoke<string | null>('cloud_vault_export_encrypted');
+          const path = await callInvoke<string | null>('cloud_vault_export_encrypted');
           if (path) onToast?.('已导出加密备份', '密码本');
         } catch (err) {
           onToast?.(String(err), '密码本');
         }
       });
       morePop.append(exportBtn);
+      moreMenu.append(moreSum, morePop);
+      headActs.append(moreMenu);
     }
-    moreMenu.append(moreSum, morePop);
 
-    headActs.append(editBtn, delBtn, moreMenu);
     header.append(titleWrap, headActs);
     detailCol.append(header);
 
@@ -881,83 +900,6 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
       addDetailRow(fields, '备注', entry.notes, { secret: entry.kind === 'note' });
     }
     detailCol.append(fields);
-  };
-
-  const renderChangePasswordForm = (detailCol: HTMLElement) => {
-    detailCol.innerHTML = '';
-    const head = document.createElement('div');
-    head.className = 'cvDetailHead';
-    head.innerHTML = `<div><h4>修改主密码</h4></div>`;
-    const form = document.createElement('form');
-    form.className = 'cvEditorForm';
-    const mkPwField = (label: string, placeholder: string) => {
-      const wrap = document.createElement('label');
-      wrap.className = 'field';
-      const fl = document.createElement('span');
-      fl.className = 'fl';
-      fl.textContent = label;
-      const inp = document.createElement('input');
-      inp.className = 'hud-input';
-      inp.type = 'password';
-      inp.placeholder = placeholder;
-      inp.setAttribute('aria-label', label);
-      wrap.append(fl, inp);
-      return { wrap, inp };
-    };
-    const curF = mkPwField('当前主密码', '输入当前主密码');
-    const next1F = mkPwField('新主密码', '至少 6 位字符');
-    const next2F = mkPwField('确认新主密码', '再次输入新主密码');
-    const acts = document.createElement('div');
-    acts.className = 'cvEditorActs';
-    const cancel = document.createElement('button');
-    cancel.type = 'button';
-    cancel.className = 'h-btn';
-    cancel.textContent = '取消';
-    cancel.addEventListener('click', () => {
-      if (busy) return;
-      changingPassword = false;
-      renderDetailOnly(detailCol);
-    });
-    const save = document.createElement('button');
-    save.type = 'submit';
-    save.className = 'h-btn primary';
-    save.textContent = '确认修改';
-    acts.append(cancel, save);
-    form.append(curF.wrap, next1F.wrap, next2F.wrap, acts);
-    form.addEventListener('submit', async e => {
-      e.preventDefault();
-      if (Array.from(next1F.inp.value).length < 6) {
-        onToast?.('新主密码至少需要 6 位', '密码本');
-        next1F.inp.focus();
-        return;
-      }
-      if (next1F.inp.value !== next2F.inp.value) {
-        onToast?.('两次输入的新主密码不一致', '密码本');
-        next2F.inp.focus();
-        return;
-      }
-      if (busy) return;
-      busy = true;
-      setButtonLoading(save, true, '保存中');
-      try {
-        status = nativeWindows
-          ? await invoke<VaultPublicStatus>('cloud_vault_change_master_password', {
-              currentPassword: curF.inp.value,
-              newPassword: next1F.inp.value,
-            })
-          : previewStore.changeMasterPassword(curF.inp.value, next1F.inp.value);
-        changingPassword = false;
-        onToast?.('主密码已更新', '密码本');
-        renderDetailOnly(detailCol);
-      } catch (err) {
-        onToast?.(String(err), '密码本');
-        setButtonLoading(save, false, '确认修改');
-      } finally {
-        busy = false;
-      }
-    });
-    detailCol.append(head, form);
-    curF.inp.focus();
   };
 
   const renderEditorForm = (detailCol: HTMLElement, existing: VaultEntry | null) => {
@@ -1329,12 +1271,12 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
       setButtonLoading(save, true, '保存中');
       try {
         if (nativeWindows) {
-          const [sum, nextStatus] = await invoke<[VaultEntrySummary, VaultPublicStatus]>(
+          const [sum, nextStatus] = await callInvoke<[VaultEntrySummary, VaultPublicStatus]>(
             'cloud_vault_upsert_entry',
             { entry: input },
           );
           status = nextStatus;
-          activeEntry = await invoke<VaultEntry>('cloud_vault_get_entry', { entryId: sum.id });
+          activeEntry = await callInvoke<VaultEntry>('cloud_vault_get_entry', { entryId: sum.id });
         } else {
           const res = previewStore.upsert(input);
           status = res.status;
@@ -1343,6 +1285,7 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
         editingMode = false;
         editingDraft = null;
         await loadSummaries();
+        notifyLockState();
         onToast?.(`已保存「${input.title}」`, '密码本');
         render();
       } catch (err) {
@@ -1364,7 +1307,7 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
     try {
       const prevIdx = summaries.findIndex(s => s.id === id);
       status = nativeWindows
-        ? await invoke<VaultPublicStatus>('cloud_vault_delete_entry', { entryId: id })
+        ? await callInvoke<VaultPublicStatus>('cloud_vault_delete_entry', { entryId: id })
         : previewStore.delete(id);
       activeEntry = null;
       await loadSummaries();
@@ -1372,12 +1315,13 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
         const nextItem = summaries[Math.min(Math.max(0, prevIdx), summaries.length - 1)];
         try {
           activeEntry = nativeWindows
-            ? await invoke<VaultEntry>('cloud_vault_get_entry', { entryId: nextItem.id })
+            ? await callInvoke<VaultEntry>('cloud_vault_get_entry', { entryId: nextItem.id })
             : previewStore.getEntry(nextItem.id);
         } catch {
           activeEntry = null;
         }
       }
+      notifyLockState();
       onToast?.('已删除', '密码本');
       render();
     } catch (err) {
@@ -1398,12 +1342,13 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
     busy = true;
     if (btn) setButtonLoading(btn, true, '处理中…');
     try {
-      status = await invoke<VaultPublicStatus>('cloud_vault_resolve_conflict', {
+      status = await callInvoke<VaultPublicStatus>('cloud_vault_resolve_conflict', {
         strategy,
         masterPassword: password || null,
       });
       await loadSummaries();
       activeEntry = null;
+      notifyLockState();
       onToast?.('冲突已处理', '密码本');
       render();
     } catch (err) {
@@ -1416,14 +1361,14 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
 
   const loadSummaries = async () => {
     summaries = nativeWindows
-      ? await invoke<VaultEntrySummary[]>('cloud_vault_list_summaries')
+      ? await callInvoke<VaultEntrySummary[]>('cloud_vault_list_summaries')
       : previewStore.listSummaries();
   };
 
   const handleLock = async (notice?: string) => {
     if (nativeWindows) {
       try {
-        status = await invoke<VaultPublicStatus>('cloud_vault_lock');
+        status = await callInvoke<VaultPublicStatus>('cloud_vault_lock');
       } catch {
         status.unlocked = false;
       }
@@ -1449,16 +1394,16 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
   };
 
   const refreshStatus = async () => {
-    if (status.unlocked && (editingMode || changingPassword || busy)) return;
+    if (status.unlocked && (editingMode || busy)) return;
     try {
       status = nativeWindows
-        ? await invoke<VaultPublicStatus>('cloud_vault_status')
+        ? await callInvoke<VaultPublicStatus>('cloud_vault_status')
         : previewStore.status();
       if (status.unlocked) {
         await loadSummaries();
         if (!activeEntry && summaries.length) {
           activeEntry = nativeWindows
-            ? await invoke<VaultEntry>('cloud_vault_get_entry', { entryId: summaries[0].id })
+            ? await callInvoke<VaultEntry>('cloud_vault_get_entry', { entryId: summaries[0].id })
             : previewStore.getEntry(summaries[0].id);
         }
       }
@@ -1486,11 +1431,10 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
       openMore.open = false;
       return;
     }
-    if (changingPassword || editingMode) {
+    if (editingMode) {
       if (busy) return;
       e.preventDefault();
       e.stopPropagation();
-      changingPassword = false;
       editingMode = false;
       editingDraft = null;
       const detail = unlockedView.querySelector<HTMLElement>('.cvDetailCol');
@@ -1504,6 +1448,7 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
   container.addEventListener('keydown', onContainerKeyDown);
 
   render();
+  notifyLockState();
 
   return {
     refresh() {
@@ -1515,10 +1460,241 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
     isUnlocked() {
       return status.unlocked;
     },
+    getStatus() {
+      return { ...status };
+    },
+    async changeMasterPassword(currentPassword: string, newPassword: string): Promise<VaultPublicStatus> {
+      const next = nativeWindows
+        ? await callInvoke<VaultPublicStatus>('cloud_vault_change_master_password', {
+            currentPassword,
+            newPassword,
+          })
+        : previewStore.changeMasterPassword(currentPassword, newPassword);
+      status = next;
+      notifyLockState();
+      return { ...status };
+    },
     dispose() {
       document.removeEventListener('pointerdown', onDocPointerDown);
       container.removeEventListener('keydown', onContainerKeyDown);
       wipeSensitiveDom();
+    },
+  };
+}
+
+export function initVaultMasterPasswordSettings(
+  options: VaultMasterPasswordSettingsOptions,
+): VaultMasterPasswordSettingsController {
+  const uninitCard = document.getElementById('cloudVaultPwUninitialized');
+  const lockedCard = document.getElementById('cloudVaultPwLocked');
+  const goInitBtn = document.getElementById('cloudVaultGoInitBtn') as HTMLButtonElement | null;
+  const goUnlockBtn = document.getElementById('cloudVaultGoUnlockBtn') as HTMLButtonElement | null;
+  const pwForm = document.getElementById('cloudVaultPwForm') as HTMLFormElement | null;
+  const curPwInput = document.getElementById('cloudVaultCurPw') as HTMLInputElement | null;
+  const newPwInput = document.getElementById('cloudVaultNewPw') as HTMLInputElement | null;
+  const confirmPwInput = document.getElementById('cloudVaultConfirmPw') as HTMLInputElement | null;
+  const statusEl = document.getElementById('cloudVaultPwStatus');
+  const saveBtn = document.getElementById('cloudVaultSavePwBtn') as HTMLButtonElement | null;
+  const settingsDialog = options.dialog ?? document.getElementById('settingsDialog');
+
+  const pwInputs = [curPwInput, newPwInput, confirmPwInput].filter(
+    (el): el is HTMLInputElement => Boolean(el),
+  );
+  const toggleBtns = pwForm
+    ? Array.from(pwForm.querySelectorAll<HTMLButtonElement>('.cloudPwToggle'))
+    : [];
+
+  let vaultStatus: VaultPublicStatus = options.initialStatus
+    ? { ...options.initialStatus }
+    : {
+        initialized: false,
+        unlocked: false,
+        entryCount: null,
+        idleLockMinutes: 0,
+        offlineOnly: false,
+        hasConflict: false,
+        remoteModifiedTime: null,
+        localSnapshotCount: 0,
+      };
+  let busy = false;
+
+  const setNotice = (message: string, tone: 'ok' | 'warn' | 'err' | '' = '') => {
+    if (!statusEl) return;
+    statusEl.textContent = message;
+    statusEl.dataset.tone = tone;
+  };
+
+  const resetToggleButtons = () => {
+    for (const btn of toggleBtns) {
+      const targetId = btn.dataset?.target ?? btn.getAttribute('data-target');
+      const target = targetId ? document.getElementById(targetId) as HTMLInputElement | null : null;
+      if (target) target.type = 'password';
+      btn.classList.remove('active');
+      btn.setAttribute('aria-pressed', 'false');
+      btn.innerHTML = EYE_ICON_SVG;
+    }
+  };
+
+  const isDirty = () => Boolean(
+    vaultStatus.initialized
+    && vaultStatus.unlocked
+    && pwInputs.some(inp => inp.value.length > 0),
+  );
+
+  const emitDirty = () => {
+    const dirty = isDirty();
+    if (options.onDirtyChange) options.onDirtyChange(dirty);
+    else setSectionDirty('cloud', dirty);
+  };
+
+  const resetForm = (clearStatus = true) => {
+    for (const inp of pwInputs) inp.value = '';
+    resetToggleButtons();
+    if (clearStatus) setNotice('');
+    emitDirty();
+  };
+
+  const renderState = () => {
+    const initialized = Boolean(vaultStatus.initialized);
+    const unlocked = initialized && Boolean(vaultStatus.unlocked);
+    if (uninitCard) uninitCard.hidden = initialized;
+    if (lockedCard) lockedCard.hidden = !initialized || unlocked;
+    if (pwForm) pwForm.hidden = !unlocked;
+    for (const inp of pwInputs) inp.disabled = busy;
+    for (const btn of toggleBtns) btn.disabled = busy;
+    if (saveBtn) saveBtn.disabled = busy;
+  };
+
+  const syncStatus = (next: VaultPublicStatus) => {
+    const wasUnlocked = Boolean(vaultStatus.initialized && vaultStatus.unlocked);
+    const nextUnlocked = Boolean(next.initialized && next.unlocked);
+    vaultStatus = { ...next };
+    if (wasUnlocked && !nextUnlocked) {
+      resetForm(true);
+    }
+    renderState();
+  };
+
+  const onNavigateClick = () => {
+    options.onNavigateVault();
+  };
+  goInitBtn?.addEventListener('click', onNavigateClick);
+  goUnlockBtn?.addEventListener('click', onNavigateClick);
+
+  for (const btn of toggleBtns) {
+    btn.addEventListener('click', () => {
+      if (busy) return;
+      const targetId = btn.dataset?.target ?? btn.getAttribute('data-target');
+      const target = targetId ? document.getElementById(targetId) as HTMLInputElement | null : null;
+      if (!target) return;
+      const shown = target.type === 'password';
+      target.type = shown ? 'text' : 'password';
+      btn.classList.toggle('active', shown);
+      btn.setAttribute('aria-pressed', String(shown));
+      btn.innerHTML = shown ? EYE_OFF_ICON_SVG : EYE_ICON_SVG;
+    });
+  }
+
+  for (const inp of pwInputs) {
+    inp.addEventListener('input', () => {
+      if (statusEl?.textContent) setNotice('');
+      emitDirty();
+    });
+  }
+
+  const onSubmit = async (e: Event) => {
+    e.preventDefault();
+    if (busy) return;
+    if (!vaultStatus.initialized || !vaultStatus.unlocked) {
+      setNotice('密码本已锁定，请先解锁', 'warn');
+      renderState();
+      return;
+    }
+    const currentPassword = curPwInput?.value ?? '';
+    const newPassword = newPwInput?.value ?? '';
+    const confirmPassword = confirmPwInput?.value ?? '';
+
+    if (!currentPassword) {
+      setNotice('请输入当前主密码', 'warn');
+      curPwInput?.focus();
+      return;
+    }
+    if (Array.from(newPassword).length < 6) {
+      setNotice('新主密码至少需要 6 位', 'warn');
+      newPwInput?.focus();
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setNotice('两次输入的新主密码不一致', 'err');
+      confirmPwInput?.focus();
+      return;
+    }
+
+    busy = true;
+    setNotice('');
+    if (saveBtn) setButtonLoading(saveBtn, true, '更新中…');
+    renderState();
+
+    try {
+      const updated = await options.onChangeMasterPassword(currentPassword, newPassword);
+      vaultStatus = { ...updated };
+      resetForm(false);
+      setNotice('主密码已更新', 'ok');
+      options.onToast?.('主密码已更新', '密码本');
+      flashSettingsSync('✓ 已更新');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setNotice(msg, 'err');
+      options.onToast?.(msg, '密码本');
+      if (/锁定/.test(msg)) {
+        options.onRefreshStatus?.();
+      } else if (/当前主密码|主密码错误|解密/.test(msg)) {
+        curPwInput?.focus();
+      }
+    } finally {
+      busy = false;
+      if (saveBtn) setButtonLoading(saveBtn, false, '更新主密码');
+      renderState();
+    }
+  };
+  pwForm?.addEventListener('submit', onSubmit);
+
+  const onPrepareSettings = () => {
+    resetForm(true);
+    options.onRefreshStatus?.();
+  };
+  const onSectionChanged = (event: Event) => {
+    const detail = (event as CustomEvent<string>).detail;
+    if (detail === 'cloud') {
+      renderState();
+      if (!busy) options.onRefreshStatus?.();
+    }
+  };
+  const onDialogClose = () => {
+    resetForm(true);
+  };
+
+  settingsDialog?.addEventListener('prepare-settings', onPrepareSettings);
+  settingsDialog?.addEventListener('settings-section-changed', onSectionChanged);
+  settingsDialog?.addEventListener('close', onDialogClose);
+
+  if (!options.onDirtyChange) {
+    registerSectionReset('cloud', () => resetForm(true));
+  }
+
+  renderState();
+
+  return {
+    syncStatus,
+    resetForm,
+    isDirty,
+    dispose() {
+      goInitBtn?.removeEventListener('click', onNavigateClick);
+      goUnlockBtn?.removeEventListener('click', onNavigateClick);
+      pwForm?.removeEventListener('submit', onSubmit);
+      settingsDialog?.removeEventListener('prepare-settings', onPrepareSettings);
+      settingsDialog?.removeEventListener('settings-section-changed', onSectionChanged);
+      settingsDialog?.removeEventListener('close', onDialogClose);
     },
   };
 }

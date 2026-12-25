@@ -23,8 +23,6 @@
   --ov-line-soft: rgba(108, 90, 70, .10);
   --ov-line-strong: rgba(108, 90, 70, .32);
 
-  --ov-shadow-capsule: 0 0 0 1px rgba(255, 253, 249, .58), 0 8px 20px -4px rgba(32, 24, 16, .28), 0 2px 6px rgba(32, 24, 16, .16);
-  --ov-shadow-capsule-active: 0 0 0 1px rgba(255, 253, 249, .38), 0 10px 24px -4px rgba(132, 64, 18, .40), 0 2px 8px rgba(32, 24, 16, .18);
   --ov-shadow-pop: 0 0 0 1px rgba(255, 253, 249, .62), 0 20px 52px -10px rgba(24, 18, 12, .34), 0 4px 14px rgba(24, 18, 12, .16);
   --ov-shadow-win: 0 0 0 1px rgba(108, 90, 70, .24), 0 24px 64px -12px rgba(24, 18, 12, .32), 0 6px 18px rgba(24, 18, 12, .14);
 }
@@ -521,8 +519,8 @@ html[data-view="preview"] #quickChatRoot {
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
   background: linear-gradient(180deg, var(--ov-top) 0%, var(--ov-base) 100%);
   color: var(--ov-ink);
-  border: 1px solid rgba(98, 80, 60, .26);
-  box-shadow: var(--ov-shadow-capsule);
+  border: 1px solid rgba(98, 80, 60, .28);
+  box-shadow: none;
   touch-action: none; user-select: none;
   transition: transform .18s var(--ease), background .18s var(--ease), border-color .18s var(--ease), color .18s var(--ease);
 }
@@ -533,14 +531,21 @@ html[data-view="preview"] #quickChatRoot {
 #edgeCapsule.active {
   background: linear-gradient(180deg, #CF7D43 0%, #B8642C 100%);
   color: var(--ov-on-accent); border-color: rgba(138, 68, 22, .55);
-  box-shadow: var(--ov-shadow-capsule-active);
+  box-shadow: none;
 }
 #edgeCapsule.dragging {
   cursor: grabbing;
-  box-shadow: 0 0 0 2px var(--ov-accent), 0 12px 24px rgba(32, 24, 16, .34);
+  border-color: var(--ov-accent);
+  background: linear-gradient(180deg, var(--ov-top) 0%, var(--ov-hover) 100%);
+  box-shadow: none;
+}
+#edgeCapsule.active.dragging {
+  border-color: rgba(255, 253, 249, .78);
+  background: linear-gradient(180deg, #D58348 0%, #B56028 100%);
+  box-shadow: none;
 }
 html[data-view="capsule"] #edgeCapsule {
-  top: 8px !important;
+  top: 0 !important;
 }
 
 #edgeCapsule .cap-mark { display: grid; place-items: center; color: var(--ov-accent); }

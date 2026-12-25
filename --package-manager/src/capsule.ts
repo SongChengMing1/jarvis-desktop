@@ -9,6 +9,8 @@ export interface CapsuleConfig {
 export const CAPSULE_META = {
   width: 36,
   height: 96,
+  windowWidth: 40,
+  windowHeight: 96,
 } as const;
 
 const PREVIEW_STORAGE_KEY = 'trove.capsule.v1';

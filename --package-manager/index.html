@@ -555,6 +555,68 @@
                       </div>
                     </div>
                   </details>
+
+                  <div class="sec-hd"><h3>密码本主密码</h3></div>
+
+                  <div id="cloudVaultPwUninitialized" class="cloudVaultStateCard">
+                    <div class="cloudVaultStateId">
+                      <div class="cloudVaultStateIcon" aria-hidden="true">
+                        <svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+                      </div>
+                      <h4>密码本尚未初始化</h4>
+                    </div>
+                    <div class="cloudConnActs">
+                      <button type="button" id="cloudVaultGoInitBtn" class="h-btn primary">前往密码本</button>
+                    </div>
+                  </div>
+
+                  <div id="cloudVaultPwLocked" class="cloudVaultStateCard locked" hidden>
+                    <div class="cloudVaultStateId">
+                      <div class="cloudVaultStateIcon" aria-hidden="true">
+                        <svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/><circle cx="12" cy="16" r="1.2" fill="currentColor" stroke="none"/></svg>
+                      </div>
+                      <h4>密码本已锁定</h4>
+                    </div>
+                    <div class="cloudConnActs">
+                      <button type="button" id="cloudVaultGoUnlockBtn" class="h-btn primary">前往解锁</button>
+                    </div>
+                  </div>
+
+                  <form id="cloudVaultPwForm" class="cloudVaultPwCard" autocomplete="off" hidden>
+                    <div class="cloudVaultPwGrid">
+                      <div class="field full">
+                        <label class="fl" for="cloudVaultCurPw">当前主密码</label>
+                        <div class="input-group">
+                          <input id="cloudVaultCurPw" class="hud-input" type="password" autocomplete="current-password" spellcheck="false" placeholder="输入当前主密码">
+                          <button type="button" class="icon-btn bordered lg cloudPwToggle" data-target="cloudVaultCurPw" aria-pressed="false" title="显示或隐藏当前主密码" aria-label="显示或隐藏当前主密码">
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                          </button>
+                        </div>
+                      </div>
+                      <div class="field">
+                        <label class="fl" for="cloudVaultNewPw">新主密码</label>
+                        <div class="input-group">
+                          <input id="cloudVaultNewPw" class="hud-input" type="password" autocomplete="new-password" spellcheck="false" placeholder="至少 6 位字符">
+                          <button type="button" class="icon-btn bordered lg cloudPwToggle" data-target="cloudVaultNewPw" aria-pressed="false" title="显示或隐藏新主密码" aria-label="显示或隐藏新主密码">
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                          </button>
+                        </div>
+                      </div>
+                      <div class="field">
+                        <label class="fl" for="cloudVaultConfirmPw">确认新主密码</label>
+                        <div class="input-group">
+                          <input id="cloudVaultConfirmPw" class="hud-input" type="password" autocomplete="new-password" spellcheck="false" placeholder="再次输入新主密码">
+                          <button type="button" class="icon-btn bordered lg cloudPwToggle" data-target="cloudVaultConfirmPw" aria-pressed="false" title="显示或隐藏确认新主密码" aria-label="显示或隐藏确认新主密码">
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                    <div class="cloudVaultPwFoot">
+                      <span id="cloudVaultPwStatus" class="cloudInlineStatus" role="status"></span>
+                      <button type="submit" id="cloudVaultSavePwBtn" class="h-btn primary">更新主密码</button>
+                    </div>
+                  </form>
                 </div>
               </section>
 
