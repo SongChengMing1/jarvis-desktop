@@ -1,4 +1,5 @@
 import type { TokenizerExtension } from 'marked';
+import { registerSvgBlockActions, registerSvgDialogMeta } from './contextMenu.ts';
 
 const MAX_SVG_BYTES = 48 * 1024;
 const MAX_SVG_ELEMENTS = 500;
@@ -294,7 +295,7 @@ export function svgImageUrl(source: string, language: string) {
   }
 }
 
-function enlarge(image: HTMLImageElement) {
+function enlarge(image: HTMLImageElement, source = '') {
   const dialog = document.createElement('dialog');
   dialog.className = 'hudDialog svgDialog';
   dialog.setAttribute('aria-label', 'SVG 大图');
@@ -317,12 +318,25 @@ function enlarge(image: HTMLImageElement) {
   close.onclick = () => dialog.close();
   header.append(title, background, close);
   dialog.append(header, image.cloneNode());
+  registerSvgDialogMeta(dialog, {
+    source,
+    toggleBg: () => background.click(),
+    isDark: () => dialog.classList.contains('dark'),
+    close: () => dialog.close(),
+  });
   dialog.onclose = () => dialog.remove();
   document.body.append(dialog);
   dialog.showModal();
 }
 
-export function addSvgPreview(head: HTMLElement, pre: HTMLElement, url: string) {
+export function addSvgPreview(
+  head: HTMLElement,
+  pre: HTMLElement,
+  url: string,
+  source = '',
+  block?: HTMLElement,
+) {
+  const hostBlock = block ?? (pre.parentElement as HTMLElement | null);
   const image = document.createElement('img');
   image.alt = 'AI 回复中的 SVG 图像';
   image.draggable = false;
@@ -335,19 +349,29 @@ export function addSvgPreview(head: HTMLElement, pre: HTMLElement, url: string) 
   zoom.className = 'codeActBtn';
   zoom.textContent = '放大';
   zoom.setAttribute('aria-haspopup', 'dialog');
-  zoom.onclick = () => enlarge(image);
+  zoom.onclick = () => enlarge(image, source);
   toggle.onclick = () => {
     pre.hidden = !pre.hidden;
     image.hidden = zoom.hidden = !pre.hidden;
     toggle.textContent = pre.hidden ? '查看源码' : '预览图像';
   };
   image.onerror = () => {
+    if (hostBlock?.dataset) delete hostBlock.dataset.svgBlock;
     image.remove();
     toggle.remove();
     zoom.remove();
     pre.hidden = false;
     head.firstElementChild!.textContent = 'SVG · 无法预览';
   };
+  if (hostBlock) {
+    if (hostBlock.dataset) hostBlock.dataset.svgBlock = 'true';
+    registerSvgBlockActions(hostBlock, {
+      source,
+      enlarge: () => enlarge(image, source),
+      toggleView: () => toggle.click(),
+      isSourceShown: () => !pre.hidden,
+    });
+  }
   pre.hidden = true;
   head.append(toggle, zoom);
   pre.before(image);

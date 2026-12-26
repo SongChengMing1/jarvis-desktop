@@ -1,4 +1,5 @@
 import { hljs } from './highlight.ts';
+import { registerCodeBlockSource } from './contextMenu.ts';
 import { copyButton } from './copyButton.ts';
 import {
   isCodeFenceClose,
@@ -70,6 +71,7 @@ function renderCodeBlock(source: string, langHint: string): HTMLElement {
   }
   pre.append(code);
   block.append(head, pre);
+  registerCodeBlockSource(block, source);
   return block;
 }
 

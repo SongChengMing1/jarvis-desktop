@@ -30,7 +30,7 @@ export default defineConfig(() => ({
             {
               name: "shared-core",
               priority: 60,
-              test: /vite\/preload-helper|[\\/]src[\\/](copyButton|settings|preferences|capsule|autostart|diagnostics|previewModels|desktopSettings|safeUrl)\.ts$/,
+              test: /vite\/preload-helper|[\\/]src[\\/](copyButton|settings|preferences|capsule|autostart|diagnostics|previewModels|desktopSettings|safeUrl|contextMenu)\.ts$/,
             },
             {
               name: "vendor-tauri",

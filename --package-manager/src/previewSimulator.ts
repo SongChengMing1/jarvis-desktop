@@ -6,6 +6,15 @@ import {
   savePreviewCapsule,
   type CapsuleConfig,
 } from './capsule';
+import {
+  closeContextMenu,
+  installGlobalContextMenu,
+  isContextMenuOpen,
+  openContextMenu,
+  registerContextMenuProvider,
+  wasContextMenuJustClosedBy,
+  type ContextMenuEntry,
+} from './contextMenu';
 import { bindDesktopSettingsControls } from './desktopSettings';
 import type { FontSizePreset, HudPreferences, ThemeId } from './preferences';
 import {
@@ -41,6 +50,15 @@ export interface PreviewSimulatorHost {
 
 export async function bootPreviewSimulator(host: PreviewSimulatorHost) {
   const { fetchPreferencesSafe, savePreferencesSafe, syncAppearance, syncMaxButton, toast } = host;
+
+  // C2: Install global context menu BEFORE any window keydown listeners
+  installGlobalContextMenu({
+    view: 'preview',
+    nativeWindows: false,
+    toast,
+    allowDevInspect: Boolean((import.meta as { env?: { DEV?: boolean } }).env?.DEV),
+  });
+
   const { setupChat } = await import('./chat');
 
   let activeTab: WorkbenchTab = 'chat';
@@ -66,8 +84,6 @@ export async function bootPreviewSimulator(host: PreviewSimulatorHost) {
   const replyEl = document.getElementById('reply');
   const edgeCapsule = document.getElementById('edgeCapsule') as HTMLButtonElement | null;
   const edgeGuide = document.getElementById('edgeGuide');
-  const capsuleMenu = document.getElementById('capsuleMenu');
-  const trayMenu = document.getElementById('trayMenu');
   const simBrowser = document.getElementById('simBrowser');
   const simFullscreen = document.getElementById('simFullscreen');
   const tbWorkbench = document.getElementById('tbWorkbench');
@@ -94,8 +110,7 @@ export async function bootPreviewSimulator(host: PreviewSimulatorHost) {
   dockComposerToWorkbench();
 
   const hideMenus = () => {
-    if (capsuleMenu) capsuleMenu.hidden = true;
-    if (trayMenu) trayMenu.hidden = true;
+    closeContextMenu({ restoreFocus: false });
   };
 
   const syncPreviewWindows = () => {
@@ -130,10 +145,6 @@ export async function bootPreviewSimulator(host: PreviewSimulatorHost) {
       const top = resolveCapsuleTop(capsuleCfg, Math.max(320, window.innerHeight - 46));
       edgeCapsule.style.top = `${top}px`;
     }
-    const flipLabel = document.getElementById('capsuleFlipBtn')?.querySelector('span');
-    if (flipLabel) flipLabel.textContent = capsuleCfg.side === 'right' ? '移至左侧边缘' : '移至右侧边缘';
-    const trayCapLabel = document.getElementById('trayCapsuleBtn')?.querySelector('span');
-    if (trayCapLabel) trayCapLabel.textContent = capsuleCfg.enabled ? '隐藏侧边胶囊' : '显示侧边胶囊';
 
     if (simFullscreen) simFullscreen.hidden = !fullscreen;
     document.getElementById('previewFsBtn')?.classList.toggle('active', fullscreen);
@@ -141,6 +152,7 @@ export async function bootPreviewSimulator(host: PreviewSimulatorHost) {
   };
 
   const openQuickChat = () => {
+    closeContextMenu({ restoreFocus: false });
     quickChatOpen = true;
     dockComposerToQuickChat();
     chat.setHistoryOpen(false);
@@ -150,6 +162,7 @@ export async function bootPreviewSimulator(host: PreviewSimulatorHost) {
 
   const closeQuickChat = () => {
     if (!quickChatOpen) return;
+    closeContextMenu({ restoreFocus: false });
     quickChatOpen = false;
     replyEl?.classList.remove('show');
     dockComposerToWorkbench();
@@ -265,6 +278,7 @@ export async function bootPreviewSimulator(host: PreviewSimulatorHost) {
     section?: SettingsSection,
     cloudSection?: 'files' | 'notes' | 'vault',
   ) => {
+    closeContextMenu({ restoreFocus: false });
     const prevTab = activeTab;
     activeTab = tab;
     if (prevTab === 'cloud' && tab !== 'cloud') {
@@ -424,6 +438,7 @@ export async function bootPreviewSimulator(host: PreviewSimulatorHost) {
 
   document.getElementById('wbQuickBtn')?.addEventListener('click', () => openQuickChat());
   document.getElementById('wbMinBtn')?.addEventListener('click', () => {
+    closeContextMenu({ restoreFocus: false });
     wbMinimized = true; wbFocused = false; syncPreviewWindows();
     cloudCtrl?.onWindowHidden();
   });
@@ -431,6 +446,7 @@ export async function bootPreviewSimulator(host: PreviewSimulatorHost) {
     wbMaximized = !wbMaximized; syncPreviewWindows();
   });
   document.getElementById('wbCloseBtn')?.addEventListener('click', () => {
+    closeContextMenu({ restoreFocus: false });
     wbVisible = false; wbFocused = false; syncPreviewWindows();
     cloudCtrl?.onWindowHidden();
     toast('已隐藏至托盘（按 Alt+Space 或点击侧边胶囊随时恢复）');
@@ -490,72 +506,187 @@ export async function bootPreviewSimulator(host: PreviewSimulatorHost) {
 
     edgeCapsule.addEventListener('contextmenu', event => {
       event.preventDefault();
-      hideMenus();
-      if (!capsuleMenu) return;
-      capsuleMenu.hidden = false;
-      const w = capsuleMenu.offsetWidth || 180;
-      const h = capsuleMenu.offsetHeight || 260;
-      const x = capsuleCfg.side === 'right' ? window.innerWidth - w - 44 : 44;
-      const y = Math.max(54, Math.min(window.innerHeight - 54 - h, event.clientY - 20));
-      capsuleMenu.style.left = `${x}px`;
-      capsuleMenu.style.top = `${y}px`;
+      event.stopPropagation();
+      const x = capsuleCfg.side === 'right' ? window.innerWidth - 44 : 44;
+      const y = event.clientY || Math.round(edgeCapsule.getBoundingClientRect().top + 12);
+      openContextMenu([
+        { id: 'cap-quick', label: '快捷对话', icon: 'zap', shortcut: 'Alt+Space', onSelect: () => openQuickChat() },
+        { type: 'separator' },
+        { id: 'cap-chat', label: '对话', icon: 'chat', checked: activeTab === 'chat', checkKind: 'radio', onSelect: () => wakeWorkbench('chat') },
+        { id: 'cap-news', label: '每日新闻', icon: 'news', checked: activeTab === 'news', checkKind: 'radio', onSelect: () => wakeWorkbench('news') },
+        { id: 'cap-trending', label: 'GitHub 热榜', icon: 'trending', checked: activeTab === 'trending', checkKind: 'radio', onSelect: () => wakeWorkbench('trending') },
+        { id: 'cap-cloud', label: '云匣', icon: 'cloud', checked: activeTab === 'cloud', checkKind: 'radio', onSelect: () => wakeWorkbench('cloud') },
+        { id: 'cap-settings', label: '设置', icon: 'settings', checked: activeTab === 'settings', checkKind: 'radio', onSelect: () => wakeWorkbench('settings') },
+        { type: 'separator' },
+        {
+          id: 'cap-flip',
+          label: capsuleCfg.side === 'right' ? '移至左侧边缘' : '移至右侧边缘',
+          icon: 'swap',
+          onSelect: () => {
+            capsuleCfg = { ...capsuleCfg, side: capsuleCfg.side === 'right' ? 'left' : 'right' };
+            savePreviewCapsule(capsuleCfg);
+            syncPreviewWindows();
+            desktopCtrl.renderDesktopState();
+          },
+        },
+        {
+          id: 'cap-hide',
+          label: '隐藏侧边胶囊',
+          icon: 'hide',
+          onSelect: () => {
+            capsuleCfg = { ...capsuleCfg, enabled: false };
+            savePreviewCapsule(capsuleCfg);
+            syncPreviewWindows();
+            desktopCtrl.renderDesktopState();
+            toast('已隐藏侧边胶囊，可在托盘或设置中重新开启');
+          },
+        },
+      ], { x, y, opener: edgeCapsule, target: edgeCapsule });
     });
   }
 
-  capsuleMenu?.addEventListener('click', event => {
-    const btn = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>('button[data-act]');
-    if (!btn) return;
-    const act = btn.dataset.act || '';
-    hideMenus();
-    if (act === 'quick') openQuickChat();
-    else if (act.startsWith('tab:')) wakeWorkbench(act.slice(4) as WorkbenchTab);
-    else if (act === 'flip') {
-      capsuleCfg = { ...capsuleCfg, side: capsuleCfg.side === 'right' ? 'left' : 'right' };
-      savePreviewCapsule(capsuleCfg);
-      syncPreviewWindows();
-      desktopCtrl.renderDesktopState();
-    } else if (act === 'hide-capsule') {
-      capsuleCfg = { ...capsuleCfg, enabled: false };
-      savePreviewCapsule(capsuleCfg);
-      syncPreviewWindows();
-      desktopCtrl.renderDesktopState();
-      toast('已隐藏侧边胶囊，可在托盘或设置中重新开启');
-    }
-  });
+  const openPreviewTrayMenu = (trayBtn: HTMLElement) => {
+    const rect = trayBtn.getBoundingClientRect();
+    openContextMenu([
+      { id: 'tray-show-main', label: '打开主工作台', icon: 'chat', onSelect: () => wakeWorkbench() },
+      { id: 'tray-quick', label: '快捷对话', icon: 'zap', shortcut: 'Alt+Space', onSelect: () => openQuickChat() },
+      { id: 'tray-settings', label: '设置', icon: 'settings', onSelect: () => wakeWorkbench('settings') },
+      { type: 'separator' },
+      {
+        id: 'tray-toggle-capsule',
+        label: capsuleCfg.enabled ? '隐藏侧边胶囊' : '显示侧边胶囊',
+        icon: capsuleCfg.enabled ? 'eye-off' : 'eye',
+        onSelect: () => {
+          capsuleCfg = { ...capsuleCfg, enabled: !capsuleCfg.enabled };
+          savePreviewCapsule(capsuleCfg);
+          syncPreviewWindows();
+          desktopCtrl.renderDesktopState();
+        },
+      },
+      {
+        id: 'tray-reset-capsule',
+        label: '重置侧边胶囊位置',
+        icon: 'refresh',
+        onSelect: () => {
+          capsuleCfg = defaultCapsuleConfig();
+          savePreviewCapsule(capsuleCfg);
+          syncPreviewWindows();
+          desktopCtrl.renderDesktopState();
+          toast('已重置侧边胶囊位置');
+        },
+      },
+    ], { x: Math.round(rect.right), y: Math.round(rect.top - 6), opener: trayBtn, target: trayBtn });
+  };
 
-  document.getElementById('previewTrayBtn')?.addEventListener('click', event => {
+  const previewTrayBtn = document.getElementById('previewTrayBtn');
+  previewTrayBtn?.addEventListener('click', event => {
     event.stopPropagation();
-    if (!trayMenu) return;
-    const willOpen = trayMenu.hidden;
-    hideMenus();
-    if (!willOpen) return;
-    trayMenu.hidden = false;
-    const w = trayMenu.offsetWidth || 180;
-    const h = trayMenu.offsetHeight || 200;
-    trayMenu.style.left = `${window.innerWidth - w - 16}px`;
-    trayMenu.style.top = `${window.innerHeight - 52 - h}px`;
+    if (isContextMenuOpen() || wasContextMenuJustClosedBy(previewTrayBtn)) {
+      hideMenus();
+      return;
+    }
+    openPreviewTrayMenu(previewTrayBtn);
+  });
+  previewTrayBtn?.addEventListener('contextmenu', event => {
+    event.preventDefault();
+    event.stopPropagation();
+    openPreviewTrayMenu(previewTrayBtn);
   });
 
-  trayMenu?.addEventListener('click', event => {
-    const btn = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>('button[data-tact]');
-    if (!btn) return;
-    const act = btn.dataset.tact;
-    hideMenus();
-    if (act === 'show-main') wakeWorkbench();
-    else if (act === 'quick') openQuickChat();
-    else if (act === 'settings') wakeWorkbench('settings');
-    else if (act === 'toggle-capsule') {
-      capsuleCfg = { ...capsuleCfg, enabled: !capsuleCfg.enabled };
-      savePreviewCapsule(capsuleCfg);
-      syncPreviewWindows();
-      desktopCtrl.renderDesktopState();
-    } else if (act === 'reset-capsule') {
-      capsuleCfg = defaultCapsuleConfig();
-      savePreviewCapsule(capsuleCfg);
-      syncPreviewWindows();
-      desktopCtrl.renderDesktopState();
-      toast('已重置侧边胶囊位置');
-    }
+  const refreshActiveModule = () => {
+    if (activeTab === 'news') newsCtrl?.refresh();
+    else if (activeTab === 'trending') trendingCtrl?.refresh();
+    else if (activeTab === 'cloud') cloudCtrl?.refreshActive();
+  };
+
+  registerContextMenuProvider({
+    id: 'preview-workbench-shell',
+    priority: 30,
+    match(ctx) {
+      if (typeof ctx.target.closest !== 'function') return false;
+      if (ctx.target.closest('#wbRail, #wbTitlebar')) return true;
+      if (ctx.target.closest('#quickChatRoot, #dockRoot') && !ctx.editable && !ctx.selectionText && !ctx.target.closest('#replyTxt')) {
+        return true;
+      }
+      return false;
+    },
+    build(ctx) {
+      const canRefresh = activeTab === 'news' || activeTab === 'trending' || activeTab === 'cloud';
+      if (ctx.target.closest('#quickChatRoot, #dockRoot')) {
+        const sendBtn = document.getElementById('sendChat') as HTMLButtonElement | null;
+        const streaming = sendBtn?.dataset.streaming === 'true';
+        return [
+          {
+            id: 'p-qc-model',
+            label: '切换 AI 模型',
+            icon: 'sparkles',
+            disabled: streaming,
+            onSelect: () => {
+              const pop = document.getElementById('dockModelPop');
+              pop?.classList.add('open');
+              document.getElementById('dockModelPill')?.setAttribute('aria-expanded', 'true');
+            },
+          },
+          { id: 'p-qc-main', label: '转入主工作台', icon: 'chat', onSelect: () => wakeWorkbench('chat') },
+          { id: 'p-qc-settings', label: '打开模型设置', icon: 'settings', onSelect: () => wakeWorkbench('settings', 'models') },
+          { type: 'separator' },
+          { id: 'p-qc-close', label: '关闭快捷对话', icon: 'close', shortcut: 'Esc', onSelect: () => closeQuickChat() },
+        ];
+      }
+      if (ctx.target.closest('#wbRail')) {
+        const items: ContextMenuEntry[] = [
+          { id: 'p-rail-chat', label: '对话', icon: 'chat', shortcut: 'Ctrl+1', checked: activeTab === 'chat', checkKind: 'radio', onSelect: () => switchTab('chat') },
+          { id: 'p-rail-news', label: '每日新闻', icon: 'news', shortcut: 'Ctrl+2', checked: activeTab === 'news', checkKind: 'radio', onSelect: () => switchTab('news') },
+          { id: 'p-rail-trending', label: 'GitHub 热榜', icon: 'trending', shortcut: 'Ctrl+3', checked: activeTab === 'trending', checkKind: 'radio', onSelect: () => switchTab('trending') },
+          { id: 'p-rail-cloud', label: '云匣', icon: 'cloud', shortcut: 'Ctrl+4', checked: activeTab === 'cloud', checkKind: 'radio', onSelect: () => switchTab('cloud') },
+          { id: 'p-rail-settings', label: '设置', icon: 'settings', shortcut: 'Ctrl+,', checked: activeTab === 'settings', checkKind: 'radio', onSelect: () => switchTab('settings') },
+          { type: 'separator' },
+          { id: 'p-rail-quick', label: '唤出快捷对话', icon: 'zap', shortcut: 'Alt+Space', onSelect: () => openQuickChat() },
+        ];
+        if (canRefresh) {
+          items.push({ id: 'p-rail-refresh', label: '刷新当前模块', icon: 'refresh', onSelect: refreshActiveModule });
+        }
+        items.push({ id: 'p-rail-update', label: '检查更新', icon: 'download', onSelect: () => void ensureUpdater(0).then(u => u.checkManual()) });
+        return items;
+      }
+
+      const items: ContextMenuEntry[] = [
+        { id: 'p-tb-quick', label: '唤出快捷对话', icon: 'zap', shortcut: 'Alt+Space', onSelect: () => openQuickChat() },
+      ];
+      if (canRefresh) {
+        items.push({ id: 'p-tb-refresh', label: '刷新当前模块', icon: 'refresh', onSelect: refreshActiveModule });
+      }
+      items.push(
+        { id: 'p-tb-update', label: '检查更新', icon: 'download', onSelect: () => void ensureUpdater(0).then(u => u.checkManual()) },
+        { type: 'separator' },
+        {
+          id: 'p-tb-min',
+          label: '最小化',
+          icon: 'minimize',
+          onSelect: () => {
+            wbMinimized = true; wbFocused = false; syncPreviewWindows();
+            cloudCtrl?.onWindowHidden();
+          },
+        },
+        {
+          id: 'p-tb-max',
+          label: wbMaximized ? '还原窗口' : '最大化',
+          icon: 'maximize',
+          onSelect: () => { wbMaximized = !wbMaximized; syncPreviewWindows(); },
+        },
+        {
+          id: 'p-tb-hide',
+          label: '隐藏至系统托盘',
+          icon: 'hide',
+          onSelect: () => {
+            wbVisible = false; wbFocused = false; syncPreviewWindows();
+            cloudCtrl?.onWindowHidden();
+            toast('已隐藏至托盘（按 Alt+Space 或点击侧边胶囊随时恢复）');
+          },
+        },
+      );
+      return items;
+    },
   });
 
   tbWorkbench?.addEventListener('click', () => toggleWorkbench());
@@ -631,7 +762,6 @@ export async function bootPreviewSimulator(host: PreviewSimulatorHost) {
 
   document.addEventListener('pointerdown', event => {
     const target = event.target as HTMLElement | null;
-    if (!target?.closest('.ctx-menu, #previewTrayBtn')) hideMenus();
     if (!target?.closest('.desk-icon')) {
       for (const other of Array.from(document.querySelectorAll('#previewDesktopIcons .desk-icon'))) {
         other.classList.remove('selected');
@@ -640,6 +770,7 @@ export async function bootPreviewSimulator(host: PreviewSimulatorHost) {
   });
 
   window.addEventListener('keydown', event => {
+    if (isContextMenuOpen()) return;
     if (event.isComposing) return;
     if (
       document.getElementById('updateDialog')?.hasAttribute('open')
@@ -661,7 +792,6 @@ export async function bootPreviewSimulator(host: PreviewSimulatorHost) {
       return;
     }
     if (event.key === 'Escape') {
-      if ((capsuleMenu && !capsuleMenu.hidden) || (trayMenu && !trayMenu.hidden)) { hideMenus(); return; }
       if (quickChatOpen) {
         const sendBtn = document.getElementById('sendChat') as HTMLButtonElement | null;
         if (sendBtn?.dataset.streaming === 'true' || document.getElementById('cmd')?.classList.contains('busy')) {

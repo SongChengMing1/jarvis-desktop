@@ -85,28 +85,8 @@
     </footer>
   </div>
 
-  <!-- 边缘拖动引导线与浏览器预览右键菜单 -->
+  <!-- 边缘拖动引导线 -->
   <div id="edgeGuide" data-side="right" aria-hidden="true"></div>
-  <div class="ctx-menu" id="capsuleMenu" role="menu" hidden>
-    <button type="button" data-act="quick" role="menuitem"><span>快捷对话</span><span class="shortcut">Alt+Space</span></button>
-    <div class="div" role="separator"></div>
-    <button type="button" data-act="tab:chat" role="menuitem"><span>对话</span></button>
-    <button type="button" data-act="tab:news" role="menuitem"><span>每日新闻</span></button>
-    <button type="button" data-act="tab:trending" role="menuitem"><span>GitHub 热榜</span></button>
-    <button type="button" data-act="tab:cloud" role="menuitem"><span>云匣</span></button>
-    <button type="button" data-act="tab:settings" role="menuitem"><span>设置</span></button>
-    <div class="div" role="separator"></div>
-    <button type="button" data-act="flip" id="capsuleFlipBtn" role="menuitem"><span>移至左侧边缘</span></button>
-    <button type="button" data-act="hide-capsule" role="menuitem"><span>隐藏侧边胶囊</span></button>
-  </div>
-  <div class="ctx-menu" id="trayMenu" role="menu" hidden>
-    <button type="button" data-tact="show-main" role="menuitem"><span>打开主工作台</span></button>
-    <button type="button" data-tact="quick" role="menuitem"><span>快捷对话</span><span class="shortcut">Alt+Space</span></button>
-    <button type="button" data-tact="settings" role="menuitem"><span>设置</span></button>
-    <div class="div" role="separator"></div>
-    <button type="button" data-tact="toggle-capsule" id="trayCapsuleBtn" role="menuitem"><span>隐藏侧边胶囊</span></button>
-    <button type="button" data-tact="reset-capsule" role="menuitem"><span>重置侧边胶囊位置</span></button>
-  </div>
 
   <!-- =========================================================
        COMPONENT 3: LIGHTWEIGHT SIDE FLOATING CAPSULE (?view=capsule)
@@ -440,7 +420,7 @@
                     <div class="field full">
                       <label class="fl" for="aiKey">API Key</label>
                       <div class="input-group">
-                        <input id="aiKey" class="hud-input" type="password" maxlength="4096" autocomplete="new-password" spellcheck="false">
+                        <input id="aiKey" class="hud-input" type="password" data-sensitive-input="true" maxlength="4096" autocomplete="new-password" spellcheck="false">
                         <button type="button" class="icon-btn bordered lg" id="toggleAiKey" aria-pressed="false" title="显示/隐藏密钥" aria-label="显示或隐藏密钥">
                           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
                         </button>
@@ -574,7 +554,7 @@
                       </label>
                       <label class="field">
                         <span class="fl">Client Secret</span>
-                        <input id="cloudClientSecret" class="hud-input" type="password" placeholder="GOCSPX-..." spellcheck="false" autocomplete="new-password">
+                        <input id="cloudClientSecret" class="hud-input" type="password" data-sensitive-input="true" placeholder="GOCSPX-..." spellcheck="false" autocomplete="new-password">
                       </label>
                       <div class="cloudOauthDrawerFoot">
                         <span id="cloudCustomOauthStatus" class="cloudInlineStatus" role="status"></span>
@@ -615,7 +595,7 @@
                       <div class="field full">
                         <label class="fl" for="cloudVaultCurPw">当前主密码</label>
                         <div class="input-group">
-                          <input id="cloudVaultCurPw" class="hud-input" type="password" autocomplete="new-password" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="输入当前主密码">
+                          <input id="cloudVaultCurPw" class="hud-input" type="password" data-sensitive-input="true" autocomplete="new-password" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="输入当前主密码">
                           <button type="button" class="icon-btn bordered lg cloudPwToggle" data-target="cloudVaultCurPw" aria-pressed="false" title="显示或隐藏当前主密码" aria-label="显示或隐藏当前主密码">
                             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
                           </button>
@@ -624,7 +604,7 @@
                       <div class="field">
                         <label class="fl" for="cloudVaultNewPw">新主密码</label>
                         <div class="input-group">
-                          <input id="cloudVaultNewPw" class="hud-input" type="password" autocomplete="new-password" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="至少 6 位字符">
+                          <input id="cloudVaultNewPw" class="hud-input" type="password" data-sensitive-input="true" autocomplete="new-password" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="至少 6 位字符">
                           <button type="button" class="icon-btn bordered lg cloudPwToggle" data-target="cloudVaultNewPw" aria-pressed="false" title="显示或隐藏新主密码" aria-label="显示或隐藏新主密码">
                             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
                           </button>
@@ -633,7 +613,7 @@
                       <div class="field">
                         <label class="fl" for="cloudVaultConfirmPw">确认新主密码</label>
                         <div class="input-group">
-                          <input id="cloudVaultConfirmPw" class="hud-input" type="password" autocomplete="new-password" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="再次输入新主密码">
+                          <input id="cloudVaultConfirmPw" class="hud-input" type="password" data-sensitive-input="true" autocomplete="new-password" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="再次输入新主密码">
                           <button type="button" class="icon-btn bordered lg cloudPwToggle" data-target="cloudVaultConfirmPw" aria-pressed="false" title="显示或隐藏确认新主密码" aria-label="显示或隐藏确认新主密码">
                             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
                           </button>

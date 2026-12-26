@@ -1,5 +1,6 @@
 import type { Token } from 'marked';
 import { addSvgPreview, svgImageUrl } from './chatSvg.ts';
+import { registerCodeBlockSource } from './contextMenu.ts';
 import { copyButton } from './copyButton.ts';
 import { hljs } from './highlight.ts';
 import { chatMarkdown, typeset } from './math.ts';
@@ -27,7 +28,8 @@ function codeBlock(source: string, hint: string, complete: boolean) {
   }
   pre.append(code);
   block.append(head, pre);
-  if (preview) addSvgPreview(head, pre, preview);
+  registerCodeBlockSource(block, source);
+  if (preview) addSvgPreview(head, pre, preview, source, block);
   if (complete) head.append(copyButton('复制代码', source, 'codeActBtn'));
   return block;
 }

@@ -712,7 +712,11 @@ pub(crate) async fn reset_edge_capsule(
 }
 
 #[tauri::command]
-pub(crate) async fn open_capsule_menu(app: AppHandle) -> Result<(), String> {
+pub(crate) async fn open_capsule_menu(
+    app: AppHandle,
+    from_keyboard: Option<bool>,
+) -> Result<(), String> {
+    let keyboard = from_keyboard.unwrap_or(false);
     let app_handle = app.clone();
     app.run_on_main_thread(move || {
         let Some(capsule) = app_handle.get_webview_window(CAPSULE_LABEL) else {
@@ -727,7 +731,7 @@ pub(crate) async fn open_capsule_menu(app: AppHandle) -> Result<(), String> {
             EdgeSide::Left => "移至右侧边缘",
         };
         let entries = [
-            (MENU_QUICK_CHAT, Some("快捷对话 (Alt+Space)")),
+            (MENU_QUICK_CHAT, Some("快捷对话\tAlt+Space")),
             (0, None),
             (MENU_TAB_CHAT, Some("对话")),
             (MENU_TAB_NEWS, Some("每日新闻")),
@@ -738,7 +742,20 @@ pub(crate) async fn open_capsule_menu(app: AppHandle) -> Result<(), String> {
             (MENU_FLIP_SIDE, Some(flip_label)),
             (MENU_HIDE_CAPSULE, Some("隐藏侧边胶囊")),
         ];
-        let chosen = win32::show_native_popup_menu(hwnd.0.cast(), &entries);
+        let owner: HWND = hwnd.0.cast();
+        let anchor = if keyboard {
+            win32::get_window_rect(owner).map(|(left, top, right, _bottom)| {
+                win32::capsule_keyboard_menu_anchor(
+                    left,
+                    top,
+                    right,
+                    current.side == EdgeSide::Right,
+                )
+            })
+        } else {
+            None
+        };
+        let chosen = win32::show_native_popup_menu(owner, &entries, anchor);
         match chosen {
             MENU_QUICK_CHAT => {
                 let _ = show_quick_chat_window(&app_handle);

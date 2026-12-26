@@ -56,7 +56,7 @@ export interface ParsedSemVer {
 export const PREVIEW_UPDATER_KEY = 'trove.updater.preview.v1';
 
 const REPO_OWNER = 'SongChengMing1';
-const REPO_NAME = 'jarvis-desktop';
+const REPO_NAME = 'TROVE';
 const ALLOWED_RELEASES_ROOT = `/${REPO_OWNER}/${REPO_NAME}/releases`;
 const ALLOWED_RELEASES_TAG_PREFIX = `${ALLOWED_RELEASES_ROOT}/tag/`;
 const MAX_RELEASE_URL_LEN = 512;
@@ -283,7 +283,7 @@ export function createMockReleaseInfo(): UpdateReleaseInfo {
     name: 'Trove v2.1.0-alpha.3',
     publishedAt: '2026-12-26T08:00:00Z',
     isPrerelease: true,
-    releaseUrl: 'https://github.com/SongChengMing1/jarvis-desktop/releases/tag/v2.1.0-alpha.3',
+    releaseUrl: 'https://github.com/SongChengMing1/TROVE/releases/tag/v2.1.0-alpha.3',
     notes: [
       '密码本修复网址粘贴重复拼接并升级剪贴板自动清理与自动锁定机制',
       '笔记本与对话渲染链路增强外链校验与矢量图安全过滤',

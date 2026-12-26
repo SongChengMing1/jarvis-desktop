@@ -3,168 +3,210 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Privacy Policy — JARVIS Desktop</title>
-  <meta name="description" content="Privacy Policy for JARVIS Desktop explaining Google OAuth scopes, data collection, usage, storage, security, retention, deletion, and Google API Services User Data Policy Limited Use compliance.">
-  <link rel="icon" type="image/png" href="./design/jarvis-oauth-logo-120x120.png">
+  <title>Privacy Policy — TROVE (案匣)</title>
+  <meta name="description" content="Privacy Policy for TROVE explaining optional Google OAuth scopes (drive.file and userinfo.email), local-first data storage, DPAPI and Argon2id/AES-256-GCM encryption, retention, deletion, and Google API Services User Data Policy Limited Use compliance.">
+  <link rel="icon" type="image/png" href="./assets/trove-oauth-logo-120x120.png">
   <style>
     :root {
-      --bg: #040e1a;
-      --surface: #08182a;
-      --line: rgba(95, 244, 255, 0.22);
-      --accent: #5ff4ff;
-      --text: #eafaff;
-      --muted: #a6c8d8;
+      --bg: #FAF6EF;
+      --surface: #FFFDF9;
+      --surface-alt: #F3EDE3;
+      --line: #E3D9CA;
+      --line-strong: #D4C6B2;
+      --ink: #241F1A;
+      --body: #473F37;
+      --muted: #655B50;
+      --accent: #B35E24;
+      --accent-hover: #964B19;
     }
     * { box-sizing: border-box; }
     body {
       margin: 0;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-      background: var(--bg);
-      color: var(--text);
+      background: linear-gradient(180deg, #FFFDF9 0%, var(--bg) 52%, #F3EDE3 100%);
+      color: var(--ink);
       line-height: 1.75;
     }
-    .wrap { max-width: 860px; margin: 0 auto; padding: 40px 24px 64px; }
+    .wrap { max-width: 880px; margin: 0 auto; padding: 40px 24px 68px; }
     .top { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 24px; }
-    .brand { display: inline-flex; align-items: center; gap: 12px; color: var(--text); text-decoration: none; font-weight: 600; font-size: 16px; }
-    .brand img { width: 36px; height: 36px; border-radius: 8px; border: 1px solid var(--line); }
-    .back { color: var(--accent); text-decoration: none; font-size: 14px; }
+    .brand { display: inline-flex; align-items: center; gap: 12px; color: var(--ink); text-decoration: none; font-weight: 700; font-size: 16px; letter-spacing: 0.03em; }
+    .brand img { width: 36px; height: 36px; border-radius: 9px; border: 1px solid var(--line-strong); }
+    .back { color: var(--accent); text-decoration: none; font-size: 14px; font-weight: 600; }
+    .back:hover { color: var(--accent-hover); text-decoration: underline; }
     .card {
-      padding: 30px 32px;
-      border: 1px solid var(--line);
+      padding: 32px 34px;
+      border: 1px solid var(--line-strong);
       border-radius: 16px;
       background: var(--surface);
+      box-shadow: 0 10px 28px rgba(36, 31, 26, 0.05);
     }
-    h1 { margin: 0 0 6px; font-size: 28px; }
+    h1 { margin: 0 0 8px; font-size: 28px; color: var(--ink); }
     .meta { margin: 0 0 24px; color: var(--muted); font-size: 13.5px; }
-    h2 { margin: 28px 0 10px; font-size: 18px; color: var(--accent); }
-    p, li { color: var(--muted); font-size: 14.5px; }
+    h2 { margin: 28px 0 10px; font-size: 18px; color: var(--ink); padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+    h3 { margin: 18px 0 8px; font-size: 15.5px; color: var(--ink); }
+    p, li { color: var(--body); font-size: 14.5px; }
     ul { padding-left: 20px; }
+    li { margin-bottom: 6px; }
+    .table-wrap {
+      width: 100%;
+      overflow-x: auto;
+      margin: 14px 0;
+    }
     table {
       width: 100%;
       border-collapse: collapse;
-      margin: 12px 0;
       font-size: 13.5px;
     }
     th, td {
       text-align: left;
       padding: 10px 12px;
-      border: 1px solid var(--line);
-      color: var(--muted);
+      border: 1px solid var(--line-strong);
+      color: var(--body);
       vertical-align: top;
     }
-    th { color: var(--text); background: rgba(95, 244, 255, 0.08); }
+    th { color: var(--ink); background: var(--surface-alt); font-weight: 600; }
     code {
       padding: 2px 6px;
       border-radius: 6px;
-      background: rgba(95, 244, 255, 0.1);
-      color: var(--text);
+      background: var(--surface-alt);
+      color: var(--ink);
       font-size: 12.5px;
       word-break: break-all;
     }
     a { color: var(--accent); }
+    a:hover { color: var(--accent-hover); }
+    a:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+    footer {
+      margin-top: 28px;
+      padding-top: 16px;
+      border-top: 1px solid var(--line);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    footer a { text-decoration: none; }
+    footer a:hover { text-decoration: underline; }
+    @media (max-width: 640px) {
+      .card { padding: 22px; }
+      .top { flex-direction: column; align-items: flex-start; }
+    }
   </style>
 </head>
 <body>
   <main class="wrap">
     <div class="top">
       <a class="brand" href="./">
-        <img src="./design/jarvis-oauth-logo-120x120.png" alt="JARVIS Desktop Logo">
-        <span>JARVIS Desktop</span>
+        <img src="./assets/trove-oauth-logo-120x120.png" alt="TROVE Logo" width="36" height="36">
+        <span>TROVE · 案匣</span>
       </a>
       <a class="back" href="./">← Back to Homepage / 返回首页</a>
     </div>
 
     <article class="card">
-      <h1>Privacy Policy for JARVIS Desktop / 隐私权政策</h1>
+      <h1>Privacy Policy for TROVE / 隐私权政策</h1>
       <p class="meta">
-        Application Name: <strong>JARVIS Desktop</strong> ·
-        Effective Date: <strong>2026-12-22</strong> ·
-        Homepage: <a href="https://songchengming1.github.io/jarvis-desktop/">https://songchengming1.github.io/jarvis-desktop/</a>
+        Application Name: <strong>TROVE</strong> (案匣) ·
+        Effective Date: <strong>2026-12-26</strong> ·
+        Homepage: <a href="./">TROVE Homepage</a> ·
+        Terms: <a href="./terms.html">Terms of Service</a>
       </p>
 
       <h2>1. Introduction &amp; Scope / 引言与适用范围</h2>
-      <p>This Privacy Policy explains how <strong>JARVIS Desktop</strong> ("the Application", maintained by SongChengMing1) accesses, uses, stores, protects, retains, and deletes user data, including data obtained through Google APIs. This policy is publicly accessible without signing in and applies to all versions of the JARVIS Desktop Windows application.</p>
-      <p>JARVIS Desktop is a local-first desktop application. The developer does <strong>not</strong> operate any backend server, telemetry server, analytics platform, or cloud database. All personal data remains on your Windows computer and, if you explicitly enable Cloud Vault, inside your own personal Google Drive account.</p>
+      <p>This Privacy Policy explains how <strong>TROVE</strong> ("the Application", maintained by SongChengMing1) accesses, uses, stores, protects, retains, and deletes user data, including data obtained through Google APIs. This policy is publicly accessible without signing in and applies to all versions of the TROVE Windows desktop application.</p>
+      <p>TROVE is a local-first desktop application. The developer does <strong>not</strong> operate any backend server, telemetry service, analytics platform, or cloud database. All personal data stays on your Windows computer and, if you explicitly enable Cloud Vault, inside your own personal Google Drive account.</p>
 
       <h2>2. Data We Access and Collect / 访问与收集的数据</h2>
       <h3>2.1 Google User Data (Optional — Only When You Connect Google Drive)</h3>
-      <p>Google account sign-in is completely optional. If you choose to click "Connect Google Drive" inside the Cloud Vault module, JARVIS Desktop requests only the following Google OAuth 2.0 scopes:</p>
+      <p>Google account sign-in is completely optional. If you choose to click "Connect Google Drive" inside TROVE's Cloud Vault settings, TROVE requests only the following two non-sensitive Google OAuth 2.0 scopes:</p>
+      <div class="table-wrap">
       <table>
         <thead>
           <tr>
             <th>Google OAuth Scope</th>
             <th>Data Accessed</th>
-            <th>Exact Purpose in JARVIS Desktop</th>
+            <th>Exact Purpose in TROVE</th>
           </tr>
         </thead>
         <tbody>
           <tr>
             <td><code>https://www.googleapis.com/auth/drive.file</code></td>
-            <td>Metadata and file contents strictly for files and folders created or opened by JARVIS Desktop inside your dedicated <code>JARVIS_CloudVault</code> folder (<code>Files</code>, <code>Notes</code>, and encrypted <code>Vault</code>).</td>
-            <td>Upload, list, rename, download, and trash your Cloud Vault files; synchronize your local Markdown notes; and back up/restore your client-side encrypted Password Vault file (<code>vault.jcv</code>). JARVIS Desktop cannot view, list, or access any other files in your Google Drive.</td>
+            <td>Metadata and file contents strictly for files and folders created or opened by TROVE inside your dedicated <code>JARVIS_CloudVault</code> workspace folder (retained under this backward-compatible folder name; subfolders: <code>Files</code>, <code>Notes</code>, and encrypted <code>Vault</code>).</td>
+            <td>List and open app-created files inside <code>Files</code>; synchronize your local Markdown notes inside <code>Notes</code>; and back up/restore your client-side end-to-end encrypted Password Vault file (<code>Vault/vault.jcv</code>). TROVE cannot view, list, modify, or access any other files in your Google Drive.</td>
           </tr>
           <tr>
             <td><code>https://www.googleapis.com/auth/userinfo.email</code></td>
-            <td>Your Google account email address (and basic account display name if returned by the OAuth userinfo endpoint).</td>
-            <td>Displayed solely inside the Cloud Vault UI header and connection status panel so you can confirm which Google account is currently connected.</td>
+            <td>Your Google account email address (and basic display name if returned by the OAuth userinfo endpoint).</td>
+            <td>Displayed solely inside TROVE's Cloud Vault connection status panel so you can confirm which Google account is currently connected.</td>
           </tr>
         </tbody>
       </table>
+      </div>
 
       <h3>2.2 Local Application Data (Stored Only on Your Device)</h3>
       <ul>
-        <li><strong>Preferences &amp; Workspace Config</strong>: Theme selection, HUD performance mode, display scale, RSS feeds, and VS Code project shortcuts stored locally in <code>%APPDATA%\com.scm.jarvis-desktop\hud.json</code>.</li>
-        <li><strong>Offline Note Cache</strong>: Local copies of your Cloud Vault Markdown notes stored in your local app data directory so you can read and edit notes offline before syncing.</li>
-        <li><strong>Local Diagnostic Logs</strong>: Rotating local log files (<code>%LOCALAPPDATA%\com.scm.jarvis-desktop\logs\hud.log</code>, max 512 KB × 2) containing only app lifecycle and error diagnostics. Tokens, API keys, secrets, and passwords are automatically redacted before writing. Logs are never automatically uploaded anywhere.</li>
+        <li><strong>Preferences &amp; Workspace Settings</strong>: Theme, font size, Quick Chat hotkey, side capsule position, RSS feeds, and trending preferences stored locally in <code>%APPDATA%\com.scm.jarvis-desktop\hud.json</code> (retained under this backward-compatible path so existing users upgrade without data loss).</li>
+        <li><strong>Local AI Chat History &amp; Offline Notes Cache</strong>: Stored locally on your Windows device (WebView2 IndexedDB and local app data directory) for offline access.</li>
+        <li><strong>Local Diagnostic Logs</strong>: Rotating local log files (<code>%LOCALAPPDATA%\com.scm.jarvis-desktop\logs\hud.log</code>, max 512 KB × 2) containing only app lifecycle and error diagnostics. Tokens, API keys, secrets, and passwords are automatically redacted before writing, and logs are never automatically uploaded anywhere.</li>
       </ul>
 
       <h2>3. How We Use Your Data / 数据使用方式</h2>
       <ul>
-        <li>To provide user-initiated Cloud Vault file management, Markdown notebook synchronization, and encrypted password vault backup directly between your Windows computer and your own Google Drive account.</li>
+        <li>To provide user-initiated Cloud Vault workspace browsing, Markdown notebook synchronization, and encrypted password vault backup directly between your Windows computer and your own Google Drive account.</li>
         <li>To display your connected Google email address inside the application interface.</li>
-        <li>To maintain your local HUD preferences, offline caches, and application stability.</li>
+        <li>To maintain your local workbench preferences, offline caches, and application stability.</li>
       </ul>
-      <p><strong>Prohibited Uses:</strong> JARVIS Desktop never uses Google user data for advertising, marketing, behavioral profiling, data brokering, creditworthiness evaluation, AI/ML model training, or AI image generation (including any form of AI-generated non-consensual intimate imagery / AI NCII).</p>
+      <p><strong>Prohibited Uses:</strong> TROVE never uses Google user data for advertising, marketing, behavioral profiling, data brokering, creditworthiness evaluation, AI/ML model training, or AI image generation (including any form of AI-generated non-consensual intimate imagery / AI NCII).</p>
 
       <h2>4. Data Sharing, Transfer, and Disclosure / 数据共享与披露</h2>
       <p><strong>We do not sell, rent, share, or disclose your Google user data or personal data to any third parties.</strong></p>
       <ul>
-        <li>All Google OAuth 2.0 and Google Drive requests travel directly from your Windows PC over HTTPS/TLS to Google's official endpoints (<code>oauth2.googleapis.com</code> and <code>www.googleapis.com</code>).</li>
-        <li>If you separately configure a third-party AI model API key (such as OpenAI or DeepSeek) for text chat, only the text prompts you explicitly submit are sent to that provider. Google Drive OAuth tokens, Google account info, and Password Vault contents are <strong>never</strong> transmitted to any AI provider.</li>
+        <li>All Google OAuth 2.0 and Google Drive API requests travel directly from your Windows PC over HTTPS/TLS to Google's official endpoints (<code>oauth2.googleapis.com</code> and <code>www.googleapis.com</code>).</li>
+        <li>If you separately configure a third-party AI model API key (such as OpenAI or DeepSeek) for text chat or optional headline/note assistance, only the text you explicitly submit is sent to that provider. Google Drive OAuth tokens, Google account info, and Password Vault secrets are <strong>never</strong> transmitted to any AI provider.</li>
       </ul>
 
       <h2>5. Google API Services User Data Policy (Limited Use Compliance)</h2>
-      <p>JARVIS Desktop's use and transfer to any other app of information received from Google APIs will adhere to the <a href="https://developers.google.com/terms/api-services-user-data-policy" rel="noopener">Google API Services User Data Policy</a>, including the <strong>Limited Use requirements</strong>. Specifically, JARVIS Desktop does not use Google Workspace APIs to develop, improve, or train generalized AI and/or ML models.</p>
+      <p>TROVE's use and transfer to any other app of information received from Google APIs will adhere to the <a href="https://developers.google.com/terms/api-services-user-data-policy" rel="noopener">Google API Services User Data Policy</a>, including the <strong>Limited Use requirements</strong>. Specifically, TROVE does not use Google Workspace APIs to develop, improve, or train generalized AI and/or ML models.</p>
 
       <h2>6. Data Storage &amp; Security Measures / 数据存储与安全保护</h2>
       <ul>
-        <li><strong>OAuth 2.0 PKCE</strong>: Authorization uses the OAuth 2.0 Authorization Code flow with PKCE (S256) and a random localhost loopback port.</li>
-        <li><strong>Local Credential Encryption</strong>: OAuth access tokens, refresh tokens, and user-supplied API keys are encrypted locally on Windows using <strong>Windows DPAPI</strong> (bound to your Windows user profile).</li>
-        <li><strong>End-to-End Encrypted Password Vault</strong>: Vault entries are encrypted locally using <strong>Argon2id</strong> key derivation and <strong>AES-256-GCM</strong> authenticated encryption with your master password before leaving your device. Ciphertext stored in your Google Drive cannot be decrypted by Google or the developer.</li>
-        <li><strong>Transport Security</strong>: All network communications with Google APIs require HTTPS/TLS.</li>
+        <li><strong>OAuth 2.0 PKCE</strong>: Authorization uses the OAuth 2.0 Authorization Code Flow with PKCE (S256) and a random localhost loopback port (<code>http://127.0.0.1:&lt;port&gt;/oauth/callback</code>).</li>
+        <li><strong>Local Credential Encryption</strong>: OAuth access tokens, refresh tokens, and user-supplied AI API keys are encrypted locally on Windows using <strong>Windows DPAPI</strong> (bound to your Windows user profile).</li>
+        <li><strong>End-to-End Encrypted Password Vault</strong>: Vault entries are encrypted locally using <strong>Argon2id</strong> key derivation and <strong>AES-256-GCM</strong> authenticated encryption with your master password before leaving your device. Ciphertext stored in <code>JARVIS_CloudVault/Vault/vault.jcv</code> cannot be decrypted by Google or the developer.</li>
+        <li><strong>Transport Security</strong>: All network communications with Google APIs require HTTPS/TLS with strict host allowlists and no open redirects.</li>
       </ul>
 
       <h2>7. Data Retention &amp; Deletion / 数据留存与删除</h2>
       <ul>
-        <li><strong>Local OAuth Tokens</strong>: Retained locally only while you remain signed in. Clicking <strong>"Disconnect"</strong> inside JARVIS Desktop → Cloud Vault immediately deletes the locally stored OAuth tokens and account metadata from your computer.</li>
-        <li><strong>Revoking Google Access</strong>: You may revoke JARVIS Desktop's access at any time via <a href="https://myaccount.google.com/permissions" rel="noopener">https://myaccount.google.com/permissions</a>.</li>
-        <li><strong>Cloud Files</strong>: Files in your <code>JARVIS_CloudVault</code> folder reside in your own Google Drive and remain under your complete control; you may delete individual files or the entire folder at any time via JARVIS Desktop or directly at <a href="https://drive.google.com" rel="noopener">drive.google.com</a>.</li>
-        <li><strong>Complete Local Removal</strong>: Uninstalling JARVIS Desktop and deleting <code>%APPDATA%\com.scm.jarvis-desktop</code> and <code>%LOCALAPPDATA%\com.scm.jarvis-desktop</code> removes all local configuration, cached notes, encrypted tokens, and logs.</li>
+        <li><strong>Local OAuth Tokens</strong>: Retained locally only while you remain signed in. Clicking <strong>"Disconnect"</strong> inside TROVE → Settings → Cloud Connection immediately deletes the locally stored OAuth tokens and account metadata from your device.</li>
+        <li><strong>Revoking Google Access</strong>: You may revoke TROVE's access at any time via <a href="https://myaccount.google.com/permissions" rel="noopener">https://myaccount.google.com/permissions</a>.</li>
+        <li><strong>Cloud Files</strong>: Files in your <code>JARVIS_CloudVault</code> workspace folder reside in your own Google Drive and remain under your complete control; you may delete individual files or the entire folder at any time via <a href="https://drive.google.com" rel="noopener">drive.google.com</a>.</li>
+        <li><strong>Complete Local Removal</strong>: Uninstalling TROVE and deleting <code>%APPDATA%\com.scm.jarvis-desktop</code> and <code>%LOCALAPPDATA%\com.scm.jarvis-desktop</code> removes all local configuration, cached notes, encrypted tokens, and logs.</li>
       </ul>
 
       <h2>8. Children's Privacy / 儿童隐私</h2>
-      <p>JARVIS Desktop is a general-purpose desktop developer productivity tool and is not directed to children under the age of 13. We do not knowingly collect personal information from children.</p>
+      <p>TROVE is a general-purpose desktop personal productivity workbench and is not directed to children under the age of 13. We do not knowingly collect personal information from children.</p>
 
       <h2>9. Changes to This Privacy Policy / 隐私权政策更新</h2>
       <p>We may update this Privacy Policy from time to time to reflect feature updates or regulatory requirements. The updated version will always be published at this URL with a revised Effective Date.</p>
 
       <h2>10. Contact Information / 联系方式</h2>
-      <p>If you have any questions, privacy requests, or security concerns regarding JARVIS Desktop, please contact the maintainer:</p>
+      <p>If you have any questions, privacy requests, or security concerns regarding TROVE, please contact the maintainer:</p>
       <ul>
         <li><strong>Maintainer</strong>: SongChengMing1</li>
-        <li><strong>Project Repository</strong>: <a href="https://github.com/SongChengMing1/jarvis-desktop" rel="noopener">https://github.com/SongChengMing1/jarvis-desktop</a></li>
-        <li><strong>Support &amp; Privacy Inquiries</strong>: <a href="https://github.com/SongChengMing1/jarvis-desktop/issues" rel="noopener">https://github.com/SongChengMing1/jarvis-desktop/issues</a></li>
+        <li><strong>Project Repository</strong>: <a href="https://github.com/SongChengMing1/TROVE" rel="noopener">https://github.com/SongChengMing1/TROVE</a></li>
+        <li><strong>Support &amp; Privacy Inquiries</strong>: <a href="https://github.com/SongChengMing1/TROVE/issues" rel="noopener">https://github.com/SongChengMing1/TROVE/issues</a></li>
       </ul>
+
+      <footer>
+        <span>© 2026 TROVE (案匣)</span>
+        <span><a href="./">Homepage</a> · <a href="./terms.html">Terms of Service</a></span>
+      </footer>
     </article>
   </main>
 </body>

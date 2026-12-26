@@ -1,6 +1,13 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { Settings } from './chat.ts';
 import {
+  buildEditableMenuItems,
+  copyTextWithToast,
+  getCodeBlockSource,
+  registerContextMenuProvider,
+  type ContextMenuEntry,
+} from './contextMenu.ts';
+import {
   AI_MODEL_PREF_KEY,
   buildLineDiff,
   detectSensitivePatterns,
@@ -365,6 +372,20 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
   let suppressNextTreeClick = false;
   let cancelPointerDrag: (() => void) | null = null;
   let cancelPaneResize: (() => void) | null = null;
+  const treeRowMeta = new WeakMap<
+    HTMLElement,
+    {
+      node: CloudNoteNode;
+      openRename: () => void;
+      openMove?: () => void;
+      armTrash: () => void;
+      delBtn: HTMLButtonElement;
+    }
+  >();
+  const linkCardMeta = new WeakMap<
+    HTMLElement,
+    { title: string; noteId: string | null; heading: string }
+  >();
 
   const canDropIntoFolder = (sourceId: string, targetFolderId: string | null): boolean => {
     const source = nodes.find(n => n.id === sourceId);
@@ -1456,6 +1477,103 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
     docProps.append(addTagBtn);
   };
 
+  const closeTabById = (id: string) => {
+    if (activeNote?.id === id) {
+      void flushPendingAutosave();
+    }
+    openTabs = openTabs.filter(t => t !== id);
+    if (previewTabId === id) previewTabId = null;
+    if (activeNote?.id === id) {
+      const fallbackId = openTabs[openTabs.length - 1];
+      const fallbackNode = fallbackId ? nodes.find(n => n.id === fallbackId) : null;
+      if (fallbackNode) {
+        void openNote(fallbackNode, false, '', 'preview');
+      } else {
+        activeNote = null;
+        activeConflictRemote = null;
+        pendingSensitiveAi = null;
+        renderAll();
+      }
+    } else {
+      persistUi();
+      renderTabs();
+    }
+  };
+
+  const closeOtherTabs = (keepId: string) => {
+    if (activeNote && activeNote.id !== keepId) {
+      void flushPendingAutosave();
+    }
+    openTabs = openTabs.filter(t => t === keepId);
+    if (previewTabId && previewTabId !== keepId) previewTabId = null;
+    if (activeNote?.id !== keepId) {
+      const keepNode = nodes.find(n => n.id === keepId);
+      if (keepNode) void openNote(keepNode, false, '', 'preview');
+      else {
+        activeNote = null;
+        activeConflictRemote = null;
+        pendingSensitiveAi = null;
+        renderAll();
+      }
+    } else {
+      persistUi();
+      renderTabs();
+    }
+  };
+
+  const closeTabsToRight = (id: string) => {
+    const idx = openTabs.indexOf(id);
+    if (idx < 0 || idx >= openTabs.length - 1) return;
+    const closing = new Set(openTabs.slice(idx + 1));
+    if (activeNote && closing.has(activeNote.id)) {
+      void flushPendingAutosave();
+    }
+    openTabs = openTabs.slice(0, idx + 1);
+    if (previewTabId && closing.has(previewTabId)) previewTabId = null;
+    if (activeNote && closing.has(activeNote.id)) {
+      const targetNode = nodes.find(n => n.id === id);
+      if (targetNode) void openNote(targetNode, false, '', 'preview');
+      else renderAll();
+    } else {
+      persistUi();
+      renderTabs();
+    }
+  };
+
+  const closeAllTabs = () => {
+    if (activeNote) void flushPendingAutosave();
+    openTabs = [];
+    previewTabId = null;
+    activeNote = null;
+    activeConflictRemote = null;
+    pendingSensitiveAi = null;
+    persistUi();
+    renderAll();
+  };
+
+  const revealNodeInTree = (id: string) => {
+    const node = nodes.find(n => n.id === id);
+    if (!node) return;
+    railCollapsed = false;
+    railMode = 'tree';
+    activeTagFilter = null;
+    let curParent = node.parentId;
+    let guard = 0;
+    while (curParent && guard < 32) {
+      collapsedDirs.delete(curParent);
+      curParent = nodes.find(n => n.id === curParent)?.parentId ?? null;
+      guard++;
+    }
+    setSelectedNode(id);
+    persistUi();
+    renderRail();
+    const row = Array.from(railBody.querySelectorAll<HTMLElement>('.cnTreeRow[data-node-id]'))
+      .find(el => el.dataset.nodeId === id);
+    if (row && typeof row.scrollIntoView === 'function') {
+      row.scrollIntoView({ block: 'nearest' });
+    }
+  };
+
   const renderTabs = () => {
     tabsBar.innerHTML = '';
     const existingIds = new Set(nodes.filter(n => !n.isFolder).map(n => n.id));
@@ -1471,6 +1589,7 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
       const titleText = noteTitleFromName(node.name);
       const tab = document.createElement('div');
       tab.className = `cnTab${isActive ? ' active' : ''}${isPreview ? ' preview' : ''}`;
+      tab.dataset.noteId = id;
       tab.setAttribute('role', 'tab');
       tab.setAttribute('aria-selected', String(isActive));
       tab.tabIndex = 0;
@@ -1511,26 +1630,7 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
       close.setAttribute('aria-label', `关闭标签 ${titleText}`);
       close.addEventListener('click', e => {
         e.stopPropagation();
-        if (activeNote?.id === id) {
-          void flushPendingAutosave();
-        }
-        openTabs = openTabs.filter(t => t !== id);
-        if (previewTabId === id) previewTabId = null;
-        if (activeNote?.id === id) {
-          const fallbackId = openTabs[openTabs.length - 1];
-          const fallbackNode = fallbackId ? nodes.find(n => n.id === fallbackId) : null;
-          if (fallbackNode) {
-            void openNote(fallbackNode, false, '', 'preview');
-          } else {
-            activeNote = null;
-            activeConflictRemote = null;
-            pendingSensitiveAi = null;
-            renderAll();
-          }
-        } else {
-          persistUi();
-          renderTabs();
-        }
+        closeTabById(id);
       });
       tab.append(close);
       tabsBar.append(tab);
@@ -1778,17 +1878,21 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
             isRowBusy && busyNodeAction === 'rename'
               ? SPINNER_SVG
               : `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>`;
-          renameBtn.addEventListener('click', e => {
-            e.stopPropagation();
+          const openRename = () => {
             promptInline(
               '输入新名称',
               node.isFolder ? node.name : noteTitleFromName(node.name),
               '重命名',
               val => void handleRenameNode(node, val),
             );
+          };
+          renameBtn.addEventListener('click', e => {
+            e.stopPropagation();
+            openRename();
           });
           acts.append(renameBtn);
 
+          let openMove: (() => void) | undefined;
           if (!node.isFolder) {
             const moveBtn = document.createElement('button');
             moveBtn.type = 'button';
@@ -1800,8 +1904,7 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
               isRowBusy && busyNodeAction === 'move'
                 ? SPINNER_SVG
                 : `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>`;
-            moveBtn.addEventListener('click', e => {
-              e.stopPropagation();
+            openMove = () => {
               const sel = document.createElement('select');
               sel.className = 'cnSelect';
               sel.setAttribute('aria-label', '选择目标目录');
@@ -1817,6 +1920,10 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
                 sel.append(opt);
               }
               promptInline('', '', '移动', () => void handleMoveNode(node, sel.value || null), sel);
+            };
+            moveBtn.addEventListener('click', e => {
+              e.stopPropagation();
+              openMove?.();
             });
             acts.append(moveBtn);
           }
@@ -1843,6 +1950,18 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
             delBtn.setAttribute('aria-label', '移入回收站');
             delBtn.innerHTML = isRowBusy && busyNodeAction === 'trash' ? SPINNER_SVG : trashSvg;
           };
+          const armTrash = () => {
+            if (busyNodeId) return;
+            trashArmed = true;
+            delBtn.classList.add('is-armed');
+            delBtn.textContent = '确认';
+            const armedTitle = node.isFolder
+              ? '再次点击确认移入回收站（含子目录与笔记）'
+              : '再次点击确认移入回收站';
+            delBtn.title = armedTitle;
+            delBtn.setAttribute('aria-label', armedTitle);
+            trashArmTimer = window.setTimeout(disarmTrash, 3500);
+          };
           delBtn.addEventListener('blur', () => {
             if (trashArmed) disarmTrash();
           });
@@ -1850,15 +1969,7 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
             e.stopPropagation();
             if (busyNodeId) return;
             if (!trashArmed) {
-              trashArmed = true;
-              delBtn.classList.add('is-armed');
-              delBtn.textContent = '确认';
-              const armedTitle = node.isFolder
-                ? '再次点击确认移入回收站（含子目录与笔记）'
-                : '再次点击确认移入回收站';
-              delBtn.title = armedTitle;
-              delBtn.setAttribute('aria-label', armedTitle);
-              trashArmTimer = window.setTimeout(disarmTrash, 3500);
+              armTrash();
               return;
             }
             disarmTrash();
@@ -1866,6 +1977,7 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
           });
           acts.append(delBtn);
 
+          treeRowMeta.set(row, { node, openRename, openMove, armTrash, delBtn });
           row.append(main, acts);
           host.append(row);
 
@@ -2138,6 +2250,7 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
             const target = nodes.find(n => n.id === hit.fromId);
             if (target) void openNote(target, true, '', 'pin');
           });
+          linkCardMeta.set(card, { title: hit.fromTitle, noteId: hit.fromId, heading: '' });
           drawerBody.append(card);
         }
       }
@@ -2176,6 +2289,7 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
               void handleCreateNote(lk.target);
             }
           });
+          linkCardMeta.set(card, { title: lk.target, noteId: targetId ?? null, heading: lk.heading });
           drawerBody.append(card);
         }
       }
@@ -4334,6 +4448,754 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
     window.addEventListener('keydown', onWindowKeyDown);
   }
 
+  const toastNotes = (msg: string) => onToast?.(msg, '笔记本');
+
+  const unregisterPreviewEntities = registerContextMenuProvider({
+    id: 'cloud-notes-preview-entities',
+    priority: 80,
+    match(ctx) {
+      if (typeof ctx.target.closest !== 'function') return false;
+      if (!container.contains(ctx.target)) return false;
+      const inPreview = Boolean(ctx.target.closest('.cnPreview'));
+      if (!inPreview) return false;
+      return Boolean(ctx.target.closest('a.cnExtLink[data-ext-url], a.cnWikilink[data-wiki], .codeBlock, .cnInlineTag[data-tag]'));
+    },
+    build(ctx) {
+      const extLink = ctx.target.closest<HTMLAnchorElement>('a.cnExtLink[data-ext-url]');
+      if (extLink) {
+        const url = extLink.dataset.extUrl || extLink.href || '';
+        const text = extLink.textContent?.trim() || url;
+        return [
+          {
+            id: 'cn-ext-open',
+            label: '在浏览器打开链接',
+            icon: 'external-link',
+            disabled: !url,
+            onSelect: () => void openSafeExternalUrl(url, nativeWindows).catch(() => toastNotes('无法打开链接')),
+          },
+          {
+            id: 'cn-ext-copy-url',
+            label: '复制链接地址',
+            icon: 'link',
+            disabled: !url,
+            onSelect: () => void copyTextWithToast(url, toastNotes, '已复制链接地址'),
+          },
+          {
+            id: 'cn-ext-copy-text',
+            label: '复制链接文字',
+            icon: 'copy',
+            disabled: !text,
+            onSelect: () => void copyTextWithToast(text, toastNotes, '已复制链接文字'),
+          },
+        ];
+      }
+
+      const wikiLink = ctx.target.closest<HTMLAnchorElement>('a.cnWikilink[data-wiki]');
+      if (wikiLink) {
+        const targetTitle = wikiLink.dataset.wiki ?? '';
+        const heading = wikiLink.dataset.heading ?? '';
+        const targetId = vaultIndex.titleMap.get(targetTitle.toLowerCase()) ?? null;
+        const targetNode = targetId ? nodes.find(n => n.id === targetId) ?? null : null;
+        const rawWiki = heading ? `[[${targetTitle}#${heading}]]` : `[[${targetTitle}]]`;
+        const items: ContextMenuEntry[] = [
+          {
+            id: 'cn-wiki-open',
+            label: targetNode ? '打开关联笔记' : '创建并打开关联笔记',
+            icon: targetNode ? 'file-text' : 'plus',
+            onSelect: () => {
+              if (targetNode) void openNote(targetNode, true, heading, 'preview');
+              else void handleCreateNote(targetTitle);
+            },
+          },
+        ];
+        if (targetNode) {
+          items.push({
+            id: 'cn-wiki-pin',
+            label: '在固定标签页打开',
+            icon: 'pin',
+            onSelect: () => void openNote(targetNode, true, heading, 'pin'),
+          });
+        }
+        items.push({
+          id: 'cn-wiki-copy',
+          label: `复制 ${rawWiki}`,
+          icon: 'link',
+          onSelect: () => void copyTextWithToast(rawWiki, toastNotes, '已复制双链语法'),
+        });
+        return items;
+      }
+
+      const codeBlock = ctx.target.closest<HTMLElement>('.codeBlock');
+      if (codeBlock) {
+        const source = getCodeBlockSource(codeBlock) ?? codeBlock.querySelector('code')?.textContent ?? '';
+        const items: ContextMenuEntry[] = [];
+        if (ctx.selectionText) {
+          items.push({
+            id: 'cn-code-copy-sel',
+            label: '复制选中代码',
+            icon: 'copy',
+            shortcut: 'Ctrl+C',
+            onSelect: () => void copyTextWithToast(ctx.selectionText, toastNotes, '已复制选中代码'),
+          });
+        }
+        items.push({
+          id: 'cn-code-copy-all',
+          label: '复制全部代码',
+          icon: 'code',
+          disabled: !source,
+          onSelect: () => void copyTextWithToast(source, toastNotes, '已复制代码'),
+        });
+        return items;
+      }
+
+      const tagEl = ctx.target.closest<HTMLElement>('.cnInlineTag[data-tag]');
+      if (tagEl) {
+        const tag = tagEl.dataset.tag ?? '';
+        if (!tag) return null;
+        return [
+          {
+            id: 'cn-tag-filter',
+            label: `按 #${tag} 筛选笔记`,
+            icon: 'search',
+            onSelect: () => {
+              railCollapsed = false;
+              railMode = 'tags';
+              activeTagFilter = tag;
+              persistUi();
+              renderRail();
+              void hydrateNativeCacheIndex();
+            },
+          },
+          {
+            id: 'cn-tag-copy',
+            label: `复制 #${tag}`,
+            icon: 'copy',
+            onSelect: () => void copyTextWithToast(`#${tag}`, toastNotes, '已复制标签'),
+          },
+        ];
+      }
+      return null;
+    },
+  });
+
+  const unregisterNotesElements = registerContextMenuProvider({
+    id: 'cloud-notes-elements',
+    priority: 60,
+    match(ctx) {
+      if (typeof ctx.target.closest !== 'function') return false;
+      if (!container.contains(ctx.target)) return false;
+      return Boolean(
+        ctx.target.closest('.cnTreeRow, .cnTab, .cnTextarea, .cnPreview, .cnOutlineItem, .cnLinkCard, .cnAiCompose textarea, .cnAiProposal'),
+      );
+    },
+    build(ctx) {
+      // G1: Tree row (folder or note)
+      const treeRow = ctx.target.closest<HTMLElement>('.cnTreeRow');
+      if (treeRow) {
+        const meta = treeRowMeta.get(treeRow);
+        if (!meta) return null;
+        const { node } = meta;
+        if (node.isFolder) {
+          const isCollapsed = collapsedDirs.has(node.id);
+          return [
+            {
+              id: 'cn-dir-toggle',
+              label: isCollapsed ? '展开文件夹' : '折叠文件夹',
+              icon: 'folder-open',
+              onSelect: () => {
+                if (collapsedDirs.has(node.id)) collapsedDirs.delete(node.id);
+                else collapsedDirs.add(node.id);
+                setSelectedNode(node.id);
+                persistUi();
+                renderRail();
+              },
+            },
+            {
+              id: 'cn-dir-new-note',
+              label: '在此目录新建笔记',
+              icon: 'plus',
+              preventFocusRestore: true,
+              onSelect: () => {
+                setSelectedNode(node.id);
+                promptInline('输入笔记标题', '', '新建', name => void handleCreateNote(name));
+              },
+            },
+            {
+              id: 'cn-dir-new-dir',
+              label: '在此目录新建子目录',
+              icon: 'folder-plus',
+              preventFocusRestore: true,
+              onSelect: () => {
+                setSelectedNode(node.id);
+                promptInline('输入目录名称', '', '新建', name => void handleCreateFolder(name));
+              },
+            },
+            { type: 'separator' },
+            {
+              id: 'cn-dir-rename',
+              label: '重命名',
+              icon: 'edit',
+              disabled: Boolean(busyNodeId),
+              preventFocusRestore: true,
+              onSelect: () => meta.openRename(),
+            },
+            {
+              id: 'cn-dir-copy-name',
+              label: '复制目录名称',
+              icon: 'copy',
+              onSelect: () => void copyTextWithToast(node.name, toastNotes, '已复制目录名称'),
+            },
+            { type: 'separator' },
+            {
+              id: 'cn-dir-trash',
+              label: '移入回收站',
+              icon: 'trash',
+              danger: true,
+              disabled: Boolean(busyNodeId),
+              preventFocusRestore: true,
+              onSelect: () => {
+                meta.armTrash();
+                meta.delBtn.focus();
+              },
+            },
+          ];
+        }
+
+        const title = noteTitleFromName(node.name);
+        return [
+          {
+            id: 'cn-note-open',
+            label: '打开笔记',
+            icon: 'file-text',
+            onSelect: () => {
+              setSelectedNode(node.id);
+              void openNote(node, true, '', 'preview');
+            },
+          },
+          {
+            id: 'cn-note-pin',
+            label: '固定标签页打开',
+            icon: 'pin',
+            onSelect: () => {
+              setSelectedNode(node.id);
+              void openNote(node, true, '', 'pin');
+            },
+          },
+          { type: 'separator' },
+          {
+            id: 'cn-note-rename',
+            label: '重命名',
+            icon: 'edit',
+            disabled: Boolean(busyNodeId),
+            preventFocusRestore: true,
+            onSelect: () => meta.openRename(),
+          },
+          {
+            id: 'cn-note-move',
+            label: '移动到目录…',
+            icon: 'move',
+            disabled: Boolean(busyNodeId),
+            preventFocusRestore: true,
+            onSelect: () => meta.openMove?.(),
+          },
+          {
+            id: 'cn-note-copy-title',
+            label: '复制笔记标题',
+            icon: 'copy',
+            onSelect: () => void copyTextWithToast(title, toastNotes, '已复制笔记标题'),
+          },
+          {
+            id: 'cn-note-copy-wiki',
+            label: `复制双链 [[${title}]]`,
+            icon: 'link',
+            onSelect: () => void copyTextWithToast(`[[${title}]]`, toastNotes, '已复制双链语法'),
+          },
+          { type: 'separator' },
+          {
+            id: 'cn-note-trash',
+            label: '移入回收站',
+            icon: 'trash',
+            danger: true,
+            disabled: Boolean(busyNodeId),
+            preventFocusRestore: true,
+            onSelect: () => {
+              meta.armTrash();
+              meta.delBtn.focus();
+            },
+          },
+        ];
+      }
+
+      // G2: Single tab
+      const tabEl = ctx.target.closest<HTMLElement>('.cnTab[data-note-id]');
+      if (tabEl) {
+        const id = tabEl.dataset.noteId ?? '';
+        const node = nodes.find(n => n.id === id);
+        if (!id || !node) return null;
+        const idx = openTabs.indexOf(id);
+        const title = noteTitleFromName(node.name);
+        const items: ContextMenuEntry[] = [];
+        if (previewTabId === id) {
+          items.push({
+            id: 'cn-tab-pin',
+            label: '固定标签页',
+            icon: 'pin',
+            onSelect: () => pinTab(id),
+          });
+        }
+        items.push(
+          {
+            id: 'cn-tab-close',
+            label: '关闭当前标签',
+            icon: 'close',
+            onSelect: () => closeTabById(id),
+          },
+          {
+            id: 'cn-tab-close-others',
+            label: '关闭其他标签',
+            icon: 'close-others',
+            disabled: openTabs.length <= 1,
+            onSelect: () => closeOtherTabs(id),
+          },
+          {
+            id: 'cn-tab-close-right',
+            label: '关闭右侧标签',
+            icon: 'close-all',
+            disabled: idx < 0 || idx >= openTabs.length - 1,
+            onSelect: () => closeTabsToRight(id),
+          },
+          {
+            id: 'cn-tab-close-all',
+            label: '关闭全部标签',
+            icon: 'close-all',
+            onSelect: () => closeAllTabs(),
+          },
+          { type: 'separator' },
+          {
+            id: 'cn-tab-reveal',
+            label: '在目录树中定位',
+            icon: 'locate',
+            onSelect: () => revealNodeInTree(id),
+          },
+          {
+            id: 'cn-tab-copy-title',
+            label: '复制笔记标题',
+            icon: 'copy',
+            onSelect: () => void copyTextWithToast(title, toastNotes, '已复制笔记标题'),
+          },
+        );
+        return items;
+      }
+
+      // G3: Markdown editor textarea
+      if (ctx.target.closest('.cnTextarea') && ctx.editable) {
+        const items = buildEditableMenuItems(ctx.editable, {
+          nativeWindows,
+          toast: toastNotes,
+          includeClear: false,
+        });
+        const disabled = Boolean(textarea.disabled);
+        items.push(
+          { type: 'separator' },
+          {
+            id: 'cn-ed-bold',
+            label: '加粗',
+            icon: 'bold',
+            shortcut: 'Ctrl+B',
+            disabled,
+            preventFocusRestore: true,
+            onSelect: () => wrapSelection('**'),
+          },
+          {
+            id: 'cn-ed-italic',
+            label: '斜体',
+            icon: 'italic',
+            shortcut: 'Ctrl+I',
+            disabled,
+            preventFocusRestore: true,
+            onSelect: () => wrapSelection('*'),
+          },
+          {
+            id: 'cn-ed-code',
+            label: '行内代码',
+            icon: 'code',
+            disabled,
+            preventFocusRestore: true,
+            onSelect: () => wrapSelection('`'),
+          },
+          {
+            id: 'cn-ed-link',
+            label: '插入链接',
+            icon: 'link',
+            shortcut: 'Ctrl+K',
+            disabled,
+            preventFocusRestore: true,
+            onSelect: () => wrapSelection('[', '](https://)'),
+          },
+          {
+            id: 'cn-ed-wiki',
+            label: '插入双链 [[...]]',
+            icon: 'link',
+            disabled,
+            preventFocusRestore: true,
+            onSelect: () => wrapSelection('[[', ']]'),
+          },
+          { type: 'separator' },
+        );
+        if (ctx.editable.selectedText.trim() && availableModels().length > 0 && !aiStreaming) {
+          const snapSel = {
+            start: ctx.editable.selectionStart,
+            end: ctx.editable.selectionEnd,
+            text: ctx.editable.selectedText.trim(),
+          };
+          items.push({
+            id: 'cn-ed-ai-rewrite',
+            label: 'AI 润色选中段落',
+            icon: 'sparkles',
+            onSelect: () => {
+              editorSel = snapSel;
+              drawerOpen = true;
+              drawerTab = 'ai';
+              renderDrawer();
+              runAiAction('rewrite');
+            },
+          });
+        }
+        items.push(
+          {
+            id: 'cn-ed-view-mode',
+            label: viewMode === 'edit' ? '切换至分栏视图' : '切换至阅读视图',
+            icon: 'split',
+            shortcut: 'Ctrl+E',
+            onSelect: () => setViewMode(viewMode === 'edit' ? 'split' : 'preview'),
+          },
+          {
+            id: 'cn-ed-sync',
+            label: '同步笔记',
+            icon: 'sync',
+            shortcut: 'Ctrl+S',
+            disabled: !activeNote,
+            onSelect: () => void handleSync(),
+          },
+        );
+        return items;
+      }
+
+      // G4: Markdown preview text / blank
+      if (ctx.target.closest('.cnPreview')) {
+        const items: ContextMenuEntry[] = [];
+        if (ctx.selectionText) {
+          items.push({
+            id: 'cn-prev-copy-sel',
+            label: '复制选中内容',
+            icon: 'copy',
+            shortcut: 'Ctrl+C',
+            onSelect: () => void copyTextWithToast(ctx.selectionText, toastNotes, '已复制'),
+          });
+        }
+        items.push(
+          {
+            id: 'cn-prev-copy-md',
+            label: '复制全文 Markdown 源码',
+            icon: 'copy',
+            disabled: !activeNote,
+            onSelect: () => void copyTextWithToast(textarea.value, toastNotes, '已复制 Markdown 源码'),
+          },
+          { type: 'separator' },
+          {
+            id: 'cn-prev-edit',
+            label: '切换到编辑模式',
+            icon: 'edit',
+            shortcut: 'Ctrl+E',
+            onSelect: () => setViewMode('edit'),
+          },
+          {
+            id: 'cn-prev-split',
+            label: '切换到分栏模式',
+            icon: 'split',
+            onSelect: () => setViewMode('split'),
+          },
+        );
+        if (onToggleFocusWide) {
+          items.push({
+            id: 'cn-prev-wide',
+            label: '切换专注宽屏',
+            icon: 'maximize',
+            onSelect: () => focusWideBtn.click(),
+          });
+        }
+        items.push({
+          id: 'cn-prev-sync',
+          label: '同步笔记',
+          icon: 'sync',
+          shortcut: 'Ctrl+S',
+          disabled: !activeNote,
+          onSelect: () => void handleSync(),
+        });
+        return items;
+      }
+
+      // G5: Outline item
+      const outlineItem = ctx.target.closest<HTMLElement>('.cnOutlineItem');
+      if (outlineItem) {
+        const headingId = outlineItem.dataset.headingId ?? '';
+        const headingLine = Number(outlineItem.dataset.headingLine ?? '0');
+        const text = outlineItem.textContent?.trim() ?? '';
+        const curTitle = activeNote ? noteTitleFromName(activeNote.name) : '';
+        return [
+          {
+            id: 'cn-out-jump',
+            label: '跳转到此标题',
+            icon: 'heading',
+            onSelect: () => { if (headingId) scrollToHeading(headingId, headingLine); },
+          },
+          {
+            id: 'cn-out-copy',
+            label: '复制标题文本',
+            icon: 'copy',
+            disabled: !text,
+            onSelect: () => void copyTextWithToast(text, toastNotes, '已复制标题'),
+          },
+          {
+            id: 'cn-out-copy-wiki',
+            label: '复制标题双链',
+            icon: 'link',
+            disabled: !text || !curTitle,
+            onSelect: () => void copyTextWithToast(`[[${curTitle}#${text}]]`, toastNotes, '已复制标题双链'),
+          },
+        ];
+      }
+
+      // G5: Backlink / Outlink card
+      const linkCard = ctx.target.closest<HTMLElement>('.cnLinkCard');
+      if (linkCard) {
+        const meta = linkCardMeta.get(linkCard);
+        if (!meta) return null;
+        const targetNode = meta.noteId ? nodes.find(n => n.id === meta.noteId) ?? null : null;
+        if (targetNode) {
+          return [
+            {
+              id: 'cn-link-open',
+              label: '打开笔记',
+              icon: 'file-text',
+              onSelect: () => void openNote(targetNode, true, meta.heading, 'preview'),
+            },
+            {
+              id: 'cn-link-pin',
+              label: '在固定标签页打开',
+              icon: 'pin',
+              onSelect: () => void openNote(targetNode, true, meta.heading, 'pin'),
+            },
+            {
+              id: 'cn-link-copy-title',
+              label: '复制笔记标题',
+              icon: 'copy',
+              onSelect: () => void copyTextWithToast(meta.title, toastNotes, '已复制笔记标题'),
+            },
+          ];
+        }
+        return [
+          {
+            id: 'cn-link-create',
+            label: '新建并打开此笔记',
+            icon: 'plus',
+            onSelect: () => void handleCreateNote(meta.title),
+          },
+          {
+            id: 'cn-link-copy-missing',
+            label: '复制笔记标题',
+            icon: 'copy',
+            onSelect: () => void copyTextWithToast(meta.title, toastNotes, '已复制笔记标题'),
+          },
+        ];
+      }
+
+      // G6: AI Compose textarea
+      const aiTa = ctx.target.closest<HTMLTextAreaElement>('.cnAiCompose textarea');
+      if (aiTa && ctx.editable) {
+        const items = buildEditableMenuItems(ctx.editable, { nativeWindows, toast: toastNotes });
+        items.push({ type: 'separator' });
+        if (aiStreaming) {
+          items.push({
+            id: 'cn-ai-in-stop',
+            label: '停止生成',
+            icon: 'stop',
+            danger: true,
+            onSelect: () => stopAi(),
+          });
+        } else {
+          items.push({
+            id: 'cn-ai-in-send',
+            label: '发送指令',
+            icon: 'send',
+            shortcut: 'Ctrl+Enter',
+            disabled: !aiTa.value.trim(),
+            onSelect: () => runAiAction('custom', aiTa.value.trim()),
+          });
+        }
+        return items;
+      }
+
+      // G6: AI Proposal card
+      if (ctx.target.closest('.cnAiProposal') && aiProposal) {
+        const prop = aiProposal;
+        const fullText = prop.text || prop.streamText || '';
+        const items: ContextMenuEntry[] = [];
+        if (ctx.selectionText) {
+          items.push({
+            id: 'cn-prop-copy-sel',
+            label: '复制选中内容',
+            icon: 'copy',
+            shortcut: 'Ctrl+C',
+            onSelect: () => void copyTextWithToast(ctx.selectionText, toastNotes, '已复制'),
+          });
+        }
+        items.push({
+          id: 'cn-prop-copy-all',
+          label: '复制 AI 建议全文',
+          icon: 'copy',
+          disabled: !fullText,
+          onSelect: () => void copyTextWithToast(fullText, toastNotes, '已复制 AI 建议'),
+        });
+        if (!aiStreaming && activeNote && prop.action !== 'summary' && prop.action !== 'draft' && prop.action !== 'tags') {
+          items.push({
+            id: 'cn-prop-diff',
+            label: prop.diffMode ? '查看成稿' : '切换差异对比',
+            icon: 'split',
+            onSelect: () => {
+              prop.diffMode = !prop.diffMode;
+              renderDrawer();
+            },
+          });
+        }
+        if (!aiStreaming && prop.text) {
+          items.push({
+            id: 'cn-prop-save-new',
+            label: '另存为新笔记',
+            icon: 'plus',
+            onSelect: () => void handleCreateNote(prop.newNoteTitle, prop.text),
+          });
+        }
+        items.push({ type: 'separator' });
+        if (aiStreaming) {
+          items.push({
+            id: 'cn-prop-stop',
+            label: '停止生成',
+            icon: 'stop',
+            danger: true,
+            onSelect: () => stopAi(),
+          });
+        } else {
+          items.push({
+            id: 'cn-prop-discard',
+            label: '放弃建议',
+            icon: 'trash',
+            danger: true,
+            onSelect: () => {
+              aiProposal = null;
+              aiProposalNoteId = null;
+              renderDrawer();
+            },
+          });
+        }
+        return items;
+      }
+
+      return null;
+    },
+  });
+
+  const unregisterNotesBlanks = registerContextMenuProvider({
+    id: 'cloud-notes-blanks',
+    priority: 40,
+    match(ctx) {
+      if (typeof ctx.target.closest !== 'function') return false;
+      if (!container.contains(ctx.target)) return false;
+      if (ctx.editable || ctx.selectionText) return false;
+      return Boolean(ctx.target.closest('.cnTree, .cnTabs'));
+    },
+    build(ctx) {
+      if (ctx.target.closest('.cnTabs')) {
+        return [
+          {
+            id: 'cn-tabs-new',
+            label: '新建笔记',
+            icon: 'plus',
+            preventFocusRestore: true,
+            onSelect: () => promptInline('输入笔记标题', '', '新建', name => void handleCreateNote(name)),
+          },
+          {
+            id: 'cn-tabs-close-all',
+            label: '关闭全部标签',
+            icon: 'close-all',
+            disabled: openTabs.length === 0,
+            onSelect: () => closeAllTabs(),
+          },
+        ];
+      }
+
+      const dirIds = nodes.filter(n => n.isFolder).map(n => n.id);
+      const willCollapse = collapsedDirs.size < dirIds.length;
+      return [
+        {
+          id: 'cn-tree-new-note',
+          label: '新建笔记（根目录）',
+          icon: 'plus',
+          preventFocusRestore: true,
+          onSelect: () => {
+            setSelectedNode(null);
+            promptInline('输入笔记标题', '', '新建', name => void handleCreateNote(name));
+          },
+        },
+        {
+          id: 'cn-tree-new-dir',
+          label: '新建目录（根目录）',
+          icon: 'folder-plus',
+          preventFocusRestore: true,
+          onSelect: () => {
+            setSelectedNode(null);
+            promptInline('输入目录名称', '', '新建', name => void handleCreateFolder(name));
+          },
+        },
+        {
+          id: 'cn-tree-upload-md',
+          label: '上传 .md 文档',
+          icon: 'upload',
+          disabled: Boolean(uploadingLabel),
+          onSelect: () => void handleUploadMd(),
+        },
+        {
+          id: 'cn-tree-upload-dir',
+          label: '上传文件夹',
+          icon: 'upload',
+          disabled: Boolean(uploadingLabel),
+          onSelect: () => void handleUploadFolder(),
+        },
+        { type: 'separator' },
+        {
+          id: 'cn-tree-toggle-all',
+          label: willCollapse ? '全部折叠目录' : '全部展开目录',
+          icon: 'folder-open',
+          disabled: dirIds.length === 0,
+          onSelect: () => collapseAllBtn.click(),
+        },
+        {
+          id: 'cn-tree-sync',
+          label: '同步笔记',
+          icon: 'sync',
+          shortcut: 'Ctrl+S',
+          onSelect: () => void handleSync(),
+        },
+        {
+          id: 'cn-tree-refresh',
+          label: '刷新笔记列表',
+          icon: 'refresh',
+          onSelect: () => void loadList(isConnected()),
+        },
+      ];
+    },
+  });
+
   setViewMode(viewMode);
   renderAll();
 
@@ -4342,6 +5204,9 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
       void loadList(isConnected());
     },
     dispose() {
+      unregisterPreviewEntities();
+      unregisterNotesElements();
+      unregisterNotesBlanks();
       if (pendingSave) {
         void flushPendingAutosave();
       }

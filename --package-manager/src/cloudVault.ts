@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { Settings } from './chat';
+import { closeContextMenu } from './contextMenu';
 import type { HudVisibility } from './preferences';
 import { initCloudFiles } from './cloudFiles';
 import { initCloudNotes } from './cloudNotes';
@@ -39,6 +40,7 @@ export interface CloudVaultOptions {
 export interface CloudVaultController {
   open(section?: CloudSection): void;
   ensureLoaded(): void;
+  refreshActive(): void;
   onLeaveCloud(): void;
   onWindowHidden(): void;
   onVisibilityChange(visibility: HudVisibility): void;
@@ -50,6 +52,7 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
     return {
       open() {},
       ensureLoaded() {},
+      refreshActive() {},
       onLeaveCloud() {},
       onWindowHidden() {},
       onVisibilityChange() {},
@@ -197,6 +200,7 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
   };
 
   const switchSection = (section: CloudSection) => {
+    closeContextMenu({ restoreFocus: false });
     const prevSection = currentSection;
     currentSection = section;
     if (prevSection === 'vault' && section !== 'vault') {
@@ -611,6 +615,10 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
         renderStatus();
         secretsController?.refresh();
       }
+    },
+    refreshActive() {
+      if (!loaded) void refreshStatus('active-section');
+      else refreshSection(currentSection, true);
     },
     onLeaveCloud() {
       secretsController?.onLeaveView();

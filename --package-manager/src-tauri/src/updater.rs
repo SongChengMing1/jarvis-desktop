@@ -19,11 +19,11 @@ use tauri::{AppHandle, Manager, State, WebviewWindow};
 use crate::diagnostics;
 
 pub(crate) const GITHUB_OWNER: &str = "SongChengMing1";
-pub(crate) const GITHUB_REPO: &str = "jarvis-desktop";
+pub(crate) const GITHUB_REPO: &str = "TROVE";
 #[cfg(target_os = "windows")]
 const GITHUB_RELEASES_API: &str =
-    "https://api.github.com/repos/SongChengMing1/jarvis-desktop/releases?per_page=20";
-const CACHE_SCHEMA_VERSION: u32 = 1;
+    "https://api.github.com/repos/SongChengMing1/TROVE/releases?per_page=20";
+const CACHE_SCHEMA_VERSION: u32 = 2;
 const CACHE_FILE_NAME: &str = "updater-cache.json";
 pub(crate) const AUTO_CHECK_THROTTLE_SECS: u64 = 21_600; // 6 hours
 pub(crate) const MAX_RATE_LIMIT_BACKOFF_SECS: u64 = 7_200; // 2 hours
@@ -1274,28 +1274,28 @@ mod tests {
             {
                 "tag_name": "v9.9.9",
                 "name": "Draft",
-                "html_url": "https://github.com/SongChengMing1/jarvis-desktop/releases/tag/v9.9.9",
+                "html_url": "https://github.com/SongChengMing1/TROVE/releases/tag/v9.9.9",
                 "draft": true,
                 "prerelease": false
             },
             {
                 "tag_name": "v2.0.9",
                 "name": "Old Patch",
-                "html_url": "https://github.com/SongChengMing1/jarvis-desktop/releases/tag/v2.0.9",
+                "html_url": "https://github.com/SongChengMing1/TROVE/releases/tag/v2.0.9",
                 "draft": false,
                 "prerelease": false
             },
             {
                 "tag_name": "v2.1.0-alpha.3",
                 "name": "Alpha 3",
-                "html_url": "https://github.com/SongChengMing1/jarvis-desktop/releases/tag/v2.1.0-alpha.3",
+                "html_url": "https://github.com/SongChengMing1/TROVE/releases/tag/v2.1.0-alpha.3",
                 "draft": false,
                 "prerelease": false
             },
             {
                 "tag_name": "v2.1.0-alpha.2",
                 "name": "Alpha 2",
-                "html_url": "https://github.com/SongChengMing1/jarvis-desktop/releases/tag/v2.1.0-alpha.2",
+                "html_url": "https://github.com/SongChengMing1/TROVE/releases/tag/v2.1.0-alpha.2",
                 "draft": false,
                 "prerelease": true
             }
@@ -1367,28 +1367,34 @@ mod tests {
 
     #[test]
     fn github_release_url_whitelist_blocks_attacks() {
+        assert_eq!(GITHUB_REPO, "TROVE");
+        assert_eq!(CACHE_SCHEMA_VERSION, 2);
+        assert_eq!(UpdaterCache::default().schema_version, 2);
+
         assert!(
             validate_github_release_url(
-                "https://github.com/SongChengMing1/jarvis-desktop/releases/tag/v2.1.0-alpha.3"
+                "https://github.com/SongChengMing1/TROVE/releases/tag/v2.1.0-alpha.3"
             )
             .is_ok()
         );
         assert!(
-            validate_github_release_url(
-                "https://github.com/SongChengMing1/jarvis-desktop/releases"
-            )
-            .is_ok()
+            validate_github_release_url("https://github.com/SongChengMing1/TROVE/releases").is_ok()
         );
 
         for bad in [
-            "http://github.com/SongChengMing1/jarvis-desktop/releases/tag/v2.1.0",
-            "https://github.com.evil.com/SongChengMing1/jarvis-desktop/releases/tag/v2.1.0",
-            "https://github.com@evil.com/SongChengMing1/jarvis-desktop/releases/tag/v2.1.0",
-            "https://github.com:8443/SongChengMing1/jarvis-desktop/releases/tag/v2.1.0",
-            "https://github.com/OtherUser/jarvis-desktop/releases/tag/v2.1.0",
-            "https://github.com/SongChengMing1/jarvis-desktop/releases/tag/../../other",
-            "https://github.com/SongChengMing1/jarvis-desktop/releases/tag/v2.1.0?redirect=evil",
-            "https://github.com/SongChengMing1/jarvis-desktop/releases/tag/v2.1.0#frag",
+            // Legacy repository name and wrong-case repository name must be rejected.
+            "https://github.com/SongChengMing1/jarvis-desktop/releases/tag/v2.1.0-alpha.3",
+            "https://github.com/SongChengMing1/jarvis-desktop/releases",
+            "https://github.com/SongChengMing1/trove/releases/tag/v2.1.0-alpha.3",
+            "https://github.com/SongChengMing1/trove/releases",
+            "http://github.com/SongChengMing1/TROVE/releases/tag/v2.1.0",
+            "https://github.com.evil.com/SongChengMing1/TROVE/releases/tag/v2.1.0",
+            "https://github.com@evil.com/SongChengMing1/TROVE/releases/tag/v2.1.0",
+            "https://github.com:8443/SongChengMing1/TROVE/releases/tag/v2.1.0",
+            "https://github.com/OtherUser/TROVE/releases/tag/v2.1.0",
+            "https://github.com/SongChengMing1/TROVE/releases/tag/../../other",
+            "https://github.com/SongChengMing1/TROVE/releases/tag/v2.1.0?redirect=evil",
+            "https://github.com/SongChengMing1/TROVE/releases/tag/v2.1.0#frag",
             "javascript:alert(1)",
             "file:///C:/Windows/cmd.exe",
         ] {

@@ -48,26 +48,29 @@ test('SemVer 2.0.0 parsing and precedence ordering match spec', () => {
   }
 });
 
-test('isTrustedReleaseUrl enforces strict SongChengMing1/jarvis-desktop GitHub releases allowlist', () => {
+test('isTrustedReleaseUrl enforces strict SongChengMing1/TROVE GitHub releases allowlist', () => {
   assert.equal(
-    isTrustedReleaseUrl('https://github.com/SongChengMing1/jarvis-desktop/releases/tag/v2.1.0-alpha.3'),
+    isTrustedReleaseUrl('https://github.com/SongChengMing1/TROVE/releases/tag/v2.1.0-alpha.3'),
     true,
   );
   assert.equal(
-    isTrustedReleaseUrl('https://github.com/SongChengMing1/jarvis-desktop/releases'),
+    isTrustedReleaseUrl('https://github.com/SongChengMing1/TROVE/releases'),
     true,
   );
 
   for (const bad of [
     '',
-    'http://github.com/SongChengMing1/jarvis-desktop/releases/tag/v2.1.0',
-    'https://github.com.evil.com/SongChengMing1/jarvis-desktop/releases/tag/v2.1.0',
-    'https://github.com@evil.com/SongChengMing1/jarvis-desktop/releases/tag/v2.1.0',
-    'https://github.com:8443/SongChengMing1/jarvis-desktop/releases/tag/v2.1.0',
-    'https://github.com/OtherUser/jarvis-desktop/releases/tag/v2.1.0',
-    'https://github.com/SongChengMing1/jarvis-desktop/releases/tag/../../other',
-    'https://github.com/SongChengMing1/jarvis-desktop/releases/tag/v2.1.0?redirect=evil',
-    'https://github.com/SongChengMing1/jarvis-desktop/releases/tag/v2.1.0#frag',
+    'https://github.com/SongChengMing1/jarvis-desktop/releases/tag/v2.1.0-alpha.3',
+    'https://github.com/SongChengMing1/jarvis-desktop/releases',
+    'https://github.com/SongChengMing1/trove/releases/tag/v2.1.0-alpha.3',
+    'http://github.com/SongChengMing1/TROVE/releases/tag/v2.1.0',
+    'https://github.com.evil.com/SongChengMing1/TROVE/releases/tag/v2.1.0',
+    'https://github.com@evil.com/SongChengMing1/TROVE/releases/tag/v2.1.0',
+    'https://github.com:8443/SongChengMing1/TROVE/releases/tag/v2.1.0',
+    'https://github.com/OtherUser/TROVE/releases/tag/v2.1.0',
+    'https://github.com/SongChengMing1/TROVE/releases/tag/../../other',
+    'https://github.com/SongChengMing1/TROVE/releases/tag/v2.1.0?redirect=evil',
+    'https://github.com/SongChengMing1/TROVE/releases/tag/v2.1.0#frag',
     'javascript:alert(1)',
     'file:///C:/Windows/cmd.exe',
   ]) {
@@ -77,7 +80,7 @@ test('isTrustedReleaseUrl enforces strict SongChengMing1/jarvis-desktop GitHub r
 
 test('evaluateUpdateSnapshot handles prerelease channels, skip semantics, snooze, and formatting helpers', () => {
   const alpha3 = createMockReleaseInfo();
-  const alpha4 = { ...alpha3, version: '2.1.0-alpha.4', tagName: 'v2.1.0-alpha.4', releaseUrl: 'https://github.com/SongChengMing1/jarvis-desktop/releases/tag/v2.1.0-alpha.4' };
+  const alpha4 = { ...alpha3, version: '2.1.0-alpha.4', tagName: 'v2.1.0-alpha.4', releaseUrl: 'https://github.com/SongChengMing1/TROVE/releases/tag/v2.1.0-alpha.4' };
 
   // Prerelease current version auto-follows prerelease channel
   const s1 = evaluateUpdateSnapshot({

@@ -1,4 +1,10 @@
 import { invoke } from '@tauri-apps/api/core';
+import {
+  closeContextMenu,
+  copyTextWithToast,
+  registerContextMenuProvider,
+  type ContextMenuEntry,
+} from './contextMenu.ts';
 import { APP_FALLBACK_VERSION, formatVersionBadge } from './diagnostics.ts';
 import { flashSettingsSync } from './settings.ts';
 import {
@@ -240,6 +246,7 @@ export function initUpdater(options: UpdaterControllerOptions): UpdaterControlle
 
   const closeDialog = () => {
     if (!dialogEl) return;
+    closeContextMenu({ restoreFocus: false });
     if (typeof dialogEl.close === 'function' && dialogEl.open) {
       dialogEl.close();
     } else {
@@ -428,6 +435,76 @@ export function initUpdater(options: UpdaterControllerOptions): UpdaterControlle
   autoCheckInput?.addEventListener('change', onAutoCheckChange);
   prereleaseInput?.addEventListener('change', onPrereleaseChange);
 
+  const unregisterContextMenu = registerContextMenuProvider({
+    id: 'updater-banner-and-dialog',
+    priority: 100,
+    match(ctx) {
+      if (typeof ctx.target.closest !== 'function') return false;
+      return Boolean(ctx.target.closest('#updateDialog, #updateBanner'));
+    },
+    build(ctx) {
+      if (ctx.target.closest('#updateDialog')) {
+        const items: ContextMenuEntry[] = [];
+        if (ctx.selectionText) {
+          items.push({
+            id: 'upd-copy-sel',
+            label: '复制选中内容',
+            icon: 'copy',
+            shortcut: 'Ctrl+C',
+            onSelect: () => void copyTextWithToast(ctx.selectionText, toast, '已复制'),
+          });
+        }
+        const notesText = snapshot.latest?.notes?.length
+          ? snapshot.latest.notes.join('\n')
+          : (dialogNotesEl?.textContent?.trim() ?? '');
+        if (notesText) {
+          items.push({
+            id: 'upd-copy-notes',
+            label: '复制全部更新说明',
+            icon: 'file-text',
+            onSelect: () => void copyTextWithToast(notesText, toast, '已复制更新说明'),
+          });
+        }
+        if (snapshot.latest?.version) {
+          const verTag = formatVersionBadge(snapshot.latest.version);
+          items.push({
+            id: 'upd-copy-ver',
+            label: `复制目标版本号 (${verTag})`,
+            icon: 'copy',
+            onSelect: () => void copyTextWithToast(verTag, toast, '已复制版本号'),
+          });
+        }
+        return items.length ? items : null;
+      }
+
+      if (ctx.target.closest('#updateBanner')) {
+        return [
+          {
+            id: 'upd-banner-open',
+            label: '查看更新详情',
+            icon: 'info',
+            preventFocusRestore: true,
+            onSelect: () => openDialog(),
+          },
+          {
+            id: 'upd-banner-snooze',
+            label: '稍后提醒（24 小时）',
+            icon: 'refresh',
+            onSelect: () => void handleSnooze(),
+          },
+          { type: 'separator' },
+          {
+            id: 'upd-banner-dismiss',
+            label: '本次隐藏提示',
+            icon: 'hide',
+            onSelect: () => onBannerDismiss(),
+          },
+        ];
+      }
+      return null;
+    },
+  });
+
   renderUi();
 
   const scheduleAutoCheckIfEnabled = () => {
@@ -463,6 +540,7 @@ export function initUpdater(options: UpdaterControllerOptions): UpdaterControlle
     getSnapshot: () => ({ ...snapshot }),
     dispose() {
       disposed = true;
+      unregisterContextMenu();
       if (autoTimer !== null) {
         window.clearTimeout(autoTimer);
         autoTimer = null;

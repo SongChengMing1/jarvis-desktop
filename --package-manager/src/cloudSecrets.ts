@@ -1,6 +1,13 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import {
+  buildEditableMenuItems,
+  closeContextMenu,
+  copyTextWithToast,
+  registerContextMenuProvider,
+  type ContextMenuEntry,
+} from './contextMenu.ts';
+import {
   DEFAULT_IDLE_LOCK_MINUTES,
   PreviewVaultStore,
   VAULT_KIND_META,
@@ -216,6 +223,28 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
   let discardArmCleanup: (() => void) | null = null;
   let activeSearchInput: HTMLInputElement | null = null;
   let activeCancelBtn: HTMLButtonElement | null = null;
+  let activeEditorPwInput: HTMLInputElement | null = null;
+  let activeEditorGenBtn: HTMLButtonElement | null = null;
+  let activeEditorGenBox: HTMLElement | null = null;
+  let activeDetailDeleteArm: (() => void) | null = null;
+  let activeDetailDelBtn: HTMLButtonElement | null = null;
+  let activeSshCmd = '';
+  const cardMeta = new WeakMap<HTMLElement, VaultEntrySummary>();
+  const detailRowMeta = new WeakMap<
+    HTMLElement,
+    {
+      label: string;
+      value: string;
+      secret: boolean;
+      safeUrl: string | null;
+      entryId?: string;
+      secretField?: SecretCopyField;
+      customIndex?: number;
+      cpBtn: HTMLButtonElement;
+      pinBtn: HTMLButtonElement | null;
+      isRevealed: () => boolean;
+    }
+  >();
   let lastActivityTouchAt = 0;
   let previewIdleTimerHandle: number | null = null;
   let previewClipboardGen = 0;
@@ -224,6 +253,7 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
   let previewClipboardExpectedPlain: string | null = null;
   let importDisarmTimer: number | null = null;
   let disposed = false;
+  let vaultSessionEpoch = 0;
 
   // Track all active revealed secrets & auto-remask timers.
   const activeRevealCleanups = new Set<() => void>();
@@ -489,6 +519,7 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
   };
 
   const wipeSensitiveDom = () => {
+    vaultSessionEpoch++;
     remaskAllRevealed();
     clearPreviewIdleSchedule();
     clearDeleteConfirmTimer();
@@ -502,6 +533,12 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
     searchQuery = '';
     activeSearchInput = null;
     activeCancelBtn = null;
+    activeEditorPwInput = null;
+    activeEditorGenBtn = null;
+    activeEditorGenBox = null;
+    activeDetailDeleteArm = null;
+    activeDetailDelBtn = null;
+    activeSshCmd = '';
     activeEntry = null;
     summaries = [];
     editingMode = false;
@@ -594,6 +631,7 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
     const pw1 = document.createElement('input');
     pw1.className = 'hud-input';
     pw1.type = 'password';
+    pw1.dataset.sensitiveInput = 'true';
     pw1.placeholder = status.initialized ? '输入主密码…' : '设置主密码（至少 6 位）';
     pw1.setAttribute('aria-label', status.initialized ? '主密码' : '设置主密码');
     applySecretInputHygiene(pw1, true);
@@ -602,6 +640,7 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
     const pw2 = document.createElement('input');
     pw2.className = 'hud-input';
     pw2.type = 'password';
+    pw2.dataset.sensitiveInput = 'true';
     pw2.placeholder = '再次确认主密码';
     pw2.setAttribute('aria-label', '确认主密码');
     applySecretInputHygiene(pw2, true);
@@ -990,6 +1029,7 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
       card.type = 'button';
       card.className = `cvCard kind-${item.kind}`;
       if (!editingMode && activeEntry?.id === item.id) card.classList.add('active');
+      cardMeta.set(card, item);
 
       const glyph = document.createElement('span');
       glyph.className = 'cvCardIcon';
@@ -1057,6 +1097,9 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
     if (!value) return;
     const row = document.createElement('div');
     row.className = 'cvFieldRow';
+    if (opts?.secret) {
+      row.dataset.vaultSecret = 'true';
+    }
 
     const lbl = document.createElement('div');
     lbl.className = 'cvFieldLabel';
@@ -1086,6 +1129,7 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
 
     const btns = document.createElement('div');
     btns.className = 'cvFieldActions';
+    let pinBtnRef: HTMLButtonElement | null = null;
 
     if (opts?.secret) {
       const holdBtn = document.createElement('button');
@@ -1147,6 +1191,7 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
           cancelAutoMask = scheduleRevealAutoMask(applyRemask);
         }
       });
+      pinBtnRef = pinBtn;
       btns.append(holdBtn, pinBtn);
     }
 
@@ -1190,12 +1235,30 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
     btns.append(cpBtn);
 
     row.append(lbl, valBox, btns);
+    detailRowMeta.set(row, {
+      label,
+      value,
+      secret: Boolean(opts?.secret),
+      safeUrl,
+      entryId: opts?.entryId,
+      secretField: opts?.secretField,
+      customIndex: opts?.customIndex,
+      cpBtn,
+      pinBtn: pinBtnRef,
+      isRevealed: () => pinnedReveal,
+    });
     host.append(row);
   };
 
   const renderDetailOnly = (detailCol: HTMLElement) => {
     remaskAllRevealed();
     clearDeleteConfirmTimer();
+    activeEditorPwInput = null;
+    activeEditorGenBtn = null;
+    activeEditorGenBox = null;
+    activeDetailDeleteArm = null;
+    activeDetailDelBtn = null;
+    activeSshCmd = '';
     detailCol.innerHTML = '';
 
     if (status.hasConflict) {
@@ -1206,6 +1269,7 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
       const pwInput = document.createElement('input');
       pwInput.className = 'hud-input cvConflictPw';
       pwInput.type = 'password';
+      pwInput.dataset.sensitiveInput = 'true';
       pwInput.placeholder = '输入主密码';
       pwInput.setAttribute('aria-label', '主密码');
       applySecretInputHygiene(pwInput, true);
@@ -1311,6 +1375,15 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
       delBtn.textContent = '删除';
       delBtn.classList.remove('armed');
     };
+    const armDelete = () => {
+      armedDelete = true;
+      delBtn.textContent = '确认删除';
+      delBtn.classList.add('armed');
+      clearDeleteConfirmTimer();
+      deleteConfirmTimer = window.setTimeout(disarmDelete, 3500);
+    };
+    activeDetailDeleteArm = armDelete;
+    activeDetailDelBtn = delBtn;
     delBtn.addEventListener('blur', () => {
       if (armedDelete) disarmDelete();
     });
@@ -1318,11 +1391,7 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
       touchActivity();
       if (busy) return;
       if (!armedDelete) {
-        armedDelete = true;
-        delBtn.textContent = '确认删除';
-        delBtn.classList.add('armed');
-        clearDeleteConfirmTimer();
-        deleteConfirmTimer = window.setTimeout(disarmDelete, 3500);
+        armDelete();
         return;
       }
       disarmDelete();
@@ -1364,6 +1433,7 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
 
     if (entry.kind === 'server') {
       const sshCmd = formatServerConnectCommand(entry);
+      activeSshCmd = sshCmd;
       if (sshCmd) {
         const sshBar = document.createElement('div');
         sshBar.className = 'cvSshBar';
@@ -1486,10 +1556,12 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
     const pwInput = document.createElement('input');
     pwInput.className = 'hud-input';
     pwInput.type = 'password';
+    pwInput.dataset.sensitiveInput = 'true';
     pwInput.value = seed?.password ?? '';
     pwInput.setAttribute('aria-label', kind === 'api_key' ? 'API Key' : '密码');
     applySecretInputHygiene(pwInput, true);
     pwInput.addEventListener('input', markEditorDirty);
+    activeEditorPwInput = pwInput;
 
     const pwToggleBtn = document.createElement('button');
     pwToggleBtn.type = 'button';
@@ -1533,13 +1605,12 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
     pwRow.append(pwInput, pwToggleBtn, genBtn);
     pwWrap.append(pwFl, pwRow);
 
-    // Safe URL/baseUrl paste handler (Constraint C6):
+    // Safe URL/baseUrl paste handler (Constraint C6 + C4 trove:context-paste):
     // - Single-line: NEVER preventDefault(), NEVER overwrite target input.value -> full URL preserved + native undo.
     // - Multi-line: preventDefault() to stop Chromium concatenating account/password lines into URL bar;
     //   when empty/all-selected & structured, fill full URL + empty companion fields; otherwise take 1st line only.
     const bindUrlTitleAssist = (input: HTMLInputElement) => {
-      input.addEventListener('paste', e => {
-        const pasted = e.clipboardData?.getData('text') ?? '';
+      const handleUrlPaste = (pasted: string, preventDefault: () => void) => {
         if (!pasted) return;
         const start = input.selectionStart ?? input.value.length;
         const end = input.selectionEnd ?? input.value.length;
@@ -1559,7 +1630,7 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
         }
 
         // Multi-line paste into URL field: always prevent destructive concatenation.
-        e.preventDefault();
+        preventDefault();
         const isReplaceAll = input.value.length === 0 || (start === 0 && end === input.value.length);
         if (isReplaceAll) {
           const parsed = parseMultilineSecretPaste(pasted, kind);
@@ -1582,6 +1653,13 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
           }
           markEditorDirty();
         }
+      };
+      input.addEventListener('paste', e => {
+        handleUrlPaste(e.clipboardData?.getData('text') ?? '', () => e.preventDefault());
+      });
+      input.addEventListener('trove:context-paste', e => {
+        const text = (e as CustomEvent<{ text?: string }>).detail?.text ?? '';
+        handleUrlPaste(text, () => e.preventDefault());
       });
       input.addEventListener('blur', () => {
         const trimmed = input.value.trim();
@@ -1592,30 +1670,37 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
     bindUrlTitleAssist(urlF.input);
     bindUrlTitleAssist(baseUrlF.input);
 
-    // Safe API Key paste handler (Constraint C6):
+    // Safe API Key paste handler (Constraint C6 + C4 trove:context-paste):
     // Only intercepts strict uppercase .env KEY=VALUE when replacing all; Base64 '=' / '==' passes natively.
-    pwInput.addEventListener('paste', e => {
-      if (kind !== 'api_key') return;
-      const pasted = e.clipboardData?.getData('text') ?? '';
-      if (!pasted) return;
+    const handleApiKeyPaste = (pasted: string, preventDefault: () => void) => {
+      if (kind !== 'api_key' || !pasted) return;
       const start = pwInput.selectionStart ?? 0;
       const end = pwInput.selectionEnd ?? pwInput.value.length;
       const isReplaceAll = pwInput.value.length === 0 || (start === 0 && end === pwInput.value.length);
       if (!isReplaceAll) return;
       const envParsed = parseEnvSecretAssignment(pasted);
       if (!envParsed) return;
-      e.preventDefault();
+      preventDefault();
       pwInput.value = envParsed.password;
       if (!titleF.input.value.trim() && envParsed.title) {
         titleF.input.value = envParsed.title;
       }
       markEditorDirty();
+    };
+    pwInput.addEventListener('paste', e => {
+      handleApiKeyPaste(e.clipboardData?.getData('text') ?? '', () => e.preventDefault());
+    });
+    pwInput.addEventListener('trove:context-paste', e => {
+      const text = (e as CustomEvent<{ text?: string }>).detail?.text ?? '';
+      handleApiKeyPaste(text, () => e.preventDefault());
     });
 
     // Inline generator (no technical bit-count clutter)
     const genBox = document.createElement('div');
     genBox.className = 'cvGenBox';
     genBox.hidden = true;
+    activeEditorGenBtn = genBtn;
+    activeEditorGenBox = genBox;
     const genPreview = document.createElement('div');
     genPreview.className = 'cvGenPreview';
     const entropyFill = document.createElement('i');
@@ -1731,6 +1816,9 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
     notesArea.rows = kind === 'note' ? 5 : 2;
     notesArea.placeholder = kind === 'note' ? '输入私密内容…' : '选填备注信息…';
     notesArea.value = seed?.notes ?? '';
+    if (kind === 'note') {
+      notesArea.dataset.sensitiveInput = 'true';
+    }
     applySecretInputHygiene(notesArea, false);
     notesArea.addEventListener('input', markEditorDirty);
     notesWrap.append(notesFl, notesArea);
@@ -1776,6 +1864,8 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
         secToggle.className = 'micro-btn cvCustomIconBtn';
         const syncSecBtn = () => {
           v.type = cf.secret ? 'password' : 'text';
+          if (cf.secret) v.dataset.sensitiveInput = 'true';
+          else delete v.dataset.sensitiveInput;
           applySecretInputHygiene(v, cf.secret);
           secToggle.innerHTML = cf.secret ? EYE_OFF_ICON_SVG : EYE_ICON_SVG;
           secToggle.title = cf.secret ? '默认遮罩（点击改为明文）' : '明文显示（点击改为遮罩）';
@@ -2012,6 +2102,8 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
   };
 
   const handleLock = async (notice?: string) => {
+    vaultSessionEpoch++;
+    closeContextMenu({ restoreFocus: false });
     if (nativeWindows) {
       try {
         status = await callInvoke<VaultPublicStatus>('cloud_vault_lock');
@@ -2133,6 +2225,7 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
   };
 
   const onLeaveView = () => {
+    closeContextMenu({ restoreFocus: false });
     remaskAllRevealed();
     clearAirlockInputs();
     if (status.unlocked && (!editingMode || !editorDirty)) {
@@ -2143,6 +2236,7 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
   };
 
   const onWindowHidden = () => {
+    closeContextMenu({ restoreFocus: false });
     remaskAllRevealed();
     clearAirlockInputs();
     if (!nativeWindows && status.unlocked && status.lockOnHide !== false) {
@@ -2154,6 +2248,8 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
   if (nativeWindows && typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window) {
     void listen<{ reason?: string }>('trove:vault-locked', event => {
       if (disposed) return;
+      vaultSessionEpoch++;
+      closeContextMenu({ restoreFocus: false });
       const wasUnlocked = status.unlocked;
       status = { ...status, unlocked: false, entryCount: null };
       wipeSensitiveDom();
@@ -2190,6 +2286,487 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
     window.addEventListener('keydown', onWindowKeyDown);
     window.addEventListener('blur', onWindowBlur);
   }
+
+  const toastVault = (msg: string) => onToast?.(msg, '密码本');
+
+  const loadEntryById = async (entryId: string): Promise<VaultEntry> => {
+    if (activeEntry && activeEntry.id === entryId) return activeEntry;
+    return nativeWindows
+      ? await callInvoke<VaultEntry>('cloud_vault_get_entry', { entryId })
+      : previewStore!.getEntry(entryId);
+  };
+
+  const copySecretById = async (
+    entryId: string,
+    field: SecretCopyField,
+    customIndex?: number,
+  ) => {
+    touchActivity();
+    if (nativeWindows) {
+      try {
+        const res = await callInvoke<{ clearAfterSeconds?: number }>('cloud_vault_copy_secret', {
+          entryId,
+          field,
+          ...(customIndex !== undefined ? { customIndex } : {}),
+        });
+        const secs = res?.clearAfterSeconds ?? 30;
+        onToast?.(`已安全复制，${secs} 秒后自动清空剪贴板`, '密码本');
+      } catch (err) {
+        onToast?.(formatUserFacingVaultError(err), '密码本');
+      }
+      return;
+    }
+    try {
+      const epoch = vaultSessionEpoch;
+      const entry = await loadEntryById(entryId);
+      if (disposed || !status.unlocked || epoch !== vaultSessionEpoch) return;
+      const plain = field === 'notes'
+        ? entry.notes
+        : field === 'custom' && customIndex !== undefined
+          ? (entry.customFields[customIndex]?.value ?? '')
+          : entry.password;
+      if (!plain) {
+        onToast?.('该条目未填写密文', '密码本');
+        return;
+      }
+      await navigator.clipboard.writeText(plain);
+      const gen = ++previewClipboardGen;
+      if (previewClipboardTimer !== null) {
+        window.clearTimeout(previewClipboardTimer);
+        previewClipboardTimer = null;
+      }
+      const hash = await sha256Hex(plain);
+      if (gen === previewClipboardGen) {
+        previewClipboardExpectedHash = hash;
+        previewClipboardExpectedPlain = hash ? null : plain;
+        previewClipboardTimer = window.setTimeout(() => {
+          if (gen === previewClipboardGen) void clearPreviewClipboardIfOwned();
+        }, previewClipboardClearMs);
+      }
+      const clearSecs = Math.max(1, Math.round(previewClipboardClearMs / 1000));
+      onToast?.(`已复制，${clearSecs} 秒后自动清空剪贴板`, '密码本');
+    } catch (err) {
+      onToast?.(formatUserFacingVaultError(err), '密码本');
+    }
+  };
+
+  const clearSafeClipboard = async () => {
+    if (nativeWindows) {
+      try {
+        const cleared = await callInvoke<boolean>('cloud_vault_clear_clipboard');
+        onToast?.(cleared ? '已清空安全剪贴板' : '安全剪贴板为空', '密码本');
+      } catch (err) {
+        onToast?.(formatUserFacingVaultError(err), '密码本');
+      }
+      return;
+    }
+    await clearPreviewClipboardIfOwned();
+    onToast?.('已清空安全剪贴板', '密码本');
+  };
+
+  const unregisterVaultContextMenu = registerContextMenuProvider({
+    id: 'cloud-secrets-security-guard',
+    priority: 95,
+    match(ctx) {
+      return ctx.target === container || (typeof container.contains === 'function' && container.contains(ctx.target));
+    },
+    build(ctx) {
+      // H1: Locked airlock — ZERO secret actions exposed!
+      if (!status.unlocked) {
+        if (ctx.editable) {
+          return buildEditableMenuItems(
+            { ...ctx.editable, isSensitive: true },
+            { nativeWindows, toast: toastVault, invokeFn: callInvoke },
+          );
+        }
+        if (nativeWindows && !isConnected() && !status.initialized) {
+          return [
+            {
+              id: 'cv-gate-connect',
+              label: '前往云端连接',
+              icon: 'cloud',
+              onSelect: () => onNavigateConnect(),
+            },
+          ];
+        }
+        return [
+          {
+            id: 'cv-locked-refresh',
+            label: '刷新密码本状态',
+            icon: 'refresh',
+            disabled: busy,
+            onSelect: () => void refreshStatus(),
+          },
+          {
+            id: 'cv-locked-clear-clip',
+            label: '立即清空安全剪贴板',
+            icon: 'shield-off',
+            onSelect: () => void clearSafeClipboard(),
+          },
+        ];
+      }
+
+      // H4: Editor form inputs (sensitive vs normal + inline generator toggle)
+      if (ctx.editable) {
+        const items = buildEditableMenuItems(ctx.editable, {
+          nativeWindows,
+          toast: toastVault,
+          invokeFn: callInvoke,
+        });
+        if (editingMode && activeEditorPwInput && ctx.editable.el === activeEditorPwInput && activeEditorGenBtn) {
+          const isOpen = activeEditorGenBox ? !activeEditorGenBox.hidden : false;
+          items.push({ type: 'separator' });
+          items.push({
+            id: 'cv-ed-gen-toggle',
+            label: isOpen ? '收起密码生成器' : '打开密码生成器',
+            icon: 'sparkles',
+            onSelect: () => activeEditorGenBtn?.click(),
+          });
+        }
+        return items;
+      }
+
+      // H3: Detail field rows (sensitive rows 100% routed to cloud_vault_copy_secret)
+      const fieldRow = typeof ctx.target.closest === 'function'
+        ? ctx.target.closest<HTMLElement>('.cvFieldRow')
+        : null;
+      if (fieldRow) {
+        const meta = detailRowMeta.get(fieldRow);
+        if (!meta) return null;
+        if (meta.secret) {
+          const items: ContextMenuEntry[] = [
+            {
+              id: 'cv-field-copy-secret',
+              label: '安全复制（30 秒后自动清空）',
+              icon: 'key',
+              onSelect: () => {
+                if (meta.entryId && meta.secretField) {
+                  void copySecretById(meta.entryId, meta.secretField, meta.customIndex);
+                }
+              },
+            },
+          ];
+          if (meta.pinBtn) {
+            items.push({
+              id: 'cv-field-toggle-reveal',
+              label: meta.isRevealed() ? '立即遮罩' : '显示明文（20 秒自动遮罩）',
+              icon: meta.isRevealed() ? 'eye-off' : 'eye',
+              onSelect: () => meta.pinBtn?.click(),
+            });
+          }
+          return items;
+        }
+        const items: ContextMenuEntry[] = [
+          {
+            id: 'cv-field-copy-plain',
+            label: `复制「${meta.label}」`,
+            icon: 'copy',
+            onSelect: () => {
+              touchActivity();
+              void copyPlainText(meta.value, meta.cpBtn, meta.cpBtn.textContent || '复制');
+            },
+          },
+        ];
+        if (meta.safeUrl) {
+          const targetUrl = meta.safeUrl;
+          items.push({
+            id: 'cv-field-open-url',
+            label: '安全打开网址',
+            icon: 'external-link',
+            onSelect: () => {
+              touchActivity();
+              void openSafeExternalUrl(targetUrl, nativeWindows, callInvoke)
+                .then(ok => { if (!ok) toastVault('无法打开网址'); })
+                .catch(() => toastVault('无法打开网址'));
+            },
+          });
+        }
+        return items;
+      }
+
+      // H3: Server SSH command bar
+      const sshBar = typeof ctx.target.closest === 'function'
+        ? ctx.target.closest<HTMLElement>('.cvSshBar')
+        : null;
+      if (sshBar && activeSshCmd) {
+        const cmd = activeSshCmd;
+        return [
+          {
+            id: 'cv-ssh-copy',
+            label: '复制 SSH 连接命令',
+            icon: 'terminal',
+            onSelect: () => void copyTextWithToast(cmd, toastVault, '已复制 SSH 连接命令'),
+          },
+        ];
+      }
+
+      // H2: Secret card in list
+      const cardEl = typeof ctx.target.closest === 'function'
+        ? ctx.target.closest<HTMLButtonElement>('.cvCard')
+        : null;
+      if (cardEl) {
+        const item = cardMeta.get(cardEl);
+        if (!item) return null;
+        const secretCopyLabel = item.kind === 'api_key'
+          ? '复制 API Key'
+          : item.kind === 'note'
+            ? '复制私密内容'
+            : item.kind === 'server'
+              ? '复制密码 / 口令'
+              : '复制密码';
+        const items: ContextMenuEntry[] = [
+          {
+            id: 'cv-card-copy-secret',
+            label: secretCopyLabel,
+            icon: 'key',
+            onSelect: () => void copySecretById(item.id, item.kind === 'note' ? 'notes' : 'password'),
+          },
+        ];
+        if (item.kind === 'website' || item.kind === 'api_key' || item.kind === 'server') {
+          items.push({
+            id: 'cv-card-copy-user',
+            label: '复制账号 / 用户名',
+            icon: 'copy',
+            onSelect: async () => {
+              const epoch = vaultSessionEpoch;
+              try {
+                const entry = await loadEntryById(item.id);
+                if (disposed || !status.unlocked || epoch !== vaultSessionEpoch) return;
+                if (!entry.username) {
+                  toastVault('该条目未填写账号');
+                  return;
+                }
+                await copyTextWithToast(entry.username, toastVault, '已复制账号');
+              } catch (err) {
+                if (disposed || !status.unlocked || epoch !== vaultSessionEpoch) return;
+                toastVault(formatUserFacingVaultError(err));
+              }
+            },
+          });
+        }
+        if (item.kind === 'website' || item.kind === 'api_key') {
+          items.push(
+            {
+              id: 'cv-card-copy-url',
+              label: item.kind === 'api_key' ? '复制接口地址' : '复制网址',
+              icon: 'link',
+              onSelect: async () => {
+                const epoch = vaultSessionEpoch;
+                try {
+                  const entry = await loadEntryById(item.id);
+                  if (disposed || !status.unlocked || epoch !== vaultSessionEpoch) return;
+                  const raw = item.kind === 'api_key' ? entry.baseUrl : entry.url;
+                  if (!raw) {
+                    toastVault('该条目未填写网址');
+                    return;
+                  }
+                  await copyTextWithToast(raw, toastVault, '已复制网址');
+                } catch (err) {
+                  if (disposed || !status.unlocked || epoch !== vaultSessionEpoch) return;
+                  toastVault(formatUserFacingVaultError(err));
+                }
+              },
+            },
+            {
+              id: 'cv-card-open-url',
+              label: '安全打开网址',
+              icon: 'external-link',
+              onSelect: async () => {
+                const epoch = vaultSessionEpoch;
+                try {
+                  const entry = await loadEntryById(item.id);
+                  if (disposed || !status.unlocked || epoch !== vaultSessionEpoch) return;
+                  const raw = item.kind === 'api_key' ? entry.baseUrl : entry.url;
+                  const safe = validateSafeHttpUrl(raw);
+                  if (!safe) {
+                    toastVault('该条目未填写有效网址');
+                    return;
+                  }
+                  const ok = await openSafeExternalUrl(safe, nativeWindows, callInvoke);
+                  if (!ok) toastVault('无法打开网址');
+                } catch (err) {
+                  if (disposed || !status.unlocked || epoch !== vaultSessionEpoch) return;
+                  toastVault(formatUserFacingVaultError(err));
+                }
+              },
+            },
+          );
+        }
+        if (item.kind === 'server') {
+          items.push({
+            id: 'cv-card-copy-ssh',
+            label: '复制 SSH 连接命令',
+            icon: 'terminal',
+            onSelect: async () => {
+              const epoch = vaultSessionEpoch;
+              try {
+                const entry = await loadEntryById(item.id);
+                if (disposed || !status.unlocked || epoch !== vaultSessionEpoch) return;
+                const ssh = formatServerConnectCommand(entry);
+                if (!ssh) {
+                  toastVault('该条目未填写服务器地址');
+                  return;
+                }
+                await copyTextWithToast(ssh, toastVault, '已复制 SSH 连接命令');
+              } catch (err) {
+                if (disposed || !status.unlocked || epoch !== vaultSessionEpoch) return;
+                toastVault(formatUserFacingVaultError(err));
+              }
+            },
+          });
+        }
+        items.push(
+          { type: 'separator' },
+          {
+            id: 'cv-card-edit',
+            label: '编辑密钥',
+            icon: 'edit',
+            disabled: busy,
+            preventFocusRestore: true,
+            onSelect: async () => {
+              touchActivity();
+              if (busy || !status.unlocked) return;
+              if (!confirmDiscardIfDirty(`edit:${item.id}`, cardEl)) return;
+              const epoch = vaultSessionEpoch;
+              try {
+                const entry = await loadEntryById(item.id);
+                if (disposed || !status.unlocked || epoch !== vaultSessionEpoch) return;
+                activeEntry = entry;
+                editingMode = true;
+                editingDraftKind = entry.kind;
+                editingDraft = null;
+                editorDirty = false;
+                const cards = unlockedView.querySelector<HTMLElement>('.cvCards');
+                const detail = unlockedView.querySelector<HTMLElement>('.cvDetailCol');
+                if (cards) renderCardsOnly(cards);
+                if (detail) renderDetailOnly(detail);
+              } catch (err) {
+                if (disposed || !status.unlocked || epoch !== vaultSessionEpoch) return;
+                toastVault(formatUserFacingVaultError(err));
+              }
+            },
+          },
+          {
+            id: 'cv-card-delete',
+            label: '删除密钥',
+            icon: 'trash',
+            danger: true,
+            disabled: busy,
+            preventFocusRestore: true,
+            onSelect: async () => {
+              touchActivity();
+              if (busy || !status.unlocked) return;
+              if (!confirmDiscardIfDirty(`del:${item.id}`, cardEl)) return;
+              const epoch = vaultSessionEpoch;
+              try {
+                const entry = await loadEntryById(item.id);
+                if (disposed || !status.unlocked || epoch !== vaultSessionEpoch) return;
+                activeEntry = entry;
+                editingMode = false;
+                editingDraft = null;
+                editorDirty = false;
+                const cards = unlockedView.querySelector<HTMLElement>('.cvCards');
+                const detail = unlockedView.querySelector<HTMLElement>('.cvDetailCol');
+                if (cards) renderCardsOnly(cards);
+                if (detail) renderDetailOnly(detail);
+                // C6: Arm delete confirmation and explicitly focus delBtn so blur guard does not disarm it!
+                activeDetailDeleteArm?.();
+                activeDetailDelBtn?.focus();
+              } catch (err) {
+                if (disposed || !status.unlocked || epoch !== vaultSessionEpoch) return;
+                toastVault(formatUserFacingVaultError(err));
+              }
+            },
+          },
+        );
+        return items;
+      }
+
+      // H5: Unlocked list & detail blank areas
+      const items: ContextMenuEntry[] = [
+        {
+          id: 'cv-blank-add',
+          label: '存入新密钥',
+          icon: 'plus',
+          disabled: busy,
+          preventFocusRestore: true,
+          onSelect: () => {
+            touchActivity();
+            if (busy) return;
+            if (!confirmDiscardIfDirty('add-ctx')) return;
+            editingMode = true;
+            editingDraftKind = 'website';
+            editingDraft = null;
+            editorDirty = false;
+            activeEntry = null;
+            const cards = unlockedView.querySelector<HTMLElement>('.cvCards');
+            const detail = unlockedView.querySelector<HTMLElement>('.cvDetailCol');
+            if (cards) renderCardsOnly(cards);
+            if (detail) renderDetailOnly(detail);
+          },
+        },
+        {
+          id: 'cv-blank-lock',
+          label: '立即锁定密码本',
+          icon: 'lock',
+          onSelect: () => void handleLock('密码本已锁定'),
+        },
+        {
+          id: 'cv-blank-clear-clip',
+          label: '立即清空安全剪贴板',
+          icon: 'shield-off',
+          onSelect: () => void clearSafeClipboard(),
+        },
+        { type: 'separator' },
+        {
+          id: 'cv-blank-refresh',
+          label: '刷新密码本状态',
+          icon: 'refresh',
+          disabled: editingMode || busy,
+          onSelect: () => void refreshStatus(),
+        },
+      ];
+      if (nativeWindows) {
+        items.push({
+          id: 'cv-blank-export',
+          label: '导出加密备份',
+          icon: 'download',
+          onSelect: async () => {
+            try {
+              const path = await callInvoke<string | null>('cloud_vault_export_encrypted');
+              if (path) toastVault('已导出加密备份');
+            } catch (err) {
+              toastVault(formatUserFacingVaultError(err));
+            }
+          },
+        });
+      }
+      items.push({
+        id: 'cv-blank-search',
+        label: '聚焦搜索框',
+        icon: 'search',
+        shortcut: 'Ctrl+F',
+        preventFocusRestore: true,
+        onSelect: () => {
+          activeSearchInput?.focus();
+          activeSearchInput?.select?.();
+        },
+      });
+      if (filter !== 'all' || searchQuery.trim()) {
+        items.push({
+          id: 'cv-blank-clear-filter',
+          label: '清除筛选条件',
+          icon: 'filter-x',
+          onSelect: () => {
+            filter = 'all';
+            searchQuery = '';
+            renderUnlocked();
+          },
+        });
+      }
+      return items;
+    },
+  });
 
   render();
   notifyLockState();
@@ -2240,6 +2817,7 @@ export function initCloudSecrets(options: CloudSecretsOptions): CloudSecretsCont
     },
     dispose() {
       disposed = true;
+      unregisterVaultContextMenu();
       for (const unlisten of unlistenFns) {
         try { unlisten(); } catch { /* ignore */ }
       }

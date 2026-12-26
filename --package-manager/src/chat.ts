@@ -1,3 +1,13 @@
+import {
+  buildEditableMenuItems,
+  copyTextWithToast,
+  getCodeBlockSource,
+  getSvgBlockActions,
+  getSvgDialogMeta,
+  isContextMenuOpen,
+  registerContextMenuProvider,
+  type ContextMenuEntry,
+} from './contextMenu.ts';
 import { copyButton } from './copyButton.ts';
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { PREVIEW_AI_MODELS } from './previewModels.ts';
@@ -174,7 +184,17 @@ export function setupChat(
   let panelOpen = Boolean(hostOptions.standaloneHistory);
   let historyPopOpen = false;
   let configuring = false;
+  let lastReplySource = '';
   const senderId = crypto.randomUUID();
+  const articleMeta = new WeakMap<
+    HTMLElement,
+    { role: 'user' | 'assistant' | 'notice'; rawText: string; isLatest: boolean; onEdit?: () => void }
+  >();
+  const histRowMeta = new WeakMap<
+    HTMLElement,
+    { chat: Conversation; delBtn: HTMLButtonElement; armDelete: () => void }
+  >();
+  const engineCardMeta = new WeakMap<HTMLElement, Settings>();
 
   const notifyDockLayout = () => hostOptions.onDockLayoutChange?.();
   let lastComposerHeight = 0;
@@ -222,6 +242,7 @@ export function setupChat(
 
   interface InlineConfirm {
     isArmed: () => boolean;
+    arm: () => void;
     disarm: () => void;
     handleClick: (onConfirmed: () => void) => void;
   }
@@ -277,6 +298,7 @@ export function setupChat(
 
     return {
       isArmed: () => armed,
+      arm,
       disarm,
       handleClick(onConfirmed: () => void) {
         if (!armed) {
@@ -453,6 +475,7 @@ export function setupChat(
         modelSnapshot = currentModelSnapshot();
         setSectionDirty('models', false);
       };
+      engineCardMeta.set(card, config);
       strip.append(card);
     }
     const addCard = document.createElement('button');
@@ -754,6 +777,11 @@ export function setupChat(
     article.dataset.label = label;
     article.className = type;
     article.textContent = text;
+    articleMeta.set(article, {
+      role: type === 'notice' ? 'notice' : 'assistant',
+      rawText: text,
+      isLatest: false,
+    });
     log.appendChild(article);
     return article;
   }
@@ -768,12 +796,7 @@ export function setupChat(
     const actions = document.createElement('div');
     actions.className = 'userActions';
     actions.append(copyButton('复制', question, 'userActBtn'));
-    const editBtn = document.createElement('button');
-    editBtn.type = 'button';
-    editBtn.className = 'userActBtn';
-    editBtn.textContent = '编辑重发';
-    editBtn.title = '载入到输入框重新编辑发送';
-    editBtn.onclick = () => {
+    const loadForEdit = () => {
       if (active) return;
       input.value = question;
       resizeComposer();
@@ -783,8 +806,15 @@ export function setupChat(
         input.setSelectionRange(len, len);
       }
     };
+    const editBtn = document.createElement('button');
+    editBtn.type = 'button';
+    editBtn.className = 'userActBtn';
+    editBtn.textContent = '编辑重发';
+    editBtn.title = '载入到输入框重新编辑发送';
+    editBtn.onclick = loadForEdit;
     actions.append(editBtn);
     article.append(body, actions);
+    articleMeta.set(article, { role: 'user', rawText: question, isLatest: false, onEdit: loadForEdit });
     log.appendChild(article);
     return article;
   }
@@ -801,6 +831,11 @@ export function setupChat(
   function showAnswer(target: HTMLElement, source: string, latest: boolean, statusNote = '') {
     const seq = String(++mdRenderSeq);
     target.dataset.mdSeq = seq;
+    if (target === answer) {
+      lastReplySource = source;
+    } else {
+      articleMeta.set(target, { role: 'assistant', rawText: source, isLatest: latest });
+    }
     const actions = document.createElement('div');
     actions.className = 'answerActions';
     if (statusNote) {
@@ -986,6 +1021,7 @@ export function setupChat(
       };
 
       row.append(item, del);
+      histRowMeta.set(row, { chat, delBtn: del, armDelete: () => delConfirm.arm() });
       rows.push(row);
     }
 
@@ -1030,6 +1066,7 @@ export function setupChat(
     }
     reply.classList.remove('show');
     answer.textContent = '';
+    lastReplySource = '';
     hostOptions.onReplyClose?.();
     notifyDockLayout();
     renderHistory();
@@ -1273,6 +1310,8 @@ export function setupChat(
         if (target) showAnswer(target, text, true);
         if (renderToQuick) showAnswer(answer, text, true);
       } else if (markdownModule) {
+        if (target) articleMeta.set(target, { role: 'assistant', rawText: text, isLatest: true });
+        if (renderToQuick) lastReplySource = text;
         if (!streamState) {
           streamState = markdownModule.createStreamMarkdown();
           if (target) target.replaceChildren(streamState.root);
@@ -1280,8 +1319,14 @@ export function setupChat(
         }
         markdownModule.updateStreamMarkdown(streamState, text);
       } else {
-        if (target) target.replaceChildren(plainMarkdownFallback(text));
-        if (renderToQuick) answer.replaceChildren(plainMarkdownFallback(text));
+        if (target) {
+          articleMeta.set(target, { role: 'assistant', rawText: text, isLatest: true });
+          target.replaceChildren(plainMarkdownFallback(text));
+        }
+        if (renderToQuick) {
+          lastReplySource = text;
+          answer.replaceChildren(plainMarkdownFallback(text));
+        }
       }
       if (renderToLog) {
         if (follow) scrollLogToBottom(false);
@@ -1451,6 +1496,7 @@ export function setupChat(
     }
   };
   addEventListener('keydown', e => {
+    if (isContextMenuOpen()) return;
     if (e.isComposing || document.querySelector('dialog[open]')) return;
     if (!isChatContextActive() || isInOtherModuleInput(e.target)) return;
     const lowerKey = e.key.toLowerCase();
@@ -1539,6 +1585,517 @@ export function setupChat(
     busy(0);
     send.disabled = false;
   }
+  const openDockModelPopover = () => {
+    const pop = el('dockModelPop');
+    const pill = el('dockModelPill');
+    if (!pop || active) return;
+    pop.classList.add('open');
+    pill?.setAttribute('aria-expanded', 'true');
+    notifyDockLayout();
+  };
+
+  registerContextMenuProvider({
+    id: 'chat-svg-dialog',
+    priority: 100,
+    match(ctx) {
+      return typeof ctx.target.closest === 'function' && Boolean(ctx.target.closest('.svgDialog'));
+    },
+    build(ctx) {
+      const dlg = ctx.target.closest<HTMLDialogElement>('.svgDialog');
+      const meta = getSvgDialogMeta(dlg);
+      if (!meta) return null;
+      return [
+        {
+          id: 'svg-dlg-bg',
+          label: meta.isDark() ? '切换浅色背景' : '切换深色背景',
+          icon: 'eye',
+          onSelect: () => meta.toggleBg(),
+        },
+        {
+          id: 'svg-dlg-copy',
+          label: '复制 SVG 源码',
+          icon: 'copy',
+          disabled: !meta.source,
+          onSelect: () => void copyTextWithToast(meta.source, toast, '已复制 SVG 源码'),
+        },
+        { type: 'separator' },
+        {
+          id: 'svg-dlg-close',
+          label: '关闭预览',
+          icon: 'close',
+          shortcut: 'Esc',
+          onSelect: () => meta.close(),
+        },
+      ];
+    },
+  });
+
+  registerContextMenuProvider({
+    id: 'chat-rich-entities',
+    priority: 80,
+    match(ctx) {
+      if (typeof ctx.target.closest !== 'function') return false;
+      if (!ctx.target.closest('#chatPanel, #dockRoot')) return false;
+      return Boolean(ctx.target.closest('a.md-link, .codeBlock'));
+    },
+    build(ctx) {
+      const linkEl = ctx.target.closest<HTMLAnchorElement>('a.md-link');
+      if (linkEl) {
+        const href = linkEl.dataset?.href || linkEl.getAttribute?.('href') || linkEl.href || '';
+        const text = linkEl.textContent?.trim() || href;
+        return [
+          {
+            id: 'chat-link-open',
+            label: '在浏览器中打开链接',
+            icon: 'external-link',
+            disabled: !href,
+            onSelect: () => void openSafeExternalUrl(href, native).catch(() => toast('无法打开链接')),
+          },
+          {
+            id: 'chat-link-copy-url',
+            label: '复制链接地址',
+            icon: 'link',
+            disabled: !href,
+            onSelect: () => void copyTextWithToast(href, toast, '已复制链接地址'),
+          },
+          {
+            id: 'chat-link-copy-text',
+            label: '复制链接文字',
+            icon: 'copy',
+            disabled: !text,
+            onSelect: () => void copyTextWithToast(text, toast, '已复制链接文字'),
+          },
+        ];
+      }
+
+      const blockEl = ctx.target.closest<HTMLElement>('.codeBlock');
+      if (blockEl) {
+        const svgMeta = getSvgBlockActions(blockEl);
+        if (svgMeta || blockEl.dataset?.svgBlock === 'true') {
+          const source = svgMeta?.source || getCodeBlockSource(blockEl) || blockEl.querySelector('code')?.textContent || '';
+          const items: ContextMenuEntry[] = [];
+          if (svgMeta) {
+            items.push(
+              {
+                id: 'chat-svg-zoom',
+                label: '放大预览 SVG',
+                icon: 'zoom-in',
+                preventFocusRestore: true,
+                onSelect: () => svgMeta.enlarge(),
+              },
+              {
+                id: 'chat-svg-toggle',
+                label: svgMeta.isSourceShown() ? '预览图像' : '查看源码',
+                icon: svgMeta.isSourceShown() ? 'eye' : 'code',
+                onSelect: () => svgMeta.toggleView(),
+              },
+            );
+          }
+          items.push({
+            id: 'chat-svg-copy',
+            label: '复制 SVG 源码',
+            icon: 'copy',
+            disabled: !source,
+            onSelect: () => void copyTextWithToast(source, toast, '已复制 SVG 源码'),
+          });
+          return items;
+        }
+
+        const source = getCodeBlockSource(blockEl) ?? blockEl.querySelector('code')?.textContent ?? '';
+        const items: ContextMenuEntry[] = [];
+        if (ctx.selectionText) {
+          items.push({
+            id: 'chat-code-copy-sel',
+            label: '复制选中代码',
+            icon: 'copy',
+            shortcut: 'Ctrl+C',
+            onSelect: () => void copyTextWithToast(ctx.selectionText, toast, '已复制选中代码'),
+          });
+        }
+        items.push({
+          id: 'chat-code-copy-all',
+          label: '复制全部代码',
+          icon: 'code',
+          disabled: !source,
+          onSelect: () => void copyTextWithToast(source, toast, '已复制代码'),
+        });
+        return items;
+      }
+      return null;
+    },
+  });
+
+  registerContextMenuProvider({
+    id: 'chat-items-and-composer',
+    priority: 60,
+    match(ctx) {
+      if (typeof ctx.target.closest !== 'function') return false;
+      return Boolean(
+        ctx.target.closest('#chatHistoryTrigger, .chatHistRow, #chatLog article, #cmdIn, #dockRoot #replyTxt, #aiEngineCards .engine-card:not(.add)'),
+      );
+    },
+    build(ctx) {
+      // K2: AI model config card in Settings
+      const engineCard = ctx.target.closest<HTMLElement>('#aiEngineCards .engine-card:not(.add)');
+      if (engineCard) {
+        const cfg = engineCardMeta.get(engineCard);
+        if (!cfg) return null;
+        const canDelete = native && !fields.disabled && profiles.value === cfg.id && !clear.disabled;
+        const items: ContextMenuEntry[] = [
+          {
+            id: 'ai-card-select',
+            label: '选中编辑此配置',
+            icon: 'edit',
+            disabled: Boolean(fields.disabled),
+            onSelect: () => engineCard.click(),
+          },
+          {
+            id: 'ai-card-add',
+            label: '新增模型配置',
+            icon: 'plus',
+            disabled: Boolean(fields.disabled),
+            preventFocusRestore: true,
+            onSelect: () => {
+              if (fields.disabled) return;
+              fill();
+              modelSnapshot = '';
+              syncModelDirty();
+              profileName.focus();
+            },
+          },
+        ];
+        if (canDelete) {
+          items.push({ type: 'separator' });
+          items.push({
+            id: 'ai-card-delete',
+            label: '删除此配置',
+            icon: 'trash',
+            danger: true,
+            preventFocusRestore: true,
+            onSelect: () => {
+              clearConfirm.arm();
+              clear.focus();
+            },
+          });
+        }
+        return items;
+      }
+
+      // C1: History row
+      const histRow = ctx.target.closest<HTMLElement>('.chatHistRow');
+      if (histRow) {
+        const meta = histRowMeta.get(histRow);
+        if (!meta) return null;
+        const isCurrent = !!current.turns.length && meta.chat.id === current.id;
+        const items: ContextMenuEntry[] = [];
+        if (!isCurrent) {
+          items.push({
+            id: 'chat-hist-switch',
+            label: '切换到此会话',
+            icon: 'chat',
+            disabled: Boolean(active),
+            onSelect: () => {
+              setHistoryPop(false);
+              selectChat(meta.chat, true);
+            },
+          });
+        }
+        items.push(
+          {
+            id: 'chat-hist-new',
+            label: '新建对话',
+            icon: 'plus',
+            shortcut: 'Ctrl+N',
+            disabled: Boolean(active),
+            onSelect: () => startNewChat(),
+          },
+          {
+            id: 'chat-hist-copy-title',
+            label: '复制会话标题',
+            icon: 'copy',
+            onSelect: () => void copyTextWithToast(chatTitle(meta.chat), toast, '已复制会话标题'),
+          },
+          { type: 'separator' },
+          {
+            id: 'chat-hist-del',
+            label: '删除此会话',
+            icon: 'trash',
+            danger: true,
+            disabled: Boolean(active),
+            preventFocusRestore: true,
+            onSelect: () => {
+              meta.armDelete();
+              meta.delBtn.focus();
+            },
+          },
+        );
+        return items;
+      }
+
+      // C1: History trigger bar
+      if (ctx.target.closest('#chatHistoryTrigger')) {
+        const hasTurns = current.turns.length > 0;
+        return [
+          {
+            id: 'chat-trig-new',
+            label: '新建对话',
+            icon: 'plus',
+            shortcut: 'Ctrl+N',
+            disabled: Boolean(active),
+            onSelect: () => startNewChat(),
+          },
+          {
+            id: 'chat-trig-copy',
+            label: '复制会话标题',
+            icon: 'copy',
+            disabled: !hasTurns,
+            onSelect: () => void copyTextWithToast(chatTitle(current), toast, '已复制会话标题'),
+          },
+          { type: 'separator' },
+          {
+            id: 'chat-trig-del',
+            label: '删除此会话',
+            icon: 'trash',
+            danger: true,
+            disabled: Boolean(active) || !hasTurns,
+            preventFocusRestore: true,
+            onSelect: () => {
+              removeConfirm.arm();
+              remove.focus();
+            },
+          },
+        ];
+      }
+
+      // C4 / I1: Chat composer #cmdIn
+      if (ctx.target.closest('#cmdIn') && ctx.editable) {
+        const items = buildEditableMenuItems(ctx.editable, { nativeWindows: native, toast });
+        items.push({ type: 'separator' });
+        if (active) {
+          items.push({
+            id: 'chat-in-stop',
+            label: '停止生成',
+            icon: 'stop',
+            danger: true,
+            onSelect: () => stop?.(),
+          });
+        } else {
+          items.push({
+            id: 'chat-in-send',
+            label: '发送消息',
+            icon: 'send',
+            shortcut: 'Enter',
+            disabled: !input.value.trim(),
+            onSelect: () => void submit(false),
+          });
+        }
+        items.push({
+          id: 'chat-in-model',
+          label: '切换 AI 模型',
+          icon: 'sparkles',
+          disabled: Boolean(active),
+          onSelect: () => openDockModelPopover(),
+        });
+        return items;
+      }
+
+      // I2: Quick Chat reply body
+      if (ctx.target.closest('#dockRoot #replyTxt')) {
+        const items: ContextMenuEntry[] = [];
+        if (ctx.selectionText) {
+          items.push({
+            id: 'qc-reply-copy-sel',
+            label: '复制选中内容',
+            icon: 'copy',
+            shortcut: 'Ctrl+C',
+            onSelect: () => void copyTextWithToast(ctx.selectionText, toast, '已复制'),
+          });
+        }
+        const mdSource = lastReplySource || answer.textContent?.trim() || '';
+        items.push({
+          id: 'qc-reply-copy-md',
+          label: '复制回复全文 (Markdown)',
+          icon: 'copy',
+          disabled: !mdSource,
+          onSelect: () => void copyTextWithToast(mdSource, toast, '已复制回复'),
+        });
+        if (active) {
+          items.push({
+            id: 'qc-reply-stop',
+            label: '停止生成',
+            icon: 'stop',
+            danger: true,
+            onSelect: () => stop?.(),
+          });
+        } else {
+          items.push({
+            id: 'qc-reply-regen',
+            label: '重新生成回答',
+            icon: 'refresh',
+            disabled: !current.turns.length,
+            onSelect: () => void submit(true),
+          });
+        }
+        items.push(
+          { type: 'separator' },
+          {
+            id: 'qc-reply-handoff',
+            label: '转入主工作台继续对话',
+            icon: 'external-link',
+            onSelect: () => el('replyOpenFull')?.click(),
+          },
+          {
+            id: 'qc-reply-close',
+            label: '收起回复',
+            icon: 'close',
+            onSelect: () => el('replyX')?.click(),
+          },
+        );
+        return items;
+      }
+
+      // C2: Chat message bubbles
+      const articleEl = ctx.target.closest<HTMLElement>('#chatLog article');
+      if (articleEl) {
+        const meta = articleMeta.get(articleEl);
+        if (!meta || meta.role === 'notice') return null;
+        if (meta.role === 'user') {
+          const items: ContextMenuEntry[] = [];
+          if (ctx.selectionText) {
+            items.push({
+              id: 'chat-user-copy-sel',
+              label: '复制选中内容',
+              icon: 'copy',
+              shortcut: 'Ctrl+C',
+              onSelect: () => void copyTextWithToast(ctx.selectionText, toast, '已复制'),
+            });
+          }
+          items.push(
+            {
+              id: 'chat-user-copy-all',
+              label: '复制消息全文',
+              icon: 'copy',
+              onSelect: () => void copyTextWithToast(meta.rawText, toast, '已复制消息'),
+            },
+            {
+              id: 'chat-user-edit',
+              label: '载入输入框编辑重发',
+              icon: 'edit',
+              disabled: Boolean(active),
+              preventFocusRestore: true,
+              onSelect: () => meta.onEdit?.(),
+            },
+          );
+          return items;
+        }
+
+        // Assistant bubble
+        const items: ContextMenuEntry[] = [];
+        if (ctx.selectionText) {
+          items.push({
+            id: 'chat-ai-copy-sel',
+            label: '复制选中内容',
+            icon: 'copy',
+            shortcut: 'Ctrl+C',
+            onSelect: () => void copyTextWithToast(ctx.selectionText, toast, '已复制'),
+          });
+        }
+        const plainText = articleEl.querySelector('.markdown')?.textContent?.trim() || meta.rawText;
+        items.push(
+          {
+            id: 'chat-ai-copy-md',
+            label: '复制回复全文 (Markdown)',
+            icon: 'copy',
+            disabled: !meta.rawText,
+            onSelect: () => void copyTextWithToast(meta.rawText, toast, '已复制回复'),
+          },
+          {
+            id: 'chat-ai-copy-plain',
+            label: '复制纯文本',
+            icon: 'file-text',
+            disabled: !plainText,
+            onSelect: () => void copyTextWithToast(plainText, toast, '已复制纯文本'),
+          },
+        );
+        if (meta.isLatest) {
+          items.push({ type: 'separator' });
+          if (active) {
+            items.push({
+              id: 'chat-ai-stop',
+              label: '停止生成',
+              icon: 'stop',
+              danger: true,
+              onSelect: () => stop?.(),
+            });
+          } else {
+            items.push({
+              id: 'chat-ai-regen',
+              label: '重新生成回答',
+              icon: 'refresh',
+              onSelect: () => void submit(true),
+            });
+          }
+        }
+        return items;
+      }
+      return null;
+    },
+  });
+
+  registerContextMenuProvider({
+    id: 'chat-blank',
+    priority: 40,
+    match(ctx) {
+      if (typeof ctx.target.closest !== 'function') return false;
+      if (!ctx.target.closest('#chatLogWrap, #chatPanel')) return false;
+      return !ctx.editable && !ctx.selectionText;
+    },
+    build() {
+      return [
+        {
+          id: 'chat-blank-new',
+          label: '新建对话',
+          icon: 'plus',
+          shortcut: 'Ctrl+N',
+          disabled: Boolean(active),
+          onSelect: () => startNewChat(),
+        },
+        {
+          id: 'chat-blank-focus',
+          label: '聚焦输入框',
+          icon: 'edit',
+          shortcut: 'Ctrl+K',
+          preventFocusRestore: true,
+          onSelect: () => input?.focus(),
+        },
+        {
+          id: 'chat-blank-model',
+          label: '切换 AI 模型',
+          icon: 'sparkles',
+          disabled: Boolean(active),
+          onSelect: () => openDockModelPopover(),
+        },
+        {
+          id: 'chat-blank-bottom',
+          label: '滚动到底部',
+          icon: 'arrow-down',
+          disabled: isNearBottom(log, 64),
+          onSelect: () => scrollLogToBottom(true),
+        },
+        { type: 'separator' },
+        {
+          id: 'chat-blank-settings',
+          label: '前往 AI 模型设置',
+          icon: 'settings',
+          onSelect: () => {
+            if (hostOptions.onOpenSettings) hostOptions.onOpenSettings();
+            else openSettings('models');
+          },
+        },
+      ];
+    },
+  });
+
   void init();
   return {
     getModels: () => configs,

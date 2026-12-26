@@ -7,7 +7,7 @@ use std::{
 };
 
 #[cfg(target_os = "windows")]
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, WebviewWindow};
 #[cfg(target_os = "windows")]
 use zeroize::{Zeroize, Zeroizing};
 
@@ -15,6 +15,28 @@ use super::{sha256, vault_crypto::ct_eq_32};
 
 #[cfg(target_os = "windows")]
 pub(crate) const DEFAULT_CLIPBOARD_CLEAR_SECS: u64 = 30;
+
+/// Maximum UTF-16 code units read by `read_clipboard_text` (524,288 units = 1 MiB).
+pub(crate) const MAX_CLIPBOARD_READ_UTF16_UNITS: usize = 512 * 1024;
+
+/// Decodes a Windows `CF_UNICODETEXT` UTF-16 buffer up to the first NUL terminator,
+/// capped at `MAX_CLIPBOARD_READ_UTF16_UNITS` (1 MiB of UTF-16). If truncation splits
+/// a UTF-16 surrogate pair right at the limit, the dangling lead surrogate is dropped.
+pub(crate) fn decode_clipboard_utf16(units: &[u16], truncated_at_limit: bool) -> String {
+    let capped_len = units.len().min(MAX_CLIPBOARD_READ_UTF16_UNITS);
+    let capped = &units[..capped_len];
+    let end = capped.iter().position(|&c| c == 0).unwrap_or(capped.len());
+    let mut slice = &capped[..end];
+    let was_truncated = truncated_at_limit || units.len() > MAX_CLIPBOARD_READ_UTF16_UNITS;
+    if was_truncated
+        && end == MAX_CLIPBOARD_READ_UTF16_UNITS
+        && let Some(&last) = slice.last()
+        && (0xD800..=0xDBFF).contains(&last)
+    {
+        slice = &slice[..slice.len() - 1];
+    }
+    String::from_utf16_lossy(slice)
+}
 
 #[cfg(target_os = "windows")]
 mod win32_clip {
@@ -341,6 +363,70 @@ fn clear_clipboard_if_matching(expected_seq: u32, expected_hash: &[u8; 32]) -> b
     cleared
 }
 
+#[cfg(target_os = "windows")]
+struct ClipboardOpenGuard;
+
+#[cfg(target_os = "windows")]
+impl Drop for ClipboardOpenGuard {
+    fn drop(&mut self) {
+        unsafe {
+            win32_clip::CloseClipboard();
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+struct GlobalLockGuard(*mut std::ffi::c_void);
+
+#[cfg(target_os = "windows")]
+impl Drop for GlobalLockGuard {
+    fn drop(&mut self) {
+        unsafe {
+            win32_clip::GlobalUnlock(self.0);
+        }
+    }
+}
+
+/// Pure read-only Windows clipboard text read. Never calls `EmptyClipboard` or
+/// `SetClipboardData`, never modifies the OS clipboard sequence number or
+/// `SecretClipboardManager` state, and never logs clipboard content.
+#[cfg(target_os = "windows")]
+fn read_clipboard_text_readonly() -> Result<String, String> {
+    open_clipboard_with_retry(None)?;
+    let _clip_guard = ClipboardOpenGuard;
+
+    let handle = unsafe { win32_clip::GetClipboardData(win32_clip::CF_UNICODETEXT) };
+    if handle.is_null() {
+        return Ok(String::new());
+    }
+    let byte_size = unsafe { win32_clip::GlobalSize(handle) };
+    if byte_size < 2 {
+        return Ok(String::new());
+    }
+    let ptr = unsafe { win32_clip::GlobalLock(handle) };
+    if ptr.is_null() {
+        return Err("读取系统剪贴板失败".into());
+    }
+    let _lock_guard = GlobalLockGuard(handle);
+
+    let total_u16 = byte_size / 2;
+    let max_u16 = total_u16.min(MAX_CLIPBOARD_READ_UTF16_UNITS);
+    let slice = unsafe { std::slice::from_raw_parts(ptr.cast::<u16>(), max_u16) };
+    Ok(decode_clipboard_utf16(
+        slice,
+        total_u16 > MAX_CLIPBOARD_READ_UTF16_UNITS,
+    ))
+}
+
+#[cfg(target_os = "windows")]
+#[tauri::command]
+pub(crate) async fn read_clipboard_text(window: WebviewWindow) -> Result<String, String> {
+    crate::desktop::ensure_chat_window(&window)?;
+    tauri::async_runtime::spawn_blocking(read_clipboard_text_readonly)
+        .await
+        .map_err(|_| "读取系统剪贴板任务意外中断".to_string())?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -356,5 +442,33 @@ mod tests {
         // Sequence same but content altered: never clear!
         assert!(!should_clear_clipboard(42, 42, &digest, "hello"));
         assert!(!should_clear_clipboard(42, 42, &digest, ""));
+    }
+
+    #[test]
+    fn decode_clipboard_utf16_handles_empty_nul_unicode_and_cap() {
+        assert_eq!(decode_clipboard_utf16(&[], false), "");
+        assert_eq!(decode_clipboard_utf16(&[0], false), "");
+
+        let sample = "案匣 Trove 🚀\r\n第二行";
+        let mut units: Vec<u16> = sample.encode_utf16().collect();
+        units.push(0);
+        units.extend("trailing-garbage".encode_utf16());
+        assert_eq!(decode_clipboard_utf16(&units, false), sample);
+
+        // Buffer without NUL terminator decodes completely when under limit.
+        let no_nul: Vec<u16> = "plain text".encode_utf16().collect();
+        assert_eq!(decode_clipboard_utf16(&no_nul, false), "plain text");
+
+        // Exceeding 1 MiB (524,288 UTF-16 code units) truncates cleanly at the cap.
+        let oversized = vec![b'a' as u16; MAX_CLIPBOARD_READ_UTF16_UNITS + 64];
+        let decoded = decode_clipboard_utf16(&oversized, false);
+        assert_eq!(decoded.len(), MAX_CLIPBOARD_READ_UTF16_UNITS);
+
+        // Truncating mid-surrogate-pair right at the limit strips the dangling high surrogate.
+        let mut split_surrogate = vec![b'x' as u16; MAX_CLIPBOARD_READ_UTF16_UNITS - 1];
+        split_surrogate.push(0xD83D); // lead surrogate of 🚀
+        let decoded_split = decode_clipboard_utf16(&split_surrogate, true);
+        assert_eq!(decoded_split.len(), MAX_CLIPBOARD_READ_UTF16_UNITS - 1);
+        assert!(!decoded_split.contains('\u{FFFD}'));
     }
 }

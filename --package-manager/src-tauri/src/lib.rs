@@ -169,6 +169,7 @@ pub fn run() {
             cloud::drive_ops::cloud_vault_change_master_password,
             cloud::drive_ops::cloud_vault_set_idle_timeout,
             cloud::drive_ops::cloud_vault_set_security_prefs,
+            cloud::clipboard::read_clipboard_text,
             cloud::drive_ops::cloud_vault_copy_secret,
             cloud::drive_ops::cloud_vault_clear_clipboard,
             cloud::drive_ops::cloud_vault_touch_activity,

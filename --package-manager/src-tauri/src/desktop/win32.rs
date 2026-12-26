@@ -10,7 +10,7 @@ use std::{
 use winapi::{
     shared::{
         minwindef::{DWORD, LPARAM, LRESULT, UINT, WPARAM},
-        windef::{HWND, POINT},
+        windef::{HWND, POINT, RECT},
     },
     um::{
         commctrl::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
@@ -18,13 +18,13 @@ use winapi::{
         errhandlingapi::GetLastError,
         winuser::{
             AppendMenuW, AttachThreadInput, BringWindowToTop, CreatePopupMenu, DestroyMenu,
-            GWL_EXSTYLE, GetCursorPos, GetForegroundWindow, GetWindowLongW,
+            GWL_EXSTYLE, GetCursorPos, GetForegroundWindow, GetWindowLongW, GetWindowRect,
             GetWindowThreadProcessId, HWND_NOTOPMOST, HWND_TOPMOST, IsIconic, IsWindow,
             IsWindowVisible, KillTimer, MF_SEPARATOR, MF_STRING, MOD_ALT, MOD_NOREPEAT,
             PostMessageW, RegisterHotKey, SPI_SETWORKAREA, SW_HIDE, SW_RESTORE, SW_SHOW,
             SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
             SWP_NOZORDER, SWP_SHOWWINDOW, SetActiveWindow, SetForegroundWindow, SetTimer,
-            SetWindowLongW, SetWindowPos, ShowWindow, TPM_LEFTALIGN, TPM_RETURNCMD,
+            SetWindowLongW, SetWindowPos, ShowWindow, TPM_LEFTALIGN, TPM_RETURNCMD, TPM_RIGHTALIGN,
             TPM_RIGHTBUTTON, TPM_TOPALIGN, TrackPopupMenuEx, UnregisterHotKey, VK_SPACE, WM_APP,
             WM_DISPLAYCHANGE, WM_ENDSESSION, WM_HOTKEY, WM_NCDESTROY, WM_NULL, WM_SETTINGCHANGE,
             WM_TIMER, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
@@ -506,9 +506,49 @@ unsafe extern "system" fn main_window_proc(
     }
 }
 
-/// Shows an unclipped native Win32 context menu at the current screen cursor position
-/// and returns the chosen item ID (`0` if dismissed without selection).
-pub(super) fn show_native_popup_menu(owner: HWND, entries: &[(u32, Option<&str>)]) -> u32 {
+/// Computes the inward-opening native popup menu anchor `(x, y, align_right)` for a
+/// keyboard-invoked menu next to a docked edge capsule so it never clips off-screen.
+pub(super) fn capsule_keyboard_menu_anchor(
+    left: i32,
+    top: i32,
+    right: i32,
+    docked_right: bool,
+) -> (i32, i32, bool) {
+    const GAP_PX: i32 = 4;
+    if docked_right {
+        (left.saturating_sub(GAP_PX), top, true)
+    } else {
+        (right.saturating_add(GAP_PX), top, false)
+    }
+}
+
+/// Returns the screen bounding rectangle `(left, top, right, bottom)` of a Win32 window.
+pub(super) fn get_window_rect(hwnd: HWND) -> Option<(i32, i32, i32, i32)> {
+    if hwnd.is_null() {
+        return None;
+    }
+    let mut rect = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    let ok = unsafe { GetWindowRect(hwnd, &mut rect) };
+    if ok != 0 {
+        Some((rect.left, rect.top, rect.right, rect.bottom))
+    } else {
+        None
+    }
+}
+
+/// Shows an unclipped native Win32 context menu at either an explicit screen anchor
+/// `(x, y, align_right)` or the current cursor position, returning the chosen item ID
+/// (`0` if dismissed without selection).
+pub(super) fn show_native_popup_menu(
+    owner: HWND,
+    entries: &[(u32, Option<&str>)],
+    anchor: Option<(i32, i32, bool)>,
+) -> u32 {
     if owner.is_null() {
         return 0;
     }
@@ -528,15 +568,29 @@ pub(super) fn show_native_popup_menu(owner: HWND, entries: &[(u32, Option<&str>)
                 }
             }
         }
-        let mut pt = POINT { x: 0, y: 0 };
-        let _ = GetCursorPos(&mut pt);
+        let (x, y, align_flag) = match anchor {
+            Some((ax, ay, align_right)) => (
+                ax,
+                ay,
+                if align_right {
+                    TPM_RIGHTALIGN
+                } else {
+                    TPM_LEFTALIGN
+                },
+            ),
+            None => {
+                let mut pt = POINT { x: 0, y: 0 };
+                let _ = GetCursorPos(&mut pt);
+                (pt.x, pt.y, TPM_LEFTALIGN)
+            }
+        };
         // MSDN pattern: ensure menu dismisses reliably when clicking outside.
         SetForegroundWindow(owner);
         let chosen = TrackPopupMenuEx(
             menu,
-            TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RIGHTBUTTON,
-            pt.x,
-            pt.y,
+            TPM_RETURNCMD | align_flag | TPM_TOPALIGN | TPM_RIGHTBUTTON,
+            x,
+            y,
             owner,
             null_mut(),
         );
@@ -753,5 +807,24 @@ mod tests {
 
         // Dropping while parked must join cleanly without hanging.
         drop(watcher);
+    }
+
+    #[test]
+    fn capsule_keyboard_menu_anchor_opens_inward_for_both_edges() {
+        // Right-docked capsule anchors to its left edge and right-aligns the popup inward.
+        assert_eq!(
+            capsule_keyboard_menu_anchor(1884, 420, 1920, true),
+            (1880, 420, true)
+        );
+        // Left-docked capsule anchors to its right edge and left-aligns the popup inward.
+        assert_eq!(
+            capsule_keyboard_menu_anchor(0, 420, 36, false),
+            (40, 420, false)
+        );
+        // Negative-coordinate secondary monitor on the left preserves accurate coordinates.
+        assert_eq!(
+            capsule_keyboard_menu_anchor(-36, 200, 0, true),
+            (-40, 200, true)
+        );
     }
 }

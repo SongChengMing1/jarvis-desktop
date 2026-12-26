@@ -760,7 +760,8 @@ test('bundle hygiene and excluded scope guardrails hold', () => {
   assert.ok(getPreviewFilesDataset().every(item => !item.name.startsWith('JARVIS-')));
 
   const cloudRs = readFileSync(new URL('../src-tauri/src/cloud.rs', import.meta.url), 'utf8');
-  assert.match(cloudRs, /auth\/drive\.file\s+https:\/\/www\.googleapis\.com\/auth\/drive\.readonly/);
+  assert.match(cloudRs, /GOOGLE_OAUTH_SCOPES:\s*&str\s*=\s*\n?\s*"https:\/\/www\.googleapis\.com\/auth\/drive\.file https:\/\/www\.googleapis\.com\/auth\/userinfo\.email"/);
+  assert.doesNotMatch(cloudRs, /GOOGLE_OAUTH_SCOPES[\s\S]{0,160}drive\.readonly/);
 
   const notesTs = readFileSync(new URL('../src/cloudNotes.ts', import.meta.url), 'utf8');
   assert.match(notesTs, /cloud_notes_upload_md_files/);

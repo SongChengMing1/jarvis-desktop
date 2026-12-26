@@ -202,6 +202,7 @@ test('Perf P0-1 & P2-1: built dist chunks isolate cloud/markdown/katex/hljs and 
     return [...code.matchAll(/from\s*["'](\.\/[^"']+)["']/g)].map(m => m[1]);
   };
 
+  assert.ok(staticImportsOf('shared-core').every(imp => !/(cloud|markdown|katex|hljs|note-markdown|news|trending|updater|previewSimulator)-/.test(imp)));
   for (const imp of staticImportsOf('index')) {
     assert.doesNotMatch(imp, /(cloud|markdown|katex|hljs|note-markdown|news|trending|previewSimulator)-/);
   }

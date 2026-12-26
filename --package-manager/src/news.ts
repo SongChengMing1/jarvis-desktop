@@ -1,5 +1,10 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { Settings } from './chat.ts';
+import {
+  copyTextWithToast,
+  registerContextMenuProvider,
+  type ContextMenuEntry,
+} from './contextMenu.ts';
 import { openSafeExternalUrl, safeExternalHref } from './safeUrl.ts';
 import { openSettings, registerSectionReset, setSectionDirty } from './settings.ts';
 import { builtins, collect, feedAddress, migrateSources, nextRefreshAt, parseTranslations, translatedStories, translationBatches, untranslatedTitles, refreshPeriod as period, uniqueStories, type RawStory, type Source, type Story } from './newsData.ts';
@@ -114,6 +119,11 @@ export function setupNews(
   let aiError = '';
   let selectedSource = '';
   let searchQuery = '';
+  const storyMeta = new WeakMap<HTMLElement, Story>();
+  const feedRowMeta = new WeakMap<
+    HTMLElement,
+    { source: Source; toggle: HTMLInputElement; removeBtn: HTMLButtonElement | null }
+  >();
   const saved = read<TranslationCache | null>(translationKey, null);
   let translationModel = saved?.key;
   let translations = new Map(saved?.entries.filter(([, title]) => /\p{Script=Han}/u.test(title)));
@@ -141,6 +151,7 @@ export function setupNews(
       state.textContent = data?.error || (data ? `${data.items.length} 条 · ${age(data.updated)}更新` : '尚未更新');
       state.classList.toggle('failed', !!data?.error);
       row.append(label, state);
+      let removeBtn: HTMLButtonElement | null = null;
       if (!builtins.some(b => b.url === source.url)) {
         const remove = document.createElement('button');
         remove.type = 'button';
@@ -153,8 +164,10 @@ export function setupNews(
           sourceRows();
           syncFeedDirty();
         };
+        removeBtn = remove;
         row.append(remove);
       }
+      feedRowMeta.set(row, { source, toggle, removeBtn });
       sourceList.append(row);
     }
   }
@@ -432,6 +445,7 @@ export function setupNews(
       button.title = [...new Set([item.title, item.original, item.link].filter(Boolean))].join('\n');
       button.append(title, meta);
       const safeLink = safeExternalHref(item.link);
+      storyMeta.set(button, item);
       button.onclick = () => {
         if (!native) return toast('浏览器预览使用模拟资讯');
         if (safeLink) void openSafeExternalUrl(safeLink, true).catch(() => toast('无法打开新闻原文'));
@@ -439,6 +453,7 @@ export function setupNews(
       if (container === expanded && safeLink) {
         const wrap = document.createElement('div');
         wrap.className = 'newsItemRow';
+        storyMeta.set(wrap, item);
         const copyBtn = document.createElement('button');
         copyBtn.type = 'button';
         copyBtn.className = 'icon-btn newsCopyBtn';
@@ -666,6 +681,189 @@ export function setupNews(
   if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
     document.addEventListener('visibilitychange', onVisibilityChange);
   }
+
+  const unregisterItemMenu = registerContextMenuProvider({
+    id: 'news-items-and-feeds',
+    priority: 60,
+    match(ctx) {
+      if (typeof ctx.target.closest !== 'function') return false;
+      return Boolean(ctx.target.closest('.newsItemRow, .newsItem, #feedSources li'));
+    },
+    build(ctx) {
+      const feedLi = ctx.target.closest<HTMLElement>('#feedSources li');
+      if (feedLi) {
+        const meta = feedRowMeta.get(feedLi);
+        if (!meta) return null;
+        const items: ContextMenuEntry[] = [
+          {
+            id: 'feed-toggle',
+            label: meta.source.enabled ? '停用此订阅源' : '启用此订阅源',
+            icon: meta.source.enabled ? 'eye-off' : 'eye',
+            onSelect: () => {
+              meta.toggle.checked = !meta.toggle.checked;
+              meta.toggle.onchange?.(new Event('change'));
+            },
+          },
+          {
+            id: 'feed-copy-url',
+            label: '复制订阅地址',
+            icon: 'link',
+            onSelect: () => void copyTextWithToast(meta.source.url, toast, '已复制订阅地址'),
+          },
+        ];
+        if (meta.removeBtn) {
+          items.push({ type: 'separator' });
+          items.push({
+            id: 'feed-remove',
+            label: '移除此订阅源',
+            icon: 'trash',
+            danger: true,
+            onSelect: () => meta.removeBtn?.click(),
+          });
+        }
+        return items;
+      }
+
+      const cardEl = ctx.target.closest<HTMLElement>('.newsItemRow') ?? ctx.target.closest<HTMLElement>('.newsItem');
+      const item = cardEl ? storyMeta.get(cardEl) : null;
+      if (!item) return null;
+      const safeLink = safeExternalHref(item.link);
+      const items: ContextMenuEntry[] = [
+        {
+          id: 'news-open-link',
+          label: '在浏览器打开原文',
+          icon: 'external-link',
+          disabled: !native || !safeLink,
+          onSelect: () => {
+            if (safeLink) void openSafeExternalUrl(safeLink, true).catch(() => toast('无法打开新闻原文'));
+          },
+        },
+        {
+          id: 'news-copy-link',
+          label: '复制新闻链接',
+          icon: 'link',
+          disabled: !safeLink,
+          onSelect: () => {
+            if (safeLink) void copyTextWithToast(safeLink, toast, '已复制新闻链接');
+          },
+        },
+        {
+          id: 'news-copy-title',
+          label: '复制新闻标题',
+          icon: 'copy',
+          onSelect: () => void copyTextWithToast(item.title, toast, '已复制新闻标题'),
+        },
+      ];
+      if (item.original && item.original !== item.title) {
+        items.push({
+          id: 'news-copy-original',
+          label: '复制原文标题',
+          icon: 'copy',
+          onSelect: () => void copyTextWithToast(item.original!, toast, '已复制原文标题'),
+        });
+      }
+      if (item.source) {
+        items.push({ type: 'separator' });
+        if (selectedSource !== item.source) {
+          items.push({
+            id: 'news-filter-source',
+            label: `仅看「${item.source}」`,
+            icon: 'search',
+            onSelect: () => {
+              selectedSource = item.source;
+              if (sourceFilter) sourceFilter.value = selectedSource;
+              expanded.scrollTop = 0;
+              render();
+            },
+          });
+        } else {
+          items.push({
+            id: 'news-filter-all',
+            label: '显示全部来源',
+            icon: 'filter-x',
+            onSelect: () => {
+              selectedSource = '';
+              if (sourceFilter) sourceFilter.value = '';
+              expanded.scrollTop = 0;
+              render();
+            },
+          });
+        }
+      }
+      return items;
+    },
+  });
+
+  const unregisterBlankMenu = registerContextMenuProvider({
+    id: 'news-blank',
+    priority: 40,
+    match(ctx) {
+      if (typeof ctx.target.closest !== 'function') return false;
+      if (!ctx.target.closest('#newsDialog')) return false;
+      return !ctx.editable && !ctx.selectionText;
+    },
+    build() {
+      const items: ContextMenuEntry[] = [
+        {
+          id: 'news-refresh',
+          label: '刷新新闻',
+          icon: 'refresh',
+          disabled: !native || pending || enabled().length === 0,
+          onSelect: () => void update(true),
+        },
+      ];
+      if (retry && !retry.hidden) {
+        items.push({
+          id: 'news-retry-translate',
+          label: '重试标题翻译',
+          icon: 'sparkles',
+          onSelect: () => {
+            aiError = '';
+            void translateTitles();
+          },
+        });
+      }
+      items.push({
+        id: 'news-focus-search',
+        label: '聚焦筛选框',
+        icon: 'search',
+        shortcut: 'Ctrl+F',
+        preventFocusRestore: true,
+        onSelect: () => {
+          searchInput?.focus();
+          searchInput?.select?.();
+        },
+      });
+      if (selectedSource || searchQuery) {
+        items.push({
+          id: 'news-clear-filter',
+          label: '清除筛选条件',
+          icon: 'filter-x',
+          onSelect: () => {
+            clearSearchDebounce();
+            selectedSource = '';
+            searchQuery = '';
+            if (sourceFilter) sourceFilter.value = '';
+            if (searchInput) searchInput.value = '';
+            expanded.scrollTop = 0;
+            render();
+          },
+        });
+      }
+      items.push({ type: 'separator' });
+      items.push({
+        id: 'news-manage-feeds',
+        label: '管理新闻源',
+        icon: 'settings',
+        onSelect: () => {
+          if (hostOptions.onOpenSettings) hostOptions.onOpenSettings();
+          else openSettings('feeds');
+        },
+      });
+      return items;
+    },
+  });
+
   const sync = (visible: boolean) => {
     if (!native || visible === running) return;
     running = visible;
@@ -678,6 +876,8 @@ export function setupNews(
   };
   const dispose = () => {
     running = false;
+    unregisterItemMenu();
+    unregisterBlankMenu();
     stopPolling();
     clearSearchDebounce();
     if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {

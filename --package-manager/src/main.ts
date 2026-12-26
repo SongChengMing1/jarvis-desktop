@@ -7,6 +7,13 @@ import {
   type CapsuleConfig,
 } from './capsule';
 import type { Settings } from './chat';
+import {
+  closeContextMenu,
+  installGlobalContextMenu,
+  isContextMenuOpen,
+  registerContextMenuProvider,
+  type ContextMenuEntry,
+} from './contextMenu';
 import { bindDesktopSettingsControls } from './desktopSettings';
 import {
   createFrontendErrorReporter,
@@ -278,6 +285,12 @@ function bootNativeCapsule() {
   window.addEventListener('pointercancel', event => finishPointer(event, true));
 
   capsule.addEventListener('keydown', event => {
+    if ((event.shiftKey && event.key === 'F10') || event.key === 'ContextMenu') {
+      event.preventDefault();
+      void invoke('open_capsule_menu', { fromKeyboard: true })
+        .catch(err => reportFrontendError('error', 'capsule.menu.key', String(err)));
+      return;
+    }
     if ((event.key === 'Enter' || event.key === ' ') && !toggling) {
       event.preventDefault();
       toggling = true;
@@ -307,30 +320,100 @@ async function bootNativeQuickChat() {
 
   let resizeRaf = 0;
   let lastSentHeight = 0;
+  let contextMenuMinHeight = 0;
   const syncHeight = () => {
     if (resizeRaf) return;
     resizeRaf = window.requestAnimationFrame(() => {
       resizeRaf = 0;
       const measured = Math.ceil((dockRoot?.getBoundingClientRect().height || 58) + 24);
-      const next = Math.max(76, Math.min(480, measured));
+      const next = Math.max(76, Math.min(480, Math.max(measured, contextMenuMinHeight)));
       if (Math.abs(next - lastSentHeight) < 2) return;
       lastSentHeight = next;
       void invoke('set_quick_chat_height', { height: next }).catch(() => {});
     });
   };
 
+  // C2 & C3: Install global context menu BEFORE Quick Chat window capture Escape listener
+  installGlobalContextMenu({
+    view: 'quick-chat',
+    nativeWindows: true,
+    toast,
+    onMenuBoundsChange(requiredHeight) {
+      contextMenuMinHeight = requiredHeight ?? 0;
+      syncHeight();
+    },
+  });
+
   const chat = setupChat(nativeWindows, () => {}, toast, {
     standaloneHistory: false,
     standaloneSettings: true,
     onDockLayoutChange: syncHeight,
     onOpenHistory: () => {
+      closeContextMenu({ restoreFocus: false });
       void invoke('handoff_quick_chat_to_main', { chatId: chat.getActiveChatId() || null })
         .catch(err => reportFrontendError('error', 'quickChat.handoff', String(err)));
     },
     onOpenSettings: () => {
+      closeContextMenu({ restoreFocus: false });
       void invoke('hide_quick_chat').catch(() => {});
       void invoke('show_main_workbench', { tab: 'settings', section: 'models' })
         .catch(err => reportFrontendError('error', 'quickChat.settings', String(err)));
+    },
+  });
+
+  registerContextMenuProvider({
+    id: 'quick-chat-shell',
+    priority: 30,
+    match(ctx) {
+      if (typeof ctx.target.closest !== 'function') return false;
+      if (!ctx.target.closest('#quickChatRoot, #dockRoot')) return false;
+      if (ctx.editable || ctx.selectionText) return false;
+      return !ctx.target.closest('#replyTxt');
+    },
+    build() {
+      const sendBtn = document.getElementById('sendChat') as HTMLButtonElement | null;
+      const streaming = sendBtn?.dataset.streaming === 'true';
+      return [
+        {
+          id: 'qc-switch-model',
+          label: '切换 AI 模型',
+          icon: 'sparkles',
+          disabled: streaming,
+          onSelect: () => {
+            if (!modelPop) return;
+            modelPop.classList.add('open');
+            document.getElementById('dockModelPill')?.setAttribute('aria-expanded', 'true');
+            syncHeight();
+          },
+        },
+        {
+          id: 'qc-handoff-main',
+          label: '转入主工作台',
+          icon: 'chat',
+          onSelect: () => {
+            void invoke('handoff_quick_chat_to_main', { chatId: chat.getActiveChatId() || null })
+              .catch(err => reportFrontendError('error', 'quickChat.handoff', String(err)));
+          },
+        },
+        {
+          id: 'qc-open-settings',
+          label: '打开模型设置',
+          icon: 'settings',
+          onSelect: () => {
+            void invoke('hide_quick_chat').catch(() => {});
+            void invoke('show_main_workbench', { tab: 'settings', section: 'models' })
+              .catch(err => reportFrontendError('error', 'quickChat.settings', String(err)));
+          },
+        },
+        { type: 'separator' },
+        {
+          id: 'qc-close',
+          label: '关闭快捷对话',
+          icon: 'close',
+          shortcut: 'Esc',
+          onSelect: () => void invoke('hide_quick_chat').catch(() => {}),
+        },
+      ];
     },
   });
 
@@ -344,10 +427,12 @@ async function bootNativeQuickChat() {
   bindNativeTitlebarDrag(document.getElementById('cmd'));
   bindNativeTitlebarDrag(document.querySelector('#reply .rh'));
   document.getElementById('qcCloseBtn')?.addEventListener('click', () => {
+    closeContextMenu({ restoreFocus: false });
     void invoke('hide_quick_chat').catch(() => {});
   });
 
   window.addEventListener('keydown', event => {
+    if (isContextMenuOpen()) return;
     if (event.key !== 'Escape' || event.isComposing) return;
     if (document.querySelector('dialog[open]')) return;
     if (modelPop?.classList.contains('open')) {
@@ -385,6 +470,7 @@ async function bootNativeQuickChat() {
   }).catch(() => {});
 
   void listen('trove:quick-chat-shown', () => {
+    closeContextMenu({ restoreFocus: false });
     syncHeight();
     window.setTimeout(() => chat.focusInput(), 20);
   }).catch(() => {});
@@ -403,6 +489,13 @@ async function bootNativeQuickChat() {
    All 5 views share one JS runtime & state; heavy tabs lazy-loaded on demand
    ========================================================= */
 async function bootNativeMain() {
+  // C2: Install global context menu BEFORE any window keydown listeners
+  installGlobalContextMenu({
+    view: 'main',
+    nativeWindows: true,
+    toast,
+  });
+
   const { setupChat } = await import('./chat');
 
   // Move the shared chat composer bar cleanly into the Main Workbench Chat panel.
@@ -544,6 +637,7 @@ async function bootNativeMain() {
     section?: SettingsSection,
     cloudSection?: 'files' | 'notes' | 'vault',
   ) => {
+    closeContextMenu({ restoreFocus: false });
     const prevTab = activeTab;
     activeTab = tab;
     if (prevTab === 'cloud' && tab !== 'cloud') {
@@ -683,11 +777,99 @@ async function bootNativeMain() {
     void invoke('toggle_maximize_main_workbench').catch(() => {});
   });
   document.getElementById('wbCloseBtn')?.addEventListener('click', () => {
+    closeContextMenu({ restoreFocus: false });
     void invoke('hide_main_workbench').catch(() => {});
+  });
+
+  const refreshActiveModule = () => {
+    if (activeTab === 'news') newsCtrl?.refresh();
+    else if (activeTab === 'trending') trendingCtrl?.refresh();
+    else if (activeTab === 'cloud') cloudCtrl?.refreshActive();
+  };
+
+  registerContextMenuProvider({
+    id: 'main-workbench-shell',
+    priority: 30,
+    match(ctx) {
+      if (typeof ctx.target.closest !== 'function') return false;
+      return Boolean(ctx.target.closest('#wbRail, #wbTitlebar'));
+    },
+    build(ctx) {
+      const canRefresh = activeTab === 'news' || activeTab === 'trending' || activeTab === 'cloud';
+      if (ctx.target.closest('#wbRail')) {
+        const items: ContextMenuEntry[] = [
+          { id: 'rail-chat', label: '对话', icon: 'chat', shortcut: 'Ctrl+1', checked: activeTab === 'chat', checkKind: 'radio', onSelect: () => switchTab('chat') },
+          { id: 'rail-news', label: '每日新闻', icon: 'news', shortcut: 'Ctrl+2', checked: activeTab === 'news', checkKind: 'radio', onSelect: () => switchTab('news') },
+          { id: 'rail-trending', label: 'GitHub 热榜', icon: 'trending', shortcut: 'Ctrl+3', checked: activeTab === 'trending', checkKind: 'radio', onSelect: () => switchTab('trending') },
+          { id: 'rail-cloud', label: '云匣', icon: 'cloud', shortcut: 'Ctrl+4', checked: activeTab === 'cloud', checkKind: 'radio', onSelect: () => switchTab('cloud') },
+          { id: 'rail-settings', label: '设置', icon: 'settings', shortcut: 'Ctrl+,', checked: activeTab === 'settings', checkKind: 'radio', onSelect: () => switchTab('settings') },
+          { type: 'separator' },
+          {
+            id: 'rail-quick',
+            label: '唤出快捷对话',
+            icon: 'zap',
+            shortcut: 'Alt+Space',
+            onSelect: () => void invoke('open_quick_chat').catch(err => reportFrontendError('error', 'main.quick', String(err))),
+          },
+        ];
+        if (canRefresh) {
+          items.push({ id: 'rail-refresh', label: '刷新当前模块', icon: 'refresh', onSelect: refreshActiveModule });
+        }
+        items.push({
+          id: 'rail-check-update',
+          label: '检查更新',
+          icon: 'download',
+          onSelect: () => void ensureUpdater(0).then(u => u.checkManual()),
+        });
+        return items;
+      }
+
+      const items: ContextMenuEntry[] = [
+        {
+          id: 'tb-quick',
+          label: '唤出快捷对话',
+          icon: 'zap',
+          shortcut: 'Alt+Space',
+          onSelect: () => void invoke('open_quick_chat').catch(err => reportFrontendError('error', 'main.quick', String(err))),
+        },
+      ];
+      if (canRefresh) {
+        items.push({ id: 'tb-refresh', label: '刷新当前模块', icon: 'refresh', onSelect: refreshActiveModule });
+      }
+      items.push(
+        {
+          id: 'tb-check-update',
+          label: '检查更新',
+          icon: 'download',
+          onSelect: () => void ensureUpdater(0).then(u => u.checkManual()),
+        },
+        { type: 'separator' },
+        {
+          id: 'tb-min',
+          label: '最小化',
+          icon: 'minimize',
+          onSelect: () => void invoke('minimize_main_workbench').catch(() => {}),
+        },
+        {
+          id: 'tb-max',
+          label: wbState.mainMaximized ? '还原窗口' : '最大化',
+          icon: 'maximize',
+          onSelect: () => void invoke('toggle_maximize_main_workbench').catch(() => {}),
+        },
+        {
+          id: 'tb-hide',
+          label: '隐藏至系统托盘',
+          icon: 'hide',
+          onSelect: () => void invoke('hide_main_workbench').catch(() => {}),
+        },
+      );
+      return items;
+    },
   });
 
   // Keyboard Tab Shortcuts
   window.addEventListener('keydown', event => {
+    if (isContextMenuOpen()) return;
     if (event.isComposing) return;
     if (
       document.getElementById('updateDialog')?.hasAttribute('open')

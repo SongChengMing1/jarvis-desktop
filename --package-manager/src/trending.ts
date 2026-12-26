@@ -1,5 +1,10 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { Settings } from './chat.ts';
+import {
+  copyTextWithToast,
+  registerContextMenuProvider,
+  type ContextMenuEntry,
+} from './contextMenu.ts';
 import { parseTranslations } from './newsData.ts';
 import { openSafeExternalUrl } from './safeUrl.ts';
 import { flashSettingsSync, registerSectionReset, setSectionDirty } from './settings.ts';
@@ -100,6 +105,7 @@ export function setupTrending(
   let timer = 0;
   let searchDebounceTimer = 0;
   let lastLangSig = '';
+  const repoMeta = new WeakMap<HTMLElement, { repo: Repo; shownDesc: string }>();
   if (native) {
     for (const p of Object.keys(periods) as Period[]) {
       const cached = load<Snapshot>(cacheKey(p), null);
@@ -210,7 +216,8 @@ export function setupTrending(
       const stats = total + (gain ? ' · ' + periods[current] + ' ' + gain : '');
       span('st', expanded || !gain ? stats : '★ ' + gain);
       const translated = chosen && translations.get(key(chosen, repo.description));
-      span('ds', translated || repo.description || '暂无简介');
+      const shownDesc = translated || repo.description || '';
+      span('ds', shownDesc || '暂无简介');
       span('lg', repo.language || '未标注').style.setProperty('--lc', colors.get(repo.language) ?? 'var(--ov-muted)');
       if (!expanded) {
         const bar = document.createElement('div');
@@ -218,6 +225,7 @@ export function setupTrending(
         span('bar', '').append(bar);
       }
       const url = 'https://github.com/' + repo.path;
+      repoMeta.set(button, { repo, shownDesc });
       button.title = [repo.path, stats, repo.description].join('\n');
       button.onclick = () => {
         void openSafeExternalUrl(url, native).catch(() => toast('无法打开仓库'));
@@ -225,6 +233,7 @@ export function setupTrending(
       if (expanded) {
         const row = document.createElement('div');
         row.className = 'repoRow';
+        repoMeta.set(row, { repo, shownDesc });
         const copyBtn = document.createElement('button');
         copyBtn.type = 'button';
         copyBtn.className = 'icon-btn repoCopyBtn';
@@ -349,7 +358,7 @@ export function setupTrending(
     }
   }
 
-  translate.onclick = async () => {
+  const runTranslate = async () => {
     const chosen = selectedModel();
     if (!chosen || translating || !native) return;
     const titles = [...new Set(filtered().map(r => r.description))].filter(text =>
@@ -374,6 +383,7 @@ export function setupTrending(
     } catch { message.textContent = '翻译失败，保留原文，可重试'; }
     finally { translating = false; render(); }
   };
+  translate.onclick = runTranslate;
 
   const clearSearchDebounce = () => {
     if (searchDebounceTimer) {
@@ -572,6 +582,167 @@ export function setupTrending(
     document.addEventListener('visibilitychange', onVisibilityChange);
   }
 
+  const unregisterCardMenu = registerContextMenuProvider({
+    id: 'trending-card',
+    priority: 60,
+    match(ctx) {
+      return typeof ctx.target.closest === 'function' && Boolean(ctx.target.closest('.repoRow, .repo'));
+    },
+    build(ctx) {
+      const cardEl = ctx.target.closest<HTMLElement>('.repoRow') ?? ctx.target.closest<HTMLElement>('.repo');
+      const meta = cardEl ? repoMeta.get(cardEl) : null;
+      if (!meta) return null;
+      const { repo, shownDesc } = meta;
+      const url = 'https://github.com/' + repo.path;
+      const items: ContextMenuEntry[] = [
+        {
+          id: 'trend-open-repo',
+          label: '在浏览器打开仓库',
+          icon: 'external-link',
+          onSelect: () => void openSafeExternalUrl(url, native).catch(() => toast('无法打开仓库')),
+        },
+        {
+          id: 'trend-copy-url',
+          label: '复制仓库链接',
+          icon: 'link',
+          onSelect: () => void copyTextWithToast(url, toast, '已复制仓库地址'),
+        },
+        {
+          id: 'trend-copy-path',
+          label: '复制仓库名',
+          icon: 'copy',
+          onSelect: () => void copyTextWithToast(repo.path, toast, '已复制仓库名'),
+        },
+        {
+          id: 'trend-copy-desc',
+          label: '复制仓库简介',
+          icon: 'copy',
+          disabled: !shownDesc,
+          onSelect: () => void copyTextWithToast(shownDesc, toast, '已复制仓库简介'),
+        },
+      ];
+      if (repo.language) {
+        items.push({ type: 'separator' });
+        if (language.value !== repo.language) {
+          items.push({
+            id: 'trend-filter-lang',
+            label: `仅看 ${repo.language} 仓库`,
+            icon: 'search',
+            onSelect: () => {
+              language.value = repo.language;
+              el('trendList').scrollTop = 0;
+              render();
+            },
+          });
+        } else {
+          items.push({
+            id: 'trend-filter-all-lang',
+            label: '显示全部语言',
+            icon: 'filter-x',
+            onSelect: () => {
+              language.value = '';
+              el('trendList').scrollTop = 0;
+              render();
+            },
+          });
+        }
+      }
+      return items;
+    },
+  });
+
+  const unregisterBlankMenu = registerContextMenuProvider({
+    id: 'trending-blank',
+    priority: 40,
+    match(ctx) {
+      if (typeof ctx.target.closest !== 'function') return false;
+      if (!ctx.target.closest('#trendDialog')) return false;
+      return !ctx.editable && !ctx.selectionText;
+    },
+    build() {
+      const switchPeriod = (p: Period) => {
+        if (p === current) return;
+        clearSearchDebounce();
+        current = p;
+        period.value = current;
+        language.value = '';
+        el('trendList').scrollTop = 0;
+        if (!translating) message.textContent = '';
+        render();
+        void update();
+      };
+      const items: ContextMenuEntry[] = [
+        {
+          id: 'trend-refresh',
+          label: '刷新榜单',
+          icon: 'refresh',
+          disabled: pending.has(current),
+          onSelect: () => void update(true),
+        },
+        {
+          id: 'trend-translate',
+          label: '翻译当前列表简介',
+          icon: 'sparkles',
+          disabled: Boolean(translate.disabled),
+          onSelect: () => void runTranslate(),
+        },
+        { type: 'separator' },
+        {
+          id: 'trend-period-daily',
+          label: '今日趋势',
+          icon: 'trending',
+          checked: current === 'daily',
+          checkKind: 'radio',
+          onSelect: () => switchPeriod('daily'),
+        },
+        {
+          id: 'trend-period-weekly',
+          label: '本周趋势',
+          icon: 'trending',
+          checked: current === 'weekly',
+          checkKind: 'radio',
+          onSelect: () => switchPeriod('weekly'),
+        },
+        {
+          id: 'trend-period-monthly',
+          label: '本月趋势',
+          icon: 'trending',
+          checked: current === 'monthly',
+          checkKind: 'radio',
+          onSelect: () => switchPeriod('monthly'),
+        },
+        { type: 'separator' },
+        {
+          id: 'trend-focus-search',
+          label: '聚焦筛选框',
+          icon: 'search',
+          shortcut: 'Ctrl+F',
+          preventFocusRestore: true,
+          onSelect: () => {
+            searchInput?.focus();
+            searchInput?.select?.();
+          },
+        },
+      ];
+      if (language.value || searchQuery.trim()) {
+        items.push({
+          id: 'trend-clear-filter',
+          label: '清除筛选条件',
+          icon: 'filter-x',
+          onSelect: () => {
+            clearSearchDebounce();
+            language.value = '';
+            searchQuery = '';
+            if (searchInput) searchInput.value = '';
+            el('trendList').scrollTop = 0;
+            render();
+          },
+        });
+      }
+      return items;
+    },
+  });
+
   return {
     sync(active: boolean) {
       if (running === active) return;
@@ -583,8 +754,13 @@ export function setupTrending(
       }
       startPolling();
     },
+    refresh() {
+      void update(true);
+    },
     dispose() {
       running = false;
+      unregisterCardMenu();
+      unregisterBlankMenu();
       stopPolling();
       clearSearchDebounce();
       if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {

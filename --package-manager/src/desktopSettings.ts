@@ -1,5 +1,10 @@
 import { invoke } from '@tauri-apps/api/core';
 import {
+  copyTextWithToast,
+  registerContextMenuProvider,
+  type ContextMenuEntry,
+} from './contextMenu';
+import {
   defaultAutostartStatus,
   describeAutostartStatus,
   loadPreviewAutostart,
@@ -262,6 +267,55 @@ export function bindDesktopSettingsControls(host: DesktopSettingsHost) {
       void invoke('open_logs_dir').catch(err => toast(String(err)));
     };
   }
+
+  registerContextMenuProvider({
+    id: 'settings-diag-strip',
+    priority: 60,
+    match(ctx) {
+      return typeof ctx.target.closest === 'function' && Boolean(ctx.target.closest('.diag-strip'));
+    },
+    build() {
+      const checkBtn = document.getElementById('checkUpdateBtn') as HTMLButtonElement | null;
+      const openUpdateBtn = document.getElementById('openUpdateDialogBtn') as HTMLButtonElement | null;
+      const verText = versionBadge?.textContent?.trim() || '';
+      const items: ContextMenuEntry[] = [
+        {
+          id: 'diag-check-update',
+          label: '检查更新',
+          icon: 'refresh',
+          disabled: Boolean(checkBtn?.disabled),
+          onSelect: () => checkBtn?.click(),
+        },
+      ];
+      if (openUpdateBtn && !openUpdateBtn.hidden) {
+        items.push({
+          id: 'diag-open-update',
+          label: '查看新版本详情',
+          icon: 'info',
+          preventFocusRestore: true,
+          onSelect: () => openUpdateBtn.click(),
+        });
+      }
+      if (verText) {
+        items.push({
+          id: 'diag-copy-ver',
+          label: `复制当前版本号 (${verText})`,
+          icon: 'copy',
+          onSelect: () => void copyTextWithToast(verText, toast, '已复制版本号'),
+        });
+      }
+      if (nativeWindows) {
+        items.push({ type: 'separator' });
+        items.push({
+          id: 'diag-open-logs',
+          label: '打开日志目录',
+          icon: 'folder-open',
+          onSelect: () => void invoke('open_logs_dir').catch(err => toast(String(err))),
+        });
+      }
+      return items;
+    },
+  });
 
   return { renderDesktopState };
 }

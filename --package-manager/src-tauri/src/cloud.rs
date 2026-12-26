@@ -15,7 +15,8 @@ pub const FOLDER_FILES_NAME: &str = "Files";
 pub const FOLDER_NOTES_NAME: &str = "Notes";
 pub const FOLDER_VAULT_NAME: &str = "Vault";
 pub const OAUTH_CALLBACK_PATH: &str = "/oauth/callback";
-pub const GOOGLE_OAUTH_SCOPES: &str = "https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/userinfo.email";
+pub const GOOGLE_OAUTH_SCOPES: &str =
+    "https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/userinfo.email";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -653,7 +654,7 @@ mod tests {
         assert!(url.contains("code_challenge=challenge-xyz"));
         assert!(url.contains("access_type=offline"));
         assert!(url.contains("drive.file"));
-        assert!(url.contains("drive.readonly"));
+        assert!(!url.contains("drive.readonly"));
         assert!(url.contains("userinfo.email"));
     }
 

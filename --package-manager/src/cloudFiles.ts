@@ -1,4 +1,9 @@
 import { invoke } from '@tauri-apps/api/core';
+import {
+  copyTextWithToast,
+  registerContextMenuProvider,
+  type ContextMenuEntry,
+} from './contextMenu.ts';
 import { openSafeExternalUrl } from './safeUrl.ts';
 
 export interface DriveFileItem {
@@ -333,6 +338,7 @@ export function initCloudFiles(options: CloudFilesOptions): CloudFilesController
   let loadSeq = 0;
   let lastLoadedAt = 0;
   let filterDebounceTimer: number | null = null;
+  const rowMeta = new WeakMap<HTMLElement, DriveFileItem>();
 
   container.innerHTML = '';
 
@@ -609,6 +615,7 @@ export function initCloudFiles(options: CloudFilesOptions): CloudFilesController
     for (const item of list) {
       const row = document.createElement('div');
       row.className = 'cfRow' + (item.isFolder ? ' is-folder' : ' is-file');
+      rowMeta.set(row, item);
 
       const openRowPrimary = () => {
         if (loading) return;
@@ -811,6 +818,195 @@ export function initCloudFiles(options: CloudFilesOptions): CloudFilesController
     openFolderUrlInDrive(resolvedCurrentFolderId(), currentFolderName());
   });
 
+  const toastMsg = (msg: string) => onToast?.(msg, '云端文件');
+
+  const unregisterRowMenu = registerContextMenuProvider({
+    id: 'cloud-files-row',
+    priority: 60,
+    match(ctx) {
+      if (typeof ctx.target.closest !== 'function') return false;
+      const row = ctx.target.closest<HTMLElement>('.cfRow');
+      return Boolean(row && container.contains(row));
+    },
+    build(ctx) {
+      const row = ctx.target.closest<HTMLElement>('.cfRow');
+      const item = row ? rowMeta.get(row) : null;
+      if (!item) return null;
+      const activeDriveId = resolvedCurrentFolderId();
+
+      if (item.isFolder) {
+        const folderUrl = driveFolderWebUrl(item.id);
+        return [
+          {
+            id: 'cf-enter-folder',
+            label: '进入文件夹',
+            icon: 'folder-open',
+            disabled: loading,
+            onSelect: () => navigateToFolder([...stack, { id: item.id, name: item.name }]),
+          },
+          {
+            id: 'cf-open-folder-drive',
+            label: '在 Google Drive 中打开',
+            icon: 'external-link',
+            disabled: !folderUrl,
+            onSelect: () => openFolderUrlInDrive(item.id, item.name),
+          },
+          { type: 'separator' },
+          {
+            id: 'cf-copy-folder-name',
+            label: '复制文件夹名称',
+            icon: 'copy',
+            onSelect: () => void copyTextWithToast(item.name, toastMsg, '已复制文件夹名称'),
+          },
+          {
+            id: 'cf-copy-folder-url',
+            label: '复制 Drive 链接',
+            icon: 'link',
+            disabled: !folderUrl,
+            onSelect: () => {
+              if (folderUrl) void copyTextWithToast(folderUrl, toastMsg, '已复制 Drive 链接');
+            },
+          },
+        ];
+      }
+
+      const parentId = resolveFileParentFolderId(item, activeDriveId, filesRootId);
+      const parentUrl = driveFolderWebUrl(parentId);
+      return [
+        {
+          id: 'cf-open-file-parent',
+          label: '在 Google Drive 所在目录查看',
+          icon: 'external-link',
+          disabled: !parentId,
+          onSelect: () => openFolderUrlInDrive(parentId, `${item.name} 所在文件夹`),
+        },
+        { type: 'separator' },
+        {
+          id: 'cf-copy-file-name',
+          label: '复制文件名',
+          icon: 'copy',
+          onSelect: () => void copyTextWithToast(item.name, toastMsg, '已复制文件名'),
+        },
+        {
+          id: 'cf-copy-file-parent-url',
+          label: '复制所在目录 Drive 链接',
+          icon: 'link',
+          disabled: !parentUrl,
+          onSelect: () => {
+            if (parentUrl) void copyTextWithToast(parentUrl, toastMsg, '已复制所在目录链接');
+          },
+        },
+      ];
+    },
+  });
+
+  const unregisterBlankMenu = registerContextMenuProvider({
+    id: 'cloud-files-blank',
+    priority: 40,
+    match(ctx) {
+      if (typeof ctx.target.closest !== 'function') return false;
+      if (ctx.target !== container && !container.contains(ctx.target)) return false;
+      return !ctx.editable && !ctx.selectionText;
+    },
+    build(ctx) {
+      if (!isConnected() || ctx.target.closest('.cloudGate')) {
+        return [
+          {
+            id: 'cf-gate-connect',
+            label: '前往云端连接',
+            icon: 'cloud',
+            onSelect: () => onNavigateConnect(),
+          },
+        ];
+      }
+      const activeDriveId = resolvedCurrentFolderId();
+      const sortSuffix = (field: CloudFilesSortField) =>
+        sortField === field ? (sortDir === 'asc' ? ' ↑' : ' ↓') : '';
+      const items: ContextMenuEntry[] = [
+        {
+          id: 'cf-refresh',
+          label: '刷新当前目录',
+          icon: 'refresh',
+          disabled: loading,
+          onSelect: () => void loadList(),
+        },
+        {
+          id: 'cf-up',
+          label: '返回上一级',
+          icon: 'arrow-up',
+          shortcut: 'Alt+←',
+          disabled: loading || stack.length <= 1,
+          onSelect: () => navigateToFolder(stack.slice(0, stack.length - 1)),
+        },
+        {
+          id: 'cf-root',
+          label: '返回根目录 Files',
+          icon: 'folder-open',
+          disabled: loading || stack.length <= 1,
+          onSelect: () => navigateToFolder([{ id: null, name: 'Files' }]),
+        },
+        {
+          id: 'cf-open-cur-drive',
+          label: '在 Google Drive 中打开当前目录',
+          icon: 'external-link',
+          disabled: loading || !activeDriveId,
+          onSelect: () => openFolderUrlInDrive(activeDriveId, currentFolderName()),
+        },
+        { type: 'separator' },
+        {
+          id: 'cf-sort-name',
+          label: `按名称排序${sortSuffix('name')}`,
+          icon: 'sort',
+          checked: sortField === 'name',
+          checkKind: 'radio',
+          onSelect: () => toggleSort('name'),
+        },
+        {
+          id: 'cf-sort-size',
+          label: `按大小排序${sortSuffix('size')}`,
+          icon: 'sort',
+          checked: sortField === 'size',
+          checkKind: 'radio',
+          onSelect: () => toggleSort('size'),
+        },
+        {
+          id: 'cf-sort-time',
+          label: `按修改时间排序${sortSuffix('modifiedTime')}`,
+          icon: 'sort',
+          checked: sortField === 'modifiedTime',
+          checkKind: 'radio',
+          onSelect: () => toggleSort('modifiedTime'),
+        },
+        { type: 'separator' },
+        {
+          id: 'cf-focus-search',
+          label: '聚焦筛选框',
+          icon: 'search',
+          shortcut: 'Ctrl+F',
+          preventFocusRestore: true,
+          onSelect: () => {
+            filterInput.focus();
+            filterInput.select?.();
+          },
+        },
+      ];
+      if (searchQuery) {
+        items.push({
+          id: 'cf-clear-search',
+          label: '清除筛选',
+          icon: 'filter-x',
+          onSelect: () => {
+            clearFilterDebounce();
+            searchQuery = '';
+            filterInput.value = '';
+            renderList();
+          },
+        });
+      }
+      return items;
+    },
+  });
+
   renderList();
 
   return {
@@ -822,6 +1018,8 @@ export function initCloudFiles(options: CloudFilesOptions): CloudFilesController
     },
     dispose() {
       loadSeq++;
+      unregisterRowMenu();
+      unregisterBlankMenu();
       clearFilterDebounce();
       container.removeEventListener('keydown', handleShortcutKeyDown);
       if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {

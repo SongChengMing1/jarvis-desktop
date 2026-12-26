@@ -1,4 +1,9 @@
 import { invoke } from '@tauri-apps/api/core';
+import {
+  closeContextMenu,
+  registerContextMenuProvider,
+  type ContextMenuEntry,
+} from './contextMenu.ts';
 
 export type SettingsSection = 'models' | 'feeds' | 'trending' | 'cloud' | 'desktop';
 
@@ -59,6 +64,7 @@ function isDialogOpen(dialog: ReturnType<typeof getDialog>): boolean {
 }
 
 function performClose(dialog: ReturnType<typeof getDialog>) {
+  closeContextMenu({ restoreFocus: false });
   if (closeHandler) {
     closeHandler();
     return;
@@ -117,6 +123,7 @@ function showUnsavedBanner(
 }
 
 export function applySection(section: SettingsSection) {
+  closeContextMenu({ restoreFocus: false });
   currentSection = section;
   hideUnsavedBanner();
   for (const button of navButtons()) {
@@ -260,5 +267,69 @@ export function setupSettings(_native: boolean, _toast: (message: string) => voi
     dirtySections.clear();
     updateNavBadges();
     hideUnsavedBanner();
+  });
+
+  const sectionsOrder: SettingsSection[] = ['models', 'feeds', 'trending', 'cloud', 'desktop'];
+  const sectionIcons: Record<SettingsSection, 'sparkles' | 'news' | 'trending' | 'cloud' | 'settings'> = {
+    models: 'sparkles',
+    feeds: 'news',
+    trending: 'trending',
+    cloud: 'cloud',
+    desktop: 'settings',
+  };
+
+  registerContextMenuProvider({
+    id: 'settings-nav-and-blank',
+    priority: 30,
+    match(ctx) {
+      if (typeof ctx.target.closest !== 'function') return false;
+      if (!ctx.target.closest('#settingsDialog')) return false;
+      if (ctx.editable || ctx.selectionText) return false;
+      return true;
+    },
+    build(ctx) {
+      if (ctx.target.closest('#settingsNav')) {
+        return sectionsOrder.map(sec => ({
+          id: `settings-sec-${sec}`,
+          label: SECTION_LABELS[sec],
+          icon: sectionIcons[sec],
+          checked: currentSection === sec,
+          checkKind: 'radio' as const,
+          onSelect: () => requestSectionChange(sec),
+        }));
+      }
+
+      const items: ContextMenuEntry[] = [];
+      const unsavedBanner = document.getElementById('settingsUnsaved');
+      if (unsavedBanner && !unsavedBanner.hidden) {
+        items.push({
+          id: 'settings-discard',
+          label: '放弃未保存修改',
+          icon: 'undo',
+          danger: true,
+          onSelect: () => discardPending(),
+        });
+        items.push({ type: 'separator' });
+      }
+      for (const sec of sectionsOrder) {
+        items.push({
+          id: `settings-jump-${sec}`,
+          label: SECTION_LABELS[sec],
+          icon: sectionIcons[sec],
+          checked: currentSection === sec,
+          checkKind: 'radio',
+          onSelect: () => requestSectionChange(sec),
+        });
+      }
+      items.push({ type: 'separator' });
+      items.push({
+        id: 'settings-return-chat',
+        label: '返回对话',
+        icon: 'chat',
+        shortcut: 'Esc',
+        onSelect: () => requestCloseSettings(),
+      });
+      return items;
+    },
   });
 }

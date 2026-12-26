@@ -37,6 +37,7 @@ html[data-theme="ivory"] {
   --ov-warn-line: rgba(142, 78, 7, .34);
   --ov-danger: #B83939;
   --ov-danger-strong: #962A2A;
+  --ov-danger-hover: #962A2A;
   --ov-danger-soft: rgba(184, 57, 57, .09);
   --ov-danger-line: rgba(184, 57, 57, .36);
   --ov-on-danger: #FFFDF9;
@@ -119,6 +120,7 @@ html[data-theme="sage"] {
   --ov-warn-line: rgba(141, 82, 10, .34);
   --ov-danger: #B83A3A;
   --ov-danger-strong: #962A2A;
+  --ov-danger-hover: #962A2A;
   --ov-danger-soft: rgba(184, 58, 58, .09);
   --ov-danger-line: rgba(184, 58, 58, .36);
   --ov-on-danger: #FAFDFB;
@@ -194,6 +196,7 @@ html[data-theme="espresso"] {
   --ov-warn-line: rgba(240, 178, 84, .38);
   --ov-danger: #F07A7A;
   --ov-danger-strong: #D95B5B;
+  --ov-danger-hover: #F79797;
   --ov-danger-soft: rgba(240, 122, 122, .14);
   --ov-danger-line: rgba(240, 122, 122, .42);
   --ov-on-danger: #171411;
@@ -269,6 +272,7 @@ html[data-theme="slate"] {
   --ov-warn-line: rgba(242, 182, 90, .38);
   --ov-danger: #F27D7D;
   --ov-danger-strong: #DB5C5C;
+  --ov-danger-hover: #F79A9A;
   --ov-danger-soft: rgba(242, 125, 125, .14);
   --ov-danger-line: rgba(242, 125, 125, .42);
   --ov-on-danger: #0F141B;
