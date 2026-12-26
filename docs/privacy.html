@@ -3,8 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Privacy Policy — TROVE (案匣)</title>
-  <meta name="description" content="Privacy Policy for TROVE explaining optional Google OAuth scopes (drive.file and userinfo.email), local-first data storage, DPAPI and Argon2id/AES-256-GCM encryption, retention, deletion, and Google API Services User Data Policy Limited Use compliance.">
+  <title>TROVE Privacy Policy</title>
+  <meta name="description" content="Official Privacy Policy for TROVE detailing Google user data accessed via drive.file and userinfo.email scopes, local data storage, encryption, data retention and deletion, Google API Services User Data Policy Limited Use compliance, and anti-AI NCII compliance.">
+  <meta property="og:title" content="TROVE Privacy Policy">
+  <meta property="og:description" content="Official Privacy Policy for TROVE, a local-first Windows desktop personal productivity workbench with optional Google Drive sync.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://trove.abrdns.com/privacy.html">
+  <link rel="canonical" href="https://trove.abrdns.com/privacy.html">
   <link rel="icon" type="image/png" href="./assets/trove-oauth-logo-120x120.png">
   <style>
     :root {
@@ -14,64 +19,119 @@
       --line: #E3D9CA;
       --line-strong: #D4C6B2;
       --ink: #241F1A;
-      --body: #473F37;
-      --muted: #655B50;
-      --accent: #B35E24;
-      --accent-hover: #964B19;
+      --body: #3E362E;
+      --muted: #5E5449;
+      --accent: #A6521B;
+      --accent-hover: #8B4315;
+      --callout-bg: #F8F2E8;
     }
     * { box-sizing: border-box; }
     body {
       margin: 0;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
       background: linear-gradient(180deg, #FFFDF9 0%, var(--bg) 52%, #F3EDE3 100%);
       color: var(--ink);
       line-height: 1.75;
     }
-    .wrap { max-width: 880px; margin: 0 auto; padding: 40px 24px 68px; }
-    .top { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 24px; }
-    .brand { display: inline-flex; align-items: center; gap: 12px; color: var(--ink); text-decoration: none; font-weight: 700; font-size: 16px; letter-spacing: 0.03em; }
-    .brand img { width: 36px; height: 36px; border-radius: 9px; border: 1px solid var(--line-strong); }
-    .back { color: var(--accent); text-decoration: none; font-size: 14px; font-weight: 600; }
-    .back:hover { color: var(--accent-hover); text-decoration: underline; }
+    .wrap { max-width: 900px; margin: 0 auto; padding: 40px 24px 72px; }
+    .top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 16px;
+      margin-bottom: 24px;
+    }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      color: var(--ink);
+      text-decoration: none;
+      font-weight: 700;
+      font-size: 16px;
+      letter-spacing: 0.05em;
+    }
+    .brand img {
+      width: 34px;
+      height: 34px;
+      border-radius: 8px;
+      border: 1px solid var(--line-strong);
+    }
+    .top-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 16px;
+      font-size: 14px;
+      font-weight: 600;
+    }
+    .top-links a { color: var(--accent); text-decoration: none; }
+    .top-links a:hover { color: var(--accent-hover); text-decoration: underline; }
     .card {
-      padding: 32px 34px;
+      padding: 34px 36px;
       border: 1px solid var(--line-strong);
       border-radius: 16px;
       background: var(--surface);
       box-shadow: 0 10px 28px rgba(36, 31, 26, 0.05);
     }
-    h1 { margin: 0 0 8px; font-size: 28px; color: var(--ink); }
-    .meta { margin: 0 0 24px; color: var(--muted); font-size: 13.5px; }
-    h2 { margin: 28px 0 10px; font-size: 18px; color: var(--ink); padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+    h1 { margin: 0 0 8px; font-size: 29px; color: var(--ink); }
+    .meta {
+      margin: 0 0 24px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--line);
+      color: var(--muted);
+      font-size: 13.8px;
+    }
+    h2 {
+      margin: 30px 0 12px;
+      font-size: 19px;
+      color: var(--ink);
+      padding-bottom: 6px;
+      border-bottom: 1px solid var(--line);
+    }
     h3 { margin: 18px 0 8px; font-size: 15.5px; color: var(--ink); }
-    p, li { color: var(--body); font-size: 14.5px; }
-    ul { padding-left: 20px; }
-    li { margin-bottom: 6px; }
+    p, li { color: var(--body); font-size: 14.6px; }
+    p { margin: 0 0 12px; }
+    ul { margin: 8px 0 14px; padding-left: 22px; }
+    li { margin-bottom: 7px; }
+    .callout {
+      margin: 14px 0 16px;
+      padding: 16px 18px;
+      border: 1px solid var(--line-strong);
+      border-left: 4px solid var(--accent);
+      border-radius: 10px;
+      background: var(--callout-bg);
+    }
+    .callout p:last-child { margin-bottom: 0; }
     .table-wrap {
       width: 100%;
       overflow-x: auto;
-      margin: 14px 0;
+      margin: 14px 0 18px;
     }
     table {
       width: 100%;
       border-collapse: collapse;
-      font-size: 13.5px;
+      font-size: 13.6px;
     }
     th, td {
       text-align: left;
-      padding: 10px 12px;
+      padding: 11px 12px;
       border: 1px solid var(--line-strong);
       color: var(--body);
       vertical-align: top;
     }
-    th { color: var(--ink); background: var(--surface-alt); font-weight: 600; }
+    th {
+      color: var(--ink);
+      background: var(--surface-alt);
+      font-weight: 600;
+    }
     code {
       padding: 2px 6px;
       border-radius: 6px;
       background: var(--surface-alt);
       color: var(--ink);
-      font-size: 12.5px;
-      word-break: break-all;
+      font-size: 12.6px;
+      word-break: break-word;
     }
     a { color: var(--accent); }
     a:hover { color: var(--accent-hover); }
@@ -80,17 +140,17 @@
       outline-offset: 2px;
     }
     footer {
-      margin-top: 28px;
-      padding-top: 16px;
+      margin-top: 32px;
+      padding-top: 18px;
       border-top: 1px solid var(--line);
       display: flex;
       flex-wrap: wrap;
       justify-content: space-between;
       gap: 12px;
-      font-size: 13px;
+      font-size: 13.2px;
       color: var(--muted);
     }
-    footer a { text-decoration: none; }
+    footer a { text-decoration: none; font-weight: 500; }
     footer a:hover { text-decoration: underline; }
     @media (max-width: 640px) {
       .card { padding: 22px; }
@@ -99,115 +159,154 @@
   </style>
 </head>
 <body>
-  <main class="wrap">
-    <div class="top">
-      <a class="brand" href="./">
-        <img src="./assets/trove-oauth-logo-120x120.png" alt="TROVE Logo" width="36" height="36">
-        <span>TROVE · 案匣</span>
+  <div class="wrap">
+    <header class="top">
+      <a class="brand" href="https://trove.abrdns.com/">
+        <img src="./assets/trove-oauth-logo-120x120.png" alt="TROVE Logo" width="34" height="34">
+        <span>TROVE</span>
       </a>
-      <a class="back" href="./">← Back to Homepage / 返回首页</a>
-    </div>
+      <nav class="top-links" aria-label="Policy Navigation">
+        <a href="https://trove.abrdns.com/">Homepage</a>
+        <a href="https://trove.abrdns.com/terms.html">Terms of Service</a>
+        <a href="https://github.com/SongChengMing1/TROVE/releases" rel="noopener">Downloads</a>
+      </nav>
+    </header>
 
-    <article class="card">
-      <h1>Privacy Policy for TROVE / 隐私权政策</h1>
-      <p class="meta">
-        Application Name: <strong>TROVE</strong> (案匣) ·
-        Effective Date: <strong>2026-12-26</strong> ·
-        Homepage: <a href="./">TROVE Homepage</a> ·
-        Terms: <a href="./terms.html">Terms of Service</a>
-      </p>
+    <main>
+      <article class="card">
+        <h1>TROVE Privacy Policy</h1>
+        <p class="meta">
+          Application: <strong>TROVE</strong> ·
+          Effective Date: <strong>2026-12-26</strong> ·
+          Homepage: <a href="https://trove.abrdns.com/">https://trove.abrdns.com/</a> ·
+          Terms: <a href="https://trove.abrdns.com/terms.html">https://trove.abrdns.com/terms.html</a>
+        </p>
 
-      <h2>1. Introduction &amp; Scope / 引言与适用范围</h2>
-      <p>This Privacy Policy explains how <strong>TROVE</strong> ("the Application", maintained by SongChengMing1) accesses, uses, stores, protects, retains, and deletes user data, including data obtained through Google APIs. This policy is publicly accessible without signing in and applies to all versions of the TROVE Windows desktop application.</p>
-      <p>TROVE is a local-first desktop application. The developer does <strong>not</strong> operate any backend server, telemetry service, analytics platform, or cloud database. All personal data stays on your Windows computer and, if you explicitly enable Cloud Vault, inside your own personal Google Drive account.</p>
+        <h2>1. Overview &amp; Application Identity</h2>
+        <p>This Privacy Policy explains in detail what data <strong>TROVE</strong> ("the Application") accesses, processes, stores, protects, retains, and deletes, including data accessed through Google APIs. This policy is publicly accessible at <a href="https://trove.abrdns.com/privacy.html">https://trove.abrdns.com/privacy.html</a> without registration or account sign-in, and applies to all versions of the TROVE Windows desktop application.</p>
+        <p><strong>TROVE</strong> is a free, open-source, local-first Windows desktop personal productivity workbench for Markdown note-taking, RSS news reading, GitHub repository tracking, client-side encrypted password management, and optional text-based chat. TROVE operates with <strong>no developer-hosted backend servers, no remote database, no telemetry, no analytics SDKs, and no third-party tracking cookies</strong>. Your data stays on your local Windows computer and, only if you explicitly enable optional Cloud Vault synchronization, inside your own personal Google Drive account.</p>
 
-      <h2>2. Data We Access and Collect / 访问与收集的数据</h2>
-      <h3>2.1 Google User Data (Optional — Only When You Connect Google Drive)</h3>
-      <p>Google account sign-in is completely optional. If you choose to click "Connect Google Drive" inside TROVE's Cloud Vault settings, TROVE requests only the following two non-sensitive Google OAuth 2.0 scopes:</p>
-      <div class="table-wrap">
-      <table>
-        <thead>
-          <tr>
-            <th>Google OAuth Scope</th>
-            <th>Data Accessed</th>
-            <th>Exact Purpose in TROVE</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr>
-            <td><code>https://www.googleapis.com/auth/drive.file</code></td>
-            <td>Metadata and file contents strictly for files and folders created or opened by TROVE inside your dedicated <code>JARVIS_CloudVault</code> workspace folder (retained under this backward-compatible folder name; subfolders: <code>Files</code>, <code>Notes</code>, and encrypted <code>Vault</code>).</td>
-            <td>List and open app-created files inside <code>Files</code>; synchronize your local Markdown notes inside <code>Notes</code>; and back up/restore your client-side end-to-end encrypted Password Vault file (<code>Vault/vault.jcv</code>). TROVE cannot view, list, modify, or access any other files in your Google Drive.</td>
-          </tr>
-          <tr>
-            <td><code>https://www.googleapis.com/auth/userinfo.email</code></td>
-            <td>Your Google account email address (and basic display name if returned by the OAuth userinfo endpoint).</td>
-            <td>Displayed solely inside TROVE's Cloud Vault connection status panel so you can confirm which Google account is currently connected.</td>
-          </tr>
-        </tbody>
-      </table>
-      </div>
+        <h2>2. Google User Data Accessed &amp; OAuth Scopes</h2>
+        <p>Connecting a Google account in TROVE is <strong>strictly optional</strong>. All local features of TROVE (Markdown notes, RSS feeds, GitHub Trending, local text chat, and local configuration) function completely without connecting a Google account. Google OAuth 2.0 authorization is triggered only when you explicitly initiate Google Drive connection inside TROVE's Cloud Vault settings.</p>
+        <p>When enabled, TROVE requests only the following two minimal, non-sensitive Google OAuth 2.0 scopes:</p>
 
-      <h3>2.2 Local Application Data (Stored Only on Your Device)</h3>
-      <ul>
-        <li><strong>Preferences &amp; Workspace Settings</strong>: Theme, font size, Quick Chat hotkey, side capsule position, RSS feeds, and trending preferences stored locally in <code>%APPDATA%\com.scm.jarvis-desktop\hud.json</code> (retained under this backward-compatible path so existing users upgrade without data loss).</li>
-        <li><strong>Local AI Chat History &amp; Offline Notes Cache</strong>: Stored locally on your Windows device (WebView2 IndexedDB and local app data directory) for offline access.</li>
-        <li><strong>Local Diagnostic Logs</strong>: Rotating local log files (<code>%LOCALAPPDATA%\com.scm.jarvis-desktop\logs\hud.log</code>, max 512 KB × 2) containing only app lifecycle and error diagnostics. Tokens, API keys, secrets, and passwords are automatically redacted before writing, and logs are never automatically uploaded anywhere.</li>
-      </ul>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>OAuth 2.0 Scope</th>
+                <th>Data Category &amp; Access Boundary</th>
+                <th>Specific Purpose in TROVE</th>
+                <th>What TROVE Does NOT Access</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>https://www.googleapis.com/auth/drive.file</code></td>
+                <td>Metadata (file names, IDs, folder hierarchy, modification timestamps) and file contents strictly for files and folders created or opened by TROVE inside your dedicated TROVE workspace folder (containing subfolders for Workspace Files, Markdown Notes, and your encrypted Password Vault backup).</td>
+                <td>Enable user-initiated browsing of app-managed workspace files, two-way synchronization of user-authored local Markdown notes, and backup/restore of the user's client-side end-to-end encrypted Password Vault file.</td>
+                <td>TROVE cannot view, list, search, read, modify, or delete any other files, folders, documents, photos, videos, or shared drives in your Google Drive outside files created or explicitly opened by TROVE.</td>
+              </tr>
+              <tr>
+                <td><code>https://www.googleapis.com/auth/userinfo.email</code></td>
+                <td>Your Google account email address (read-only basic identity metadata returned by Google's OAuth userinfo endpoint).</td>
+                <td>Displayed solely inside TROVE's local Settings and Cloud Connection status panel so you can confirm which Google account is currently linked on your PC.</td>
+                <td>TROVE does not access your Gmail messages, contacts, calendar, Google Photos, or account password, and never sends your email address to any developer server or mailing list.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
 
-      <h2>3. How We Use Your Data / 数据使用方式</h2>
-      <ul>
-        <li>To provide user-initiated Cloud Vault workspace browsing, Markdown notebook synchronization, and encrypted password vault backup directly between your Windows computer and your own Google Drive account.</li>
-        <li>To display your connected Google email address inside the application interface.</li>
-        <li>To maintain your local workbench preferences, offline caches, and application stability.</li>
-      </ul>
-      <p><strong>Prohibited Uses:</strong> TROVE never uses Google user data for advertising, marketing, behavioral profiling, data brokering, creditworthiness evaluation, AI/ML model training, or AI image generation (including any form of AI-generated non-consensual intimate imagery / AI NCII).</p>
+        <h2>3. Local Data Processed on Your Device</h2>
+        <p>All workbench data generated during normal desktop use is processed and stored exclusively on your local Windows computer:</p>
+        <ul>
+          <li><strong>Application Preferences &amp; Settings</strong>: Theme selection, font-size preset, Quick Chat hotkey, floating side capsule edge position, RSS feed subscriptions, and GitHub Trending language filters stored locally in your Windows user profile directory.</li>
+          <li><strong>Local Markdown Notes Cache</strong>: User-authored Markdown notes and local synchronization metadata stored on your device for instant offline reading and editing.</li>
+          <li><strong>Encrypted Local Password Vault</strong>: Credential entries encrypted locally on your device with your master password using Argon2id and AES-256-GCM before being saved to disk or backed up to Google Drive. Decrypted vault entries exist only transiently in local application memory while unlocked and are cleared when locked or exited.</li>
+          <li><strong>RSS News, GitHub Trending &amp; Optional Text Chat History</strong>: Cached RSS/Atom articles, GitHub Trending listings, and local text-only chat histories stored locally on your Windows device (including WebView2 IndexedDB storage).</li>
+          <li><strong>Local Diagnostic Logs</strong>: Size-bounded rotating local log files (maximum 512 KB × 2 files) recording only application lifecycle and error diagnostics. OAuth tokens, API keys, passwords, and secrets are automatically redacted before writing, and logs are never transmitted off your device.</li>
+        </ul>
 
-      <h2>4. Data Sharing, Transfer, and Disclosure / 数据共享与披露</h2>
-      <p><strong>We do not sell, rent, share, or disclose your Google user data or personal data to any third parties.</strong></p>
-      <ul>
-        <li>All Google OAuth 2.0 and Google Drive API requests travel directly from your Windows PC over HTTPS/TLS to Google's official endpoints (<code>oauth2.googleapis.com</code> and <code>www.googleapis.com</code>).</li>
-        <li>If you separately configure a third-party AI model API key (such as OpenAI or DeepSeek) for text chat or optional headline/note assistance, only the text you explicitly submit is sent to that provider. Google Drive OAuth tokens, Google account info, and Password Vault secrets are <strong>never</strong> transmitted to any AI provider.</li>
-      </ul>
+        <h2>4. How We Use Data</h2>
+        <h3>4.1 Permitted Functional Uses</h3>
+        <ul>
+          <li>Synchronize user-authored Markdown notes between your Windows PC and your personal Google Drive workspace folder when you initiate or enable sync.</li>
+          <li>Back up and restore your client-side encrypted Password Vault archive directly to and from your personal Google Drive workspace folder.</li>
+          <li>List, upload, download, and organize files strictly within TROVE's dedicated workspace folder in your personal Google Drive.</li>
+          <li>Display your connected Google email address inside TROVE's local interface so you can verify and manage your connection.</li>
+          <li>Store local preferences, offline caches, and diagnostic logs strictly to operate and maintain the desktop workbench on your PC.</li>
+        </ul>
 
-      <h2>5. Google API Services User Data Policy (Limited Use Compliance)</h2>
-      <p>TROVE's use and transfer to any other app of information received from Google APIs will adhere to the <a href="https://developers.google.com/terms/api-services-user-data-policy" rel="noopener">Google API Services User Data Policy</a>, including the <strong>Limited Use requirements</strong>. Specifically, TROVE does not use Google Workspace APIs to develop, improve, or train generalized AI and/or ML models.</p>
+        <h3>4.2 Strictly Prohibited Uses</h3>
+        <p>TROVE <strong>never</strong> uses Google user data or any local user data for any of the following purposes:</p>
+        <ul>
+          <li>Selling, renting, leasing, or commercially brokering user data to any party.</li>
+          <li>Serving targeted, personalized, or behavioral advertising, or creating user marketing profiles.</li>
+          <li>Evaluating creditworthiness, lending eligibility, insurance, or employment decisions.</li>
+          <li>Developing, training, fine-tuning, validating, or improving generalized artificial intelligence (AI) or machine learning (ML) models.</li>
+          <li><strong>Generating, editing, hosting, processing, storing, or facilitating images, photos, videos, or any AI-generated non-consensual intimate imagery (AI NCII).</strong> TROVE is strictly a text-based productivity application and has no image or video generation capabilities.</li>
+        </ul>
 
-      <h2>6. Data Storage &amp; Security Measures / 数据存储与安全保护</h2>
-      <ul>
-        <li><strong>OAuth 2.0 PKCE</strong>: Authorization uses the OAuth 2.0 Authorization Code Flow with PKCE (S256) and a random localhost loopback port (<code>http://127.0.0.1:&lt;port&gt;/oauth/callback</code>).</li>
-        <li><strong>Local Credential Encryption</strong>: OAuth access tokens, refresh tokens, and user-supplied AI API keys are encrypted locally on Windows using <strong>Windows DPAPI</strong> (bound to your Windows user profile).</li>
-        <li><strong>End-to-End Encrypted Password Vault</strong>: Vault entries are encrypted locally using <strong>Argon2id</strong> key derivation and <strong>AES-256-GCM</strong> authenticated encryption with your master password before leaving your device. Ciphertext stored in <code>JARVIS_CloudVault/Vault/vault.jcv</code> cannot be decrypted by Google or the developer.</li>
-        <li><strong>Transport Security</strong>: All network communications with Google APIs require HTTPS/TLS with strict host allowlists and no open redirects.</li>
-      </ul>
+        <h2>5. Data Sharing, Transfer &amp; Third-Party Disclosure</h2>
+        <p><strong>Zero Third-Party Data Sharing or Developer Collection:</strong> Because TROVE has no developer-operated servers, the developer does not collect, receive, store, inspect, sell, or share your Google user data or local personal data with any third party.</p>
+        <ul>
+          <li><strong>Direct Device-to-Google Communication</strong>: When you connect Google Drive, all OAuth 2.0 and Drive API requests travel directly from your Windows PC over encrypted HTTPS/TLS connections to official Google API endpoints (<code>oauth2.googleapis.com</code> and <code>www.googleapis.com</code>) with no intermediate proxy or developer server.</li>
+          <li><strong>Optional User-Configured Text AI Providers</strong>: If you independently supply your own API key for a third-party text model provider (such as an OpenAI-compatible or DeepSeek text API) to use optional text chat or text headline translation, only the explicit text prompt you choose to submit is sent directly from your PC to the provider you configured. <strong>Google OAuth tokens, Google account information, Google Drive files and notes, and Password Vault credentials are NEVER sent to any third-party AI provider.</strong></li>
+          <li><strong>Public Content Fetches</strong>: Optional RSS feeds and GitHub Trending listings fetch publicly available web feeds directly from the feed sources or GitHub without attaching Google credentials or personal user data.</li>
+        </ul>
 
-      <h2>7. Data Retention &amp; Deletion / 数据留存与删除</h2>
-      <ul>
-        <li><strong>Local OAuth Tokens</strong>: Retained locally only while you remain signed in. Clicking <strong>"Disconnect"</strong> inside TROVE → Settings → Cloud Connection immediately deletes the locally stored OAuth tokens and account metadata from your device.</li>
-        <li><strong>Revoking Google Access</strong>: You may revoke TROVE's access at any time via <a href="https://myaccount.google.com/permissions" rel="noopener">https://myaccount.google.com/permissions</a>.</li>
-        <li><strong>Cloud Files</strong>: Files in your <code>JARVIS_CloudVault</code> workspace folder reside in your own Google Drive and remain under your complete control; you may delete individual files or the entire folder at any time via <a href="https://drive.google.com" rel="noopener">drive.google.com</a>.</li>
-        <li><strong>Complete Local Removal</strong>: Uninstalling TROVE and deleting <code>%APPDATA%\com.scm.jarvis-desktop</code> and <code>%LOCALAPPDATA%\com.scm.jarvis-desktop</code> removes all local configuration, cached notes, encrypted tokens, and logs.</li>
-      </ul>
+        <h2>6. Google API Services User Data Policy (Limited Use) &amp; API Terms Compliance</h2>
+        <div class="callout">
+          <p><strong>Limited Use Compliance:</strong> TROVE's use and transfer to any other app of information received from Google APIs will adhere strictly to the <a href="https://developers.google.com/terms/api-services-user-data-policy" rel="noopener">Google API Services User Data Policy</a>, including the <strong>Limited Use requirements</strong>. Specifically, TROVE does not use Google Workspace APIs to develop, improve, or train generalized AI and/or ML models.</p>
+        </div>
+        <div class="callout">
+          <p><strong>Google APIs Terms of Service &amp; Anti-AI NCII Compliance:</strong> TROVE strictly complies with the <a href="https://developers.google.com/terms" rel="noopener">Google APIs Terms of Service</a>. TROVE is a purely text-based local desktop productivity tool and <strong>does NOT generate, edit, host, distribute, or process images, photos, videos, or AI-generated non-consensual intimate imagery (AI NCII)</strong> of any kind. Google APIs and Google user data are strictly confined to user-initiated personal workspace file, Markdown note, and encrypted password vault synchronization.</p>
+        </div>
 
-      <h2>8. Children's Privacy / 儿童隐私</h2>
-      <p>TROVE is a general-purpose desktop personal productivity workbench and is not directed to children under the age of 13. We do not knowingly collect personal information from children.</p>
+        <h2>7. Data Protection &amp; Security Mechanisms</h2>
+        <p>TROVE implements defense-in-depth protections tailored for local-first Windows desktop security:</p>
+        <ul>
+          <li><strong>OAuth 2.0 PKCE (S256) Localhost Loopback</strong>: Authorization uses the native desktop Authorization Code Flow with Proof Key for Code Exchange (<code>S256</code>), cryptographic CSRF <code>state</code> verification, and an ephemeral loopback listener on <code>127.0.0.1</code>.</li>
+          <li><strong>Windows DPAPI Credential Encryption</strong>: Google OAuth access tokens, refresh tokens, and any user-provided AI API keys are encrypted locally on disk via the Windows Data Protection API (DPAPI), cryptographically bound to your local Windows user account.</li>
+          <li><strong>End-to-End Encrypted Password Vault (Argon2id + AES-256-GCM)</strong>: Password vault records are encrypted locally on your Windows PC using Argon2id password-based key derivation and AES-256-GCM authenticated encryption before being written to disk or uploaded to Google Drive. Neither Google nor the TROVE maintainer possesses your master password or can decrypt the vault archive.</li>
+          <li><strong>Strict Transport &amp; Endpoint Controls</strong>: All Google API traffic requires HTTPS/TLS with strict official host allowlists and zero open redirects.</li>
+          <li><strong>Privacy Clipboard Protection</strong>: Sensitive password values copied from the local Password Vault are cleared automatically after a short timeout and protected against unintended exposure where supported by Windows.</li>
+        </ul>
 
-      <h2>9. Changes to This Privacy Policy / 隐私权政策更新</h2>
-      <p>We may update this Privacy Policy from time to time to reflect feature updates or regulatory requirements. The updated version will always be published at this URL with a revised Effective Date.</p>
+        <h2>8. Data Retention, Revocation &amp; Deletion</h2>
+        <p>You retain full ownership and direct control over both your local data and your Google Drive data at all times:</p>
+        <ul>
+          <li><strong>One-Click In-App Disconnect</strong>: Opening <strong>TROVE → Settings → Cloud Connection</strong> and clicking <strong>Disconnect</strong> immediately deletes locally stored encrypted OAuth tokens and Google account email metadata from your Windows PC.</li>
+          <li><strong>Revoking Google Account Access</strong>: You may revoke TROVE's OAuth permissions at any time through your Google Account security settings at <a href="https://myaccount.google.com/permissions" rel="noopener">https://myaccount.google.com/permissions</a>.</li>
+          <li><strong>Deleting Synced Google Drive Files</strong>: Synced files reside exclusively in your own Google Drive workspace folder and remain under your complete control. You may delete individual files or the entire folder at any time via <a href="https://drive.google.com" rel="noopener">https://drive.google.com</a>. (For backward compatibility with earlier installations, the dedicated TROVE workspace folder in Google Drive may appear under the legacy folder name <code>JARVIS_CloudVault</code> containing <code>Files</code>, <code>Notes</code>, and <code>Vault/vault.jcv</code>.)</li>
+          <li><strong>Complete Local Data Removal</strong>: Uninstalling TROVE and removing its local Windows application data directories (<code>%APPDATA%\com.scm.jarvis-desktop</code> and <code>%LOCALAPPDATA%\com.scm.jarvis-desktop</code>, retained under backward-compatible directory names so existing users upgrade seamlessly without losing local data) permanently deletes all local settings, cached notes, encrypted tokens, local chat data, and diagnostic logs.</li>
+        </ul>
 
-      <h2>10. Contact Information / 联系方式</h2>
-      <p>If you have any questions, privacy requests, or security concerns regarding TROVE, please contact the maintainer:</p>
-      <ul>
-        <li><strong>Maintainer</strong>: SongChengMing1</li>
-        <li><strong>Project Repository</strong>: <a href="https://github.com/SongChengMing1/TROVE" rel="noopener">https://github.com/SongChengMing1/TROVE</a></li>
-        <li><strong>Support &amp; Privacy Inquiries</strong>: <a href="https://github.com/SongChengMing1/TROVE/issues" rel="noopener">https://github.com/SongChengMing1/TROVE/issues</a></li>
-      </ul>
+        <h2>9. Children's Privacy, Policy Updates &amp; Contact</h2>
+        <h3>9.1 Children's Privacy</h3>
+        <p>TROVE is a general-purpose desktop personal productivity workbench and is not directed to children under the age of 13 (or the minimum age required in your jurisdiction). We do not knowingly collect or solicit personal data from children.</p>
 
-      <footer>
-        <span>© 2026 TROVE (案匣)</span>
-        <span><a href="./">Homepage</a> · <a href="./terms.html">Terms of Service</a></span>
-      </footer>
-    </article>
-  </main>
+        <h3>9.2 Policy Updates</h3>
+        <p>We may update this Privacy Policy periodically to reflect application improvements, security enhancements, or changes in applicable policies and laws. Any revised version will be published at <a href="https://trove.abrdns.com/privacy.html">https://trove.abrdns.com/privacy.html</a> with an updated Effective Date at the top of the page.</p>
+
+        <h3>9.3 Contact Information</h3>
+        <p>If you have questions about this Privacy Policy, Google user data handling, security, or data deletion, you may reach the TROVE maintainer through any of the following official channels:</p>
+        <ul>
+          <li><strong>Official Website</strong>: <a href="https://trove.abrdns.com/">https://trove.abrdns.com/</a></li>
+          <li><strong>GitHub Issues &amp; Privacy Support</strong>: <a href="https://github.com/SongChengMing1/TROVE/issues" rel="noopener">https://github.com/SongChengMing1/TROVE/issues</a></li>
+          <li><strong>Developer Support Email</strong>: Directly reachable via the verified developer support email address displayed on TROVE's Google OAuth consent screen.</li>
+        </ul>
+
+        <footer>
+          <span>© 2026 TROVE</span>
+          <span>
+            <a href="https://trove.abrdns.com/">Homepage</a> ·
+            <a href="https://trove.abrdns.com/terms.html">Terms of Service</a> ·
+            <a href="https://github.com/SongChengMing1/TROVE/issues" rel="noopener">Support</a>
+          </span>
+        </footer>
+      </article>
+    </main>
+  </div>
 </body>
 </html>

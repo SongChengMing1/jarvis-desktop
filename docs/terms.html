@@ -3,8 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Terms of Service / 服务条款 — TROVE (案匣)</title>
-  <meta name="description" content="Terms of Service for TROVE (案匣), a free open-source local-first Windows desktop AI assistant and personal workbench.">
+  <title>TROVE Terms of Service</title>
+  <meta name="description" content="Official Terms of Service for TROVE, a free open-source local-first Windows desktop personal productivity workbench, including acceptable use, anti-AI NCII prohibition, and Google APIs compliance.">
+  <meta property="og:title" content="TROVE Terms of Service">
+  <meta property="og:description" content="Official Terms of Service for TROVE, a local-first Windows desktop personal productivity workbench.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://trove.abrdns.com/terms.html">
+  <link rel="canonical" href="https://trove.abrdns.com/terms.html">
   <link rel="icon" type="image/png" href="./assets/trove-oauth-logo-120x120.png">
   <style>
     :root {
@@ -14,38 +19,89 @@
       --line: #E3D9CA;
       --line-strong: #D4C6B2;
       --ink: #241F1A;
-      --body: #473F37;
-      --muted: #655B50;
-      --accent: #B35E24;
-      --accent-hover: #964B19;
+      --body: #3E362E;
+      --muted: #5E5449;
+      --accent: #A6521B;
+      --accent-hover: #8B4315;
+      --callout-bg: #F8F2E8;
     }
     * { box-sizing: border-box; }
     body {
       margin: 0;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
       background: linear-gradient(180deg, #FFFDF9 0%, var(--bg) 52%, #F3EDE3 100%);
       color: var(--ink);
-      line-height: 1.74;
+      line-height: 1.75;
     }
-    .wrap { max-width: 840px; margin: 0 auto; padding: 40px 24px 68px; }
-    .top { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 24px; }
-    .brand { display: inline-flex; align-items: center; gap: 12px; color: var(--ink); text-decoration: none; font-weight: 700; font-size: 16px; letter-spacing: 0.03em; }
-    .brand img { width: 36px; height: 36px; border-radius: 9px; border: 1px solid var(--line-strong); }
-    .back { color: var(--accent); text-decoration: none; font-size: 14px; font-weight: 600; }
-    .back:hover { color: var(--accent-hover); text-decoration: underline; }
+    .wrap { max-width: 860px; margin: 0 auto; padding: 40px 24px 72px; }
+    .top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 16px;
+      margin-bottom: 24px;
+    }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      color: var(--ink);
+      text-decoration: none;
+      font-weight: 700;
+      font-size: 16px;
+      letter-spacing: 0.05em;
+    }
+    .brand img {
+      width: 34px;
+      height: 34px;
+      border-radius: 8px;
+      border: 1px solid var(--line-strong);
+    }
+    .top-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 16px;
+      font-size: 14px;
+      font-weight: 600;
+    }
+    .top-links a { color: var(--accent); text-decoration: none; }
+    .top-links a:hover { color: var(--accent-hover); text-decoration: underline; }
     .card {
-      padding: 30px 32px;
+      padding: 34px 36px;
       border: 1px solid var(--line-strong);
       border-radius: 16px;
       background: var(--surface);
       box-shadow: 0 10px 28px rgba(36, 31, 26, 0.05);
     }
-    h1 { margin: 0 0 8px; font-size: 27px; color: var(--ink); }
-    .meta { margin: 0 0 24px; color: var(--muted); font-size: 13.5px; }
-    h2 { margin: 26px 0 10px; font-size: 18px; color: var(--ink); padding-bottom: 6px; border-bottom: 1px solid var(--line); }
-    p, li { color: var(--body); font-size: 14.5px; }
-    ul { padding-left: 20px; }
-    li { margin-bottom: 6px; }
+    h1 { margin: 0 0 8px; font-size: 29px; color: var(--ink); }
+    .meta {
+      margin: 0 0 24px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--line);
+      color: var(--muted);
+      font-size: 13.8px;
+    }
+    h2 {
+      margin: 28px 0 10px;
+      font-size: 18.5px;
+      color: var(--ink);
+      padding-bottom: 6px;
+      border-bottom: 1px solid var(--line);
+    }
+    p, li { color: var(--body); font-size: 14.6px; }
+    p { margin: 0 0 12px; }
+    ul { margin: 8px 0 14px; padding-left: 22px; }
+    li { margin-bottom: 7px; }
+    .callout {
+      margin: 12px 0 16px;
+      padding: 15px 18px;
+      border: 1px solid var(--line-strong);
+      border-left: 4px solid var(--accent);
+      border-radius: 10px;
+      background: var(--callout-bg);
+    }
+    .callout p:last-child { margin-bottom: 0; }
     a { color: var(--accent); }
     a:hover { color: var(--accent-hover); }
     a:focus-visible {
@@ -53,17 +109,17 @@
       outline-offset: 2px;
     }
     footer {
-      margin-top: 28px;
-      padding-top: 16px;
+      margin-top: 32px;
+      padding-top: 18px;
       border-top: 1px solid var(--line);
       display: flex;
       flex-wrap: wrap;
       justify-content: space-between;
       gap: 12px;
-      font-size: 13px;
+      font-size: 13.2px;
       color: var(--muted);
     }
-    footer a { text-decoration: none; }
+    footer a { text-decoration: none; font-weight: 500; }
     footer a:hover { text-decoration: underline; }
     @media (max-width: 640px) {
       .card { padding: 22px; }
@@ -72,46 +128,78 @@
   </style>
 </head>
 <body>
-  <main class="wrap">
-    <div class="top">
-      <a class="brand" href="./">
-        <img src="./assets/trove-oauth-logo-120x120.png" alt="TROVE Logo" width="36" height="36">
-        <span>TROVE · 案匣</span>
+  <div class="wrap">
+    <header class="top">
+      <a class="brand" href="https://trove.abrdns.com/">
+        <img src="./assets/trove-oauth-logo-120x120.png" alt="TROVE Logo" width="34" height="34">
+        <span>TROVE</span>
       </a>
-      <a class="back" href="./">← Back to Home / 返回首页</a>
-    </div>
+      <nav class="top-links" aria-label="Terms Navigation">
+        <a href="https://trove.abrdns.com/">Homepage</a>
+        <a href="https://trove.abrdns.com/privacy.html">Privacy Policy</a>
+        <a href="https://github.com/SongChengMing1/TROVE/releases" rel="noopener">Downloads</a>
+      </nav>
+    </header>
 
-    <article class="card">
-      <h1>Terms of Service / 服务条款</h1>
-      <p class="meta">Effective Date / 生效日期：<strong>2026-12-26</strong> · Application: <strong>TROVE</strong> (案匣)</p>
+    <main>
+      <article class="card">
+        <h1>TROVE Terms of Service</h1>
+        <p class="meta">
+          Application: <strong>TROVE</strong> ·
+          Effective Date: <strong>2026-12-26</strong> ·
+          Homepage: <a href="https://trove.abrdns.com/">https://trove.abrdns.com/</a> ·
+          Privacy Policy: <a href="https://trove.abrdns.com/privacy.html">https://trove.abrdns.com/privacy.html</a>
+        </p>
 
-      <h2>1. Acceptance of Terms / 条款接受</h2>
-      <p>By installing or using <strong>TROVE</strong>, you agree to these Terms of Service. If you do not agree, please discontinue use and uninstall the software.</p>
-      <p>安装或使用 <strong>TROVE（案匣）</strong> 即表示您同意本服务条款。如不同意，请停止使用并卸载本软件。</p>
+        <h2>1. Acceptance of Terms</h2>
+        <p>By downloading, installing, or using <strong>TROVE</strong> ("the Application"), you agree to be bound by these Terms of Service. If you do not agree to these Terms, do not install or use TROVE and uninstall any existing copy from your device.</p>
 
-      <h2>2. Local-First Software &amp; User Responsibility / 本地软件与用户责任</h2>
-      <ul>
-        <li>TROVE runs locally on your Windows computer with no developer-hosted backend server. You retain full ownership and responsibility for your local files, AI chat histories, Markdown notes, configuration, encrypted password vault master password, and any content synchronized to your personal Google Drive.</li>
-        <li>Because the Password Vault uses client-side end-to-end encryption (Argon2id + AES-256-GCM), a forgotten master password cannot be recovered by the developer. Please back up your master password and encrypted backup files safely.</li>
-      </ul>
+        <h2>2. Description of the Application</h2>
+        <p><strong>TROVE</strong> is a free, open-source, local-first Windows desktop personal productivity workbench providing local Markdown note-taking, RSS news reading, GitHub repository tracking, client-side encrypted password management, optional text-based chat, and strictly optional synchronization of user-authored notes and encrypted password vault backups with your personal Google Drive account. TROVE operates without any developer-hosted backend server or web account system.</p>
 
-      <h2>3. Third-Party Services / 第三方服务</h2>
-      <p>Optional integrations — including Google Drive, RSS/Atom news feeds, GitHub Trending, GitHub Releases update checks, and user-configured AI model APIs — are provided by third parties and remain subject to their respective terms, policies, and service availability.</p>
+        <h2>3. Acceptable Use &amp; Content Safety</h2>
+        <p>You agree to use TROVE only for lawful personal productivity purposes and in compliance with all applicable local, national, and international laws and regulations. You must not misuse TROVE or any connected third-party API.</p>
+        <div class="callout">
+          <p><strong>Strict Prohibition Against Illegal Content &amp; AI NCII:</strong> TROVE is a strictly text-based desktop productivity workbench and does not provide image or video generation features. You are strictly prohibited from using TROVE, any connected Google API, or any user-configured third-party model provider to create, generate, solicit, store, synchronize, transmit, or distribute unlawful content, abusive material, or any form of <strong>AI-generated non-consensual intimate imagery (AI NCII)</strong>.</p>
+        </div>
+        <ul>
+          <li>You must not attempt to bypass API rate limits, security boundaries, or terms of service of Google APIs or any third-party service accessed through TROVE.</li>
+          <li>You must not use TROVE to infringe intellectual property rights, violate privacy rights, distribute malware, or engage in unauthorized access to any computer system or account.</li>
+        </ul>
 
-      <h2>4. Disclaimer of Warranties / 免责声明</h2>
-      <p>TROVE is provided "AS IS", without warranty of any kind, express or implied. To the maximum extent permitted by applicable law, the author shall not be liable for any indirect, incidental, or consequential damages arising from the use or inability to use the software.</p>
+        <h2>4. Local-First Software &amp; User Responsibility</h2>
+        <ul>
+          <li><strong>Data Ownership</strong>: Because TROVE runs locally on your Windows PC with no developer server, you retain full ownership and responsibility for your local files, Markdown notes, configuration, text chat histories, and content synchronized to your personal Google Drive.</li>
+          <li><strong>Master Password Responsibility</strong>: TROVE's Password Vault uses client-side end-to-end encryption (Argon2id + AES-256-GCM). Your master password is never transmitted to or stored by the developer; if you forget your master password, the developer cannot recover your encrypted vault. Please store your master password and backups securely.</li>
+        </ul>
 
-      <h2>5. Privacy &amp; Updates / 隐私与条款变更</h2>
-      <p>Please review our <a href="./privacy.html">Privacy Policy</a> to understand how optional Google Drive access and local data are handled. We may update these Terms as the application evolves; the latest version will always be published on this page.</p>
+        <h2>5. Third-Party Services &amp; Google APIs Compliance</h2>
+        <p>Optional integrations—including Google Drive synchronization, RSS/Atom news feeds, GitHub Trending, GitHub Releases, and user-configured text AI model APIs—connect directly from your device to third-party services and remain governed by each provider's terms, policies, and service availability. Optional Google Drive functionality is also governed by the <a href="https://developers.google.com/terms" rel="noopener">Google APIs Terms of Service</a> and the <a href="https://developers.google.com/terms/api-services-user-data-policy" rel="noopener">Google API Services User Data Policy</a>.</p>
 
-      <h2>6. Contact / 联系方式</h2>
-      <p>Questions, bug reports, or feedback may be submitted via <a href="https://github.com/SongChengMing1/TROVE/issues" rel="noopener">GitHub Issues (SongChengMing1/TROVE)</a>.</p>
+        <h2>6. Disclaimer of Warranties &amp; Limitation of Liability</h2>
+        <p>TROVE is provided on an <strong>"AS IS"</strong> and <strong>"AS AVAILABLE"</strong> basis, without warranties of any kind, whether express, implied, or statutory, including implied warranties of merchantability, fitness for a particular purpose, or non-infringement. To the maximum extent permitted by applicable law, the TROVE maintainer shall not be liable for any indirect, incidental, special, consequential, or punitive damages, or any loss of data, arising out of or related to your use of or inability to use the Application.</p>
 
-      <footer>
-        <span>© 2026 TROVE (案匣)</span>
-        <span><a href="./">Homepage</a> · <a href="./privacy.html">Privacy Policy</a></span>
-      </footer>
-    </article>
-  </main>
+        <h2>7. Privacy &amp; Updates to Terms</h2>
+        <p>Please review the <a href="https://trove.abrdns.com/privacy.html">TROVE Privacy Policy</a> for full details on how TROVE handles local data and optional Google Drive access. We may update these Terms of Service from time to time; the latest version will always be published at <a href="https://trove.abrdns.com/terms.html">https://trove.abrdns.com/terms.html</a> with an updated Effective Date.</p>
+
+        <h2>8. Contact</h2>
+        <p>For questions, bug reports, or legal and policy inquiries regarding TROVE, please reach out through:</p>
+        <ul>
+          <li><strong>Official Website</strong>: <a href="https://trove.abrdns.com/">https://trove.abrdns.com/</a></li>
+          <li><strong>GitHub Issues</strong>: <a href="https://github.com/SongChengMing1/TROVE/issues" rel="noopener">https://github.com/SongChengMing1/TROVE/issues</a></li>
+          <li><strong>Developer Support Email</strong>: The verified developer support email address displayed on TROVE's Google OAuth consent screen.</li>
+        </ul>
+
+        <footer>
+          <span>© 2026 TROVE</span>
+          <span>
+            <a href="https://trove.abrdns.com/">Homepage</a> ·
+            <a href="https://trove.abrdns.com/privacy.html">Privacy Policy</a> ·
+            <a href="https://github.com/SongChengMing1/TROVE/issues" rel="noopener">Support</a>
+          </span>
+        </footer>
+      </article>
+    </main>
+  </div>
 </body>
 </html>
