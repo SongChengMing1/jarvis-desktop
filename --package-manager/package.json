@@ -1,7 +1,7 @@
 {
   "name": "--package-manager",
   "private": true,
-  "version": "2.1.0-alpha.3",
+  "version": "2.1.0-alpha.4",
   "type": "module",
   "scripts": {
     "dev": "vite",

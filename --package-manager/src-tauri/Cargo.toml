@@ -1,6 +1,6 @@
 [package]
 name = "jarvis-desktop"
-version = "2.1.0-alpha.3"
+version = "2.1.0-alpha.4"
 description = "Trove (案匣) — Warm Ivory Desktop AI Workbench"
 authors = ["scm"]
 edition = "2024"
