@@ -20,10 +20,14 @@ import {
 import {
   buildLineDiff,
   buildNotesAiPrompt,
+  detectSensitivePatterns,
   extractAiSuggestions,
+  redactSensitivePatterns,
   simulatePreviewAiResponse,
   stripOuterMarkdownFence,
 } from '../src/cloudNotesAi.ts';
+import { renderNoteDocument } from '../src/noteMarkdown.ts';
+import { safeExternalHref } from '../src/safeUrl.ts';
 
 function sampleVault() {
   const now = 1700000000;
@@ -428,4 +432,95 @@ test('notebook outline layout, performance, and file-tree cursor safety invarian
   assert.match(css, /\.cnShell\.cnDragging,\s*\.cnShell\.cnDragging \*\s*\{[^}]*cursor:\s*grabbing !important;/);
   assert.match(notesTs, /TREE_DRAG_THRESHOLD_PX\s*=\s*12/);
   assert.match(notesTs, /row\.addEventListener\('click'/);
+});
+
+test('Stage 3: notes security hardening — reserved Windows names, safeExternalHref, XSS-safe Markdown, and AI credential guard', t => {
+  // Windows reserved device names & overlong segments rejected
+  for (const bad of ['CON', 'con', 'CON.md', 'PRN', 'AUX', 'NUL', 'COM1', 'COM9', 'LPT1', 'LPT9', '../a', '...']) {
+    assert.equal(sanitizeNoteSegment(bad), '', `should reject reserved/illegal segment: ${bad}`);
+  }
+  assert.ok(sanitizeNoteSegment('a'.repeat(200)).length <= 120);
+
+  // Unified external URL allowlist
+  assert.equal(safeExternalHref('https://example.com/path?a=1#h'), 'https://example.com/path?a=1#h');
+  assert.equal(safeExternalHref('http://192.168.1.88:5000'), 'http://192.168.1.88:5000/');
+  for (const bad of [
+    'javascript:alert(1)',
+    'vbscript:msgbox(1)',
+    'file:///C:/Windows/win.ini',
+    'data:text/html,test',
+    'mailto:a@b.com',
+    'ms-msdt:/id',
+    'https://user:pass@example.com',
+    'https://example.com\\..\\test',
+    'http://127.0.0.1:1420/',
+    'http://localhost/oauth',
+    'https://example.com/a"b',
+    'https://example.com/a\u0000b',
+  ]) {
+    assert.equal(safeExternalHref(bad), null, `safeExternalHref should reject: ${bad}`);
+  }
+
+  // Note Markdown XSS & malicious URL regression
+  const makeNode = tag => ({
+    tagName: String(tag).toUpperCase(),
+    children: [],
+    dataset: {},
+    attrs: {},
+    className: '',
+    textContent: '',
+    setAttribute(k, v) { this.attrs[k] = String(v); },
+    append(...items) { this.children.push(...items); },
+  });
+  const prevDoc = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  t.after(() => {
+    if (prevDoc) Object.defineProperty(globalThis, 'document', prevDoc);
+    else delete globalThis.document;
+  });
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    value: {
+      createElement: tag => makeNode(tag),
+      createTextNode: text => ({ nodeType: 3, textContent: String(text) }),
+    },
+  });
+
+  const idx = buildVaultIndex([], {});
+  const payload = [
+    '<script>alert(1)</script> <img src=x onerror=alert(1)> <svg onload=alert(1)>',
+    '[[<img onerror=x>#<script>|<b>alias</b>]] #<script>',
+    '[bad1](javascript:alert(1)) [bad2](https://user:pass@evil.com) [bad3](http://127.0.0.1:1420/) [ok](https://example.org/docs)',
+  ].join('\n\n');
+  const dom = renderNoteDocument(payload, idx);
+  const allNodes = [];
+  const walk = n => {
+    if (!n || typeof n !== 'object') return;
+    allNodes.push(n);
+    for (const c of n.children ?? []) walk(c);
+  };
+  walk(dom);
+
+  assert.equal(allNodes.some(n => ['SCRIPT', 'IMG', 'IFRAME', 'SVG'].includes(n.tagName)), false);
+  const extLinks = allNodes.filter(n => n.className === 'cnExtLink');
+  assert.equal(extLinks.length, 1);
+  assert.equal(extLinks[0].href, 'https://example.org/docs');
+
+  // AI customPrompt length bound (<=2000) placed inside JSON userRequest + credential scanner
+  const longPrompt = '请整理以下内容：' + '测'.repeat(2500);
+  const prompt = buildNotesAiPrompt({
+    action: 'custom',
+    noteTitle: '测试笔记',
+    noteContent: '正文',
+    selection: null,
+    customPrompt: longPrompt,
+    vaultContext: { existingTags: [], noteCatalog: [], neighborNotes: [] },
+  });
+  const jsonPart = JSON.parse(prompt.slice(prompt.indexOf('数据 JSON：\n') + '数据 JSON：\n'.length));
+  assert.equal(jsonPart.userRequest.length, 2000);
+
+  const secretSample = 'key=sk-live-1234567890abcdef1234 gh=ghp_1234567890abcdefghij1234 g=GOCSPX-abcdef1234567890 tok=ya29.a0AfH6SMBx123456789012345 -----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----';
+  const hits = detectSensitivePatterns(secretSample);
+  assert.ok(hits.length >= 5);
+  const redacted = redactSensitivePatterns(secretSample);
+  assert.doesNotMatch(redacted, /sk-live-|ghp_|GOCSPX-|ya29\.|BEGIN RSA PRIVATE KEY/);
 });

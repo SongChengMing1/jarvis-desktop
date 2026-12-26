@@ -1,5 +1,8 @@
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroize;
 
+#[cfg(any(target_os = "windows", test))]
+pub(crate) mod clipboard;
 #[cfg(target_os = "windows")]
 pub(crate) mod drive_ops;
 #[cfg(target_os = "windows")]
@@ -102,10 +105,26 @@ pub struct CustomOAuthInput {
     pub client_secret: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct OAuthClientCredentials {
     pub client_id: String,
     pub client_secret: String,
+}
+
+impl std::fmt::Debug for OAuthClientCredentials {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OAuthClientCredentials")
+            .field("client_id", &mask_client_id(&self.client_id))
+            .field("client_secret", &"[REDACTED]")
+            .finish()
+    }
+}
+
+impl Drop for OAuthClientCredentials {
+    fn drop(&mut self) {
+        self.client_id.zeroize();
+        self.client_secret.zeroize();
+    }
 }
 
 #[derive(Deserialize)]
@@ -424,7 +443,17 @@ pub fn parse_oauth_callback_request(
         if err == "access_denied" {
             return Err("你已取消 Google Drive 授权".into());
         }
-        return Err(format!("Google 授权未完成：{err}"));
+        let safe_err: String = err
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+            .take(64)
+            .collect();
+        let label = if safe_err.is_empty() {
+            "unknown_error"
+        } else {
+            safe_err.as_str()
+        };
+        return Err(format!("Google 授权未完成：{label}"));
     }
 
     let Some(actual_state) = state else {
@@ -441,7 +470,12 @@ pub fn parse_oauth_callback_request(
 }
 
 pub fn escape_drive_query_literal(value: &str) -> String {
-    value.replace('\\', "\\\\").replace('\'', "\\'")
+    let cleaned: String = value
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(128)
+        .collect();
+    cleaned.replace('\\', "\\\\").replace('\'', "\\'")
 }
 
 pub fn sanitize_drive_id(id: &str) -> Result<String, String> {
@@ -475,6 +509,7 @@ fn escape_html(text: &str) -> String {
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")
+        .replace('\'', "&#39;")
 }
 
 pub fn oauth_callback_html(success: bool, message: &str) -> String {
@@ -626,9 +661,32 @@ mod tests {
     fn escape_and_mask_helpers_work() {
         assert_eq!(escape_drive_query_literal("a'b\\c"), "a\\'b\\\\c");
         assert_eq!(
+            escape_drive_query_literal("a' or '1'='1\r\n\0"),
+            "a\\' or \\'1\\'=\\'1"
+        );
+        let long_input = "x".repeat(200);
+        assert_eq!(escape_drive_query_literal(&long_input).len(), 128);
+        assert_eq!(
             mask_client_id("1234567890-abcdef.apps.googleusercontent.com"),
             "123456…cdef.apps.googleusercontent.com"
         );
+        let creds = OAuthClientCredentials {
+            client_id: "1234567890-abcdef.apps.googleusercontent.com".into(),
+            client_secret: "GOCSPX-super-secret-value".into(),
+        };
+        let dbg = format!("{creds:?}");
+        assert!(!dbg.contains("GOCSPX-super-secret-value"));
+        assert!(dbg.contains("[REDACTED]"));
+
+        let html = oauth_callback_html(false, "it's <bad> \"quote\"");
+        assert!(html.contains("&#39;"));
+        assert!(!html.contains("<bad>"));
+
+        let long_err = "e".repeat(100);
+        let req = format!("GET /oauth/callback?error={long_err}<script>&state=st_123 HTTP/1.1\r\n");
+        let err = parse_oauth_callback_request(&req, "st_123").unwrap_err();
+        assert!(!err.contains("<script>"));
+        assert!(err.len() < 120);
     }
 
     #[test]

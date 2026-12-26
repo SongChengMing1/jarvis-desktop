@@ -11,7 +11,11 @@ use serde::{Deserialize, Serialize};
 #[cfg(target_os = "windows")]
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::capsule::CapsuleConfig;
+use crate::{
+    capsule::CapsuleConfig,
+    cloud::vault_crypto::{DEFAULT_IDLE_LOCK_MINUTES, normalize_idle_timeout},
+    updater::UpdaterPreferences,
+};
 
 const MAX_CORRUPT_BACKUPS: usize = 3;
 
@@ -112,11 +116,37 @@ impl HudPreferences {
     }
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(default, rename_all = "camelCase")]
+pub(crate) struct VaultSecurityPreferences {
+    pub(crate) idle_lock_minutes: u32,
+    #[serde(default = "default_true")]
+    pub(crate) lock_on_hide: bool,
+}
+
+impl Default for VaultSecurityPreferences {
+    fn default() -> Self {
+        Self {
+            idle_lock_minutes: DEFAULT_IDLE_LOCK_MINUTES,
+            lock_on_hide: true,
+        }
+    }
+}
+
+impl VaultSecurityPreferences {
+    pub(crate) fn sanitized(mut self) -> Self {
+        self.idle_lock_minutes = normalize_idle_timeout(self.idle_lock_minutes);
+        self
+    }
+}
+
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub(crate) struct HudConfig {
     pub(crate) preferences: HudPreferences,
     pub(crate) capsule: CapsuleConfig,
+    pub(crate) vault: VaultSecurityPreferences,
+    pub(crate) updater: UpdaterPreferences,
 }
 
 pub(crate) struct ConfigLoadOutcome {
@@ -153,9 +183,11 @@ pub(crate) async fn load_hud_config(app: AppHandle) -> Result<HudConfig, String>
 #[cfg(target_os = "windows")]
 #[tauri::command]
 pub(crate) async fn save_hud_preferences(
+    window: tauri::WebviewWindow,
     app: AppHandle,
     preferences: HudPreferences,
 ) -> Result<HudPreferences, String> {
+    crate::desktop::ensure_main_window(&window)?;
     let normalized = preferences.sanitized();
     let to_save = normalized.clone();
     let app_for_save = app.clone();
@@ -184,6 +216,30 @@ pub(crate) fn persist_capsule_config(
 }
 
 #[cfg(target_os = "windows")]
+pub(crate) fn persist_vault_preferences(
+    app: &AppHandle,
+    vault: VaultSecurityPreferences,
+) -> Result<VaultSecurityPreferences, String> {
+    let clean = vault.sanitized();
+    HudConfig::update(&config_path(app)?, |config| {
+        config.vault = clean;
+        Ok(clean)
+    })
+}
+
+#[cfg(target_os = "windows")]
+pub(crate) fn persist_updater_preferences(
+    app: &AppHandle,
+    updater: UpdaterPreferences,
+) -> Result<UpdaterPreferences, String> {
+    let clean = updater.sanitized();
+    HudConfig::update(&config_path(app)?, |config| {
+        config.updater = clean.clone();
+        Ok(clean)
+    })
+}
+
+#[cfg(target_os = "windows")]
 pub(crate) fn persist_quick_chat_hotkey(app: &AppHandle, enabled: bool) -> Result<(), String> {
     HudConfig::update(&config_path(app)?, |config| {
         config.preferences.quick_chat_hotkey_enabled = enabled;
@@ -192,6 +248,7 @@ pub(crate) fn persist_quick_chat_hotkey(app: &AppHandle, enabled: bool) -> Resul
 }
 
 impl HudConfig {
+    #[cfg(test)]
     pub(crate) fn load(path: &Path) -> Result<Self, String> {
         let _lock = CONFIG_LOCK.lock().map_err(|error| error.to_string())?;
         Self::read(path)
@@ -204,6 +261,8 @@ impl HudConfig {
                 Ok(mut config) => {
                     config.preferences = config.preferences.sanitized();
                     config.capsule = config.capsule.sanitized();
+                    config.vault = config.vault.sanitized();
+                    config.updater = config.updater.sanitized();
                     Ok(ConfigLoadOutcome {
                         config,
                         recovered_backup: None,
@@ -301,6 +360,8 @@ impl HudConfig {
                     .map_err(|error| format!("无法解析应用配置（{error}）"))?;
                 config.preferences = config.preferences.sanitized();
                 config.capsule = config.capsule.sanitized();
+                config.vault = config.vault.sanitized();
+                config.updater = config.updater.sanitized();
                 Ok(config)
             }
             Err(error) if error.kind() == ErrorKind::NotFound => Ok(Self::default()),
@@ -319,7 +380,7 @@ impl HudConfig {
             file.write_all(&data)?;
             file.sync_all()?;
         }
-        fs::rename(temp, path)
+        crate::shell::atomic_replace_file(&temp, path)
     }
 }
 
@@ -476,6 +537,61 @@ mod tests {
             .collect();
         assert_eq!(remaining.len(), MAX_CORRUPT_BACKUPS);
         assert!(directory.join(backups.last().unwrap()).exists());
+
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn preserves_vault_and_updater_sections_independently_of_preferences() {
+        let stamp = SystemTime::UNIX_EPOCH.elapsed().unwrap().as_nanos();
+        let directory = std::env::temp_dir().join(format!(
+            "trove-vault-updater-cfg-{}-{stamp}",
+            std::process::id()
+        ));
+        let path = directory.join("hud.json");
+        fs::create_dir_all(&directory).unwrap();
+
+        // Legacy hud.json without vault or updater must load defaults without recovery.
+        let legacy = serde_json::json!({
+            "preferences": { "theme": "sage", "fontSize": "standard" }
+        });
+        fs::write(&path, legacy.to_string()).unwrap();
+        let outcome = HudConfig::load_or_recover(&path).unwrap();
+        assert!(outcome.recovered_backup.is_none());
+        assert_eq!(outcome.config.vault.idle_lock_minutes, 5);
+        assert!(outcome.config.vault.lock_on_hide);
+        assert!(outcome.config.updater.auto_check);
+        assert_eq!(outcome.config.updater.include_prerelease, None);
+
+        // Persist vault & updater, then overwrite preferences: vault & updater must survive intact.
+        HudConfig::update(&path, |cfg| {
+            cfg.vault = VaultSecurityPreferences {
+                idle_lock_minutes: 10,
+                lock_on_hide: false,
+            };
+            cfg.updater.auto_check = false;
+            cfg.updater.include_prerelease = Some(true);
+            cfg.updater.skipped_version = Some("2.1.0-alpha.3".into());
+            Ok(())
+        })
+        .unwrap();
+
+        HudConfig::update(&path, |cfg| {
+            cfg.preferences.theme = ThemeId::Slate;
+            Ok(())
+        })
+        .unwrap();
+
+        let reloaded = HudConfig::load(&path).unwrap();
+        assert_eq!(reloaded.preferences.theme, ThemeId::Slate);
+        assert_eq!(reloaded.vault.idle_lock_minutes, 10);
+        assert!(!reloaded.vault.lock_on_hide);
+        assert!(!reloaded.updater.auto_check);
+        assert_eq!(reloaded.updater.include_prerelease, Some(true));
+        assert_eq!(
+            reloaded.updater.skipped_version.as_deref(),
+            Some("2.1.0-alpha.3")
+        );
 
         fs::remove_dir_all(directory).unwrap();
     }

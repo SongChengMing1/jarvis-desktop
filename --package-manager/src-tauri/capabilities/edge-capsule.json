@@ -1,0 +1,10 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "edge-capsule",
+  "description": "Minimal capability for Trove (案匣) side floating capsule window",
+  "windows": ["edge-capsule"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten"
+  ]
+}

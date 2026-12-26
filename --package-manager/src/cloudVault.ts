@@ -8,6 +8,7 @@ import {
   initVaultMasterPasswordSettings,
   type VaultMasterPasswordSettingsController,
 } from './cloudSecrets';
+import { formatUserFacingVaultError } from './cloudSecretsState';
 import { registerSectionReset, setSectionDirty } from './settings';
 import {
   clearPreviewCustomOAuth,
@@ -38,6 +39,8 @@ export interface CloudVaultOptions {
 export interface CloudVaultController {
   open(section?: CloudSection): void;
   ensureLoaded(): void;
+  onLeaveCloud(): void;
+  onWindowHidden(): void;
   onVisibilityChange(visibility: HudVisibility): void;
 }
 
@@ -47,6 +50,8 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
     return {
       open() {},
       ensureLoaded() {},
+      onLeaveCloud() {},
+      onWindowHidden() {},
       onVisibilityChange() {},
     };
   }
@@ -119,19 +124,27 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
   const CHEVRON_UP_SVG = `<svg class="cvChevron" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="18 15 12 9 6 15"/></svg>`;
   const setBtnSpin = (btn: HTMLButtonElement | null, loading: boolean, loadingText: string, idleText: string) => {
     if (!btn) return;
-    if (loading) btn.innerHTML = `${SPINNER_SVG}<span>${loadingText}</span>`;
-    else btn.textContent = idleText;
+    if (loading) {
+      btn.innerHTML = '';
+      const spin = document.createElement('span');
+      spin.innerHTML = SPINNER_SVG;
+      const lbl = document.createElement('span');
+      lbl.textContent = loadingText;
+      btn.append(spin, lbl);
+    } else {
+      btn.textContent = idleText;
+    }
   };
 
   const setNotice = (message: string, tone: 'ok' | 'warn' | 'err' | '' = '') => {
     if (!authStatusEl) return;
-    authStatusEl.textContent = message;
+    authStatusEl.textContent = message ? formatUserFacingVaultError(message) : '';
     authStatusEl.dataset.tone = tone;
   };
 
   const setCustomNotice = (message: string, tone: 'ok' | 'warn' | 'err' | '' = '') => {
     if (!customStatusEl) return;
-    customStatusEl.textContent = message;
+    customStatusEl.textContent = message ? formatUserFacingVaultError(message) : '';
     customStatusEl.dataset.tone = tone;
   };
 
@@ -184,7 +197,11 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
   };
 
   const switchSection = (section: CloudSection) => {
+    const prevSection = currentSection;
     currentSection = section;
+    if (prevSection === 'vault' && section !== 'vault') {
+      secretsController?.onLeaveView();
+    }
     if (section !== 'notes') cloudShell?.classList.remove('focus-wide');
     for (const btn of navButtons) {
       btn.setAttribute('aria-pressed', String(btn.dataset.section === section));
@@ -247,6 +264,10 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
     onChangeMasterPassword: (currentPassword, newPassword) => {
       if (!secretsController) return Promise.reject(new Error('密码本未就绪'));
       return secretsController.changeMasterPassword(currentPassword, newPassword);
+    },
+    onSetSecurityPrefs: (idleLockMinutes, lockOnHide) => {
+      if (!secretsController) return Promise.reject(new Error('密码本未就绪'));
+      return secretsController.setSecurityPrefs(idleLockMinutes, lockOnHide);
     },
     onToast: options.onToast,
     onDirtyChange(dirty) {
@@ -591,8 +612,14 @@ export function initCloudVault(options: CloudVaultOptions): CloudVaultController
         secretsController?.refresh();
       }
     },
+    onLeaveCloud() {
+      secretsController?.onLeaveView();
+    },
+    onWindowHidden() {
+      secretsController?.onWindowHidden();
+    },
     onVisibilityChange(_visibility: HudVisibility) {
-      // Password vault stays unlocked across window occlusion/background transitions.
+      // Managed via onWindowHidden() and backend lock_on_hide / session events.
     },
   };
 }

@@ -70,7 +70,8 @@ label.h-btn:focus-visible,
 .codeBlock pre,
 .markdown .tableScroll,
 .markdown .mathDisplay,
-.markdown .mathInline {
+.markdown .mathInline,
+#updateDialogNotes {
   scrollbar-width: thin;
   scrollbar-color: var(--ov-scroll-thumb) transparent;
 }
@@ -101,7 +102,8 @@ label.h-btn:focus-visible,
 .codeBlock pre::-webkit-scrollbar,
 .markdown .tableScroll::-webkit-scrollbar,
 .markdown .mathDisplay::-webkit-scrollbar,
-.markdown .mathInline::-webkit-scrollbar { width: 7px; height: 7px; }
+.markdown .mathInline::-webkit-scrollbar,
+#updateDialogNotes::-webkit-scrollbar { width: 7px; height: 7px; }
 #chatLog::-webkit-scrollbar-track,
 #replyTxt::-webkit-scrollbar-track,
 #cmdIn::-webkit-scrollbar-track,
@@ -129,7 +131,8 @@ label.h-btn:focus-visible,
 .codeBlock pre::-webkit-scrollbar-track,
 .markdown .tableScroll::-webkit-scrollbar-track,
 .markdown .mathDisplay::-webkit-scrollbar-track,
-.markdown .mathInline::-webkit-scrollbar-track { background: transparent; }
+.markdown .mathInline::-webkit-scrollbar-track,
+#updateDialogNotes::-webkit-scrollbar-track { background: transparent; }
 #chatLog::-webkit-scrollbar-thumb,
 #replyTxt::-webkit-scrollbar-thumb,
 #cmdIn::-webkit-scrollbar-thumb,
@@ -157,7 +160,8 @@ label.h-btn:focus-visible,
 .codeBlock pre::-webkit-scrollbar-thumb,
 .markdown .tableScroll::-webkit-scrollbar-thumb,
 .markdown .mathDisplay::-webkit-scrollbar-thumb,
-.markdown .mathInline::-webkit-scrollbar-thumb {
+.markdown .mathInline::-webkit-scrollbar-thumb,
+#updateDialogNotes::-webkit-scrollbar-thumb {
   background: var(--ov-scroll-thumb);
   border-radius: 999px;
 }
@@ -188,7 +192,8 @@ label.h-btn:focus-visible,
 .codeBlock pre::-webkit-scrollbar-thumb:hover,
 .markdown .tableScroll::-webkit-scrollbar-thumb:hover,
 .markdown .mathDisplay::-webkit-scrollbar-thumb:hover,
-.markdown .mathInline::-webkit-scrollbar-thumb:hover {
+.markdown .mathInline::-webkit-scrollbar-thumb:hover,
+#updateDialogNotes::-webkit-scrollbar-thumb:hover {
   background: var(--ov-scroll-thumb-hover);
 }
 
@@ -307,6 +312,7 @@ html[data-view="preview"] #workbenchShell.hidden-win {
   background: var(--ov-nav-dot-off);
 }
 .wb-nav-dot[data-state="connected"] { background: var(--ov-ok); }
+.wb-nav-dot[data-state="available"] { background: var(--ov-accent); }
 
 .wb-rail-foot {
   width: 100%; padding-top: 8px; border-top: 1px solid var(--ov-line-soft);
@@ -688,6 +694,203 @@ html[data-view="capsule"] #edgeCapsule { top: 0 !important; }
 }
 #toast.show { opacity: 1; transform: translate(-50%, 0); }
 html[data-view="preview"] #toast { top: 54px; }
+
+/* =========================================================
+   NON-INTRUSIVE WARM IVORY UPDATE BANNER & DIALOG
+   ========================================================= */
+@keyframes troveUpdateSlideIn {
+  from { opacity: 0; transform: translate3d(0, -6px, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+.update-banner {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  min-height: 40px;
+  padding: 6px 18px;
+  background: linear-gradient(var(--ov-accent-softer), var(--ov-accent-softer)), var(--ov-top);
+  border-bottom: 1px solid var(--ov-accent-line);
+  color: var(--ov-ink);
+  font-size: var(--fs-sm);
+  animation: troveUpdateSlideIn .16s var(--ease);
+}
+.update-banner-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.update-banner-ico {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  fill: none;
+  stroke: var(--ov-accent-strong);
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.update-banner-label {
+  font-weight: 500;
+  color: var(--ov-ink);
+}
+.update-banner-ver {
+  font-weight: 600;
+  color: var(--ov-accent-strong);
+}
+.update-banner-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+.update-badge-pre {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  background: var(--ov-warn-soft);
+  border: 1px solid var(--ov-warn-line);
+  color: var(--ov-warn);
+}
+
+.update-meta-text {
+  font-size: var(--fs-xs);
+  color: var(--ov-muted);
+}
+.update-meta-text[data-tone="ok"] { color: var(--ov-ok); }
+.update-meta-text[data-tone="accent"] { color: var(--ov-accent-strong); font-weight: 600; }
+.update-meta-text[data-tone="warn"] { color: var(--ov-warn); }
+
+#updateDialog {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(480px, calc(100vw - 40px));
+  max-height: min(560px, calc(100vh - 64px));
+  padding: 0;
+  border: 1px solid var(--ov-line-strong);
+  border-radius: 16px;
+  background: var(--ov-top);
+  color: var(--ov-ink);
+  box-shadow: var(--ov-shadow-dialog);
+  overflow: hidden;
+}
+#updateDialog[open] {
+  display: flex;
+  flex-direction: column;
+  animation: troveUpdateSlideIn .16s var(--ease);
+}
+#updateDialog::backdrop {
+  background: var(--ov-backdrop-dim);
+}
+.update-dialog-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 18px 12px;
+  border-bottom: 1px solid var(--ov-line-soft);
+}
+.update-dialog-hd h2 {
+  margin: 0;
+  font-size: var(--fs-h3);
+  font-weight: 600;
+  color: var(--ov-ink);
+}
+.update-dialog-body {
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  overflow: hidden;
+}
+.update-ver-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: var(--fs-body);
+}
+.update-ver-cur {
+  color: var(--ov-muted);
+}
+.update-ver-arrow {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: var(--ov-muted);
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.update-ver-new {
+  color: var(--ov-accent-strong);
+  font-weight: 700;
+}
+.update-dialog-meta {
+  font-size: var(--fs-xs);
+  color: var(--ov-muted);
+}
+.update-dialog-notes {
+  max-height: 220px;
+  overflow-y: auto;
+  scroll-padding: 10px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--ov-surface);
+  border: 1px solid var(--ov-line-soft);
+  font-size: var(--fs-sm);
+  line-height: 1.65;
+  color: var(--ov-body);
+}
+.update-notes-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.update-notes-list li {
+  overflow-wrap: anywhere;
+}
+.update-dialog-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 12px 18px 16px;
+  border-top: 1px solid var(--ov-line-soft);
+  background: var(--ov-base);
+}
+.update-dialog-foot-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+#updateDialogDownloadBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+#updateDialogDownloadBtn svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
 
 /* =========================================================
    BROWSER PREVIEW SIMULATOR CHROME (NON-NATIVE ONLY)

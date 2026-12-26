@@ -1,13 +1,124 @@
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
-    fs,
-    io::ErrorKind,
+    collections::{BTreeMap, HashSet},
+    fs::{self, File},
+    io::{ErrorKind, Write},
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{
+        Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 static INDEX_IO_LOCK: Mutex<()> = Mutex::new(());
+static TMP_COUNTER: AtomicU64 = AtomicU64::new(1);
+
+pub const MAX_MARKDOWN_FILE_BYTES: u64 = 2 * 1024 * 1024;
+pub const MAX_BATCH_UPLOAD_BYTES: u64 = 32 * 1024 * 1024;
+
+#[cfg(target_os = "windows")]
+pub(crate) fn is_reparse_point(meta: &fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+    meta.file_type().is_symlink() || (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0
+}
+
+#[cfg(not(target_os = "windows"))]
+pub(crate) fn is_reparse_point(meta: &fs::Metadata) -> bool {
+    meta.file_type().is_symlink()
+}
+
+pub(crate) fn is_within_canonical_root(canon_root: &Path, candidate: &Path) -> bool {
+    fs::canonicalize(candidate).is_ok_and(|canon| canon.starts_with(canon_root))
+}
+
+/// Normalizes a Markdown filename so `.markdown` becomes `.md` (avoiding `.markdown.md`)
+/// and validates it through `sanitize_entry_name`.
+pub fn normalize_markdown_filename(raw_name: &str) -> Result<String, String> {
+    let trimmed = raw_name.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    let normalized = if lower.ends_with(".markdown") {
+        let stem = &trimmed[..trimmed.len() - ".markdown".len()];
+        format!("{stem}.md")
+    } else {
+        trimmed.to_owned()
+    };
+    sanitize_entry_name(&normalized, true)
+}
+
+/// Builds a conflict-copy filename guaranteed to fit within `sanitize_entry_name`'s 140-byte limit.
+pub fn build_conflict_copy_name(original_name: &str, suffix: u64) -> Result<String, String> {
+    let trimmed = original_name.trim();
+    let stem_raw = if trimmed.to_ascii_lowercase().ends_with(".md") {
+        &trimmed[..trimmed.len() - 3]
+    } else {
+        trimmed
+    };
+    let tail = format!("-冲突副本-{suffix}.md");
+    let max_stem_bytes = 140usize.saturating_sub(tail.len());
+    let mut stem = String::new();
+    for ch in stem_raw.chars() {
+        if stem.len() + ch.len_utf8() > max_stem_bytes {
+            break;
+        }
+        stem.push(ch);
+    }
+    let clean_stem = stem.trim().trim_end_matches('.');
+    let final_stem = if clean_stem.is_empty() {
+        "笔记"
+    } else {
+        clean_stem
+    };
+    sanitize_entry_name(&format!("{final_stem}{tail}"), true)
+}
+
+pub fn is_windows_reserved_name(name: &str) -> bool {
+    let base = name
+        .split('.')
+        .next()
+        .unwrap_or(name)
+        .trim_end_matches([' ', '.']);
+    if base.is_empty() || base.len() > 4 {
+        return false;
+    }
+    matches!(
+        base.to_ascii_uppercase().as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    )
+}
+
+fn unique_tmp_path(parent: &Path, prefix: &str) -> PathBuf {
+    let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    parent.join(format!(
+        ".{prefix}-{}-{seq}-{nanos:x}.tmp",
+        std::process::id()
+    ))
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -68,7 +179,11 @@ pub fn sanitize_note_id(id: &str) -> Result<String, String> {
     if trimmed.is_empty() || trimmed.len() > 160 {
         return Err("笔记 ID 无效".into());
     }
-    if trimmed.contains("..")
+    if trimmed == "."
+        || trimmed == ".."
+        || trimmed.starts_with('.')
+        || trimmed.ends_with('.')
+        || trimmed.contains("..")
         || trimmed.contains('/')
         || trimmed.contains('\\')
         || !trimmed
@@ -76,6 +191,9 @@ pub fn sanitize_note_id(id: &str) -> Result<String, String> {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
     {
         return Err("笔记 ID 包含非法字符".into());
+    }
+    if is_windows_reserved_name(trimmed) {
+        return Err("笔记 ID 不能使用系统保留设备名".into());
     }
     Ok(trimmed.to_owned())
 }
@@ -90,17 +208,28 @@ pub fn sanitize_entry_name(name: &str, ensure_md: bool) -> Result<String, String
     }
     if trimmed == "."
         || trimmed == ".."
+        || trimmed.starts_with('.')
+        || trimmed.ends_with('.')
         || trimmed.contains('/')
         || trimmed.contains('\\')
-        || trimmed.chars().any(|c| c.is_control())
+        || trimmed
+            .chars()
+            .any(|c| c.is_control() || matches!(c, ':' | '*' | '?' | '"' | '<' | '>' | '|'))
     {
         return Err("名称包含非法路径字符".into());
     }
-    if ensure_md && !trimmed.to_ascii_lowercase().ends_with(".md") {
-        Ok(format!("{trimmed}.md"))
-    } else {
-        Ok(trimmed.to_owned())
+    if is_windows_reserved_name(trimmed) {
+        return Err("名称不能使用系统保留设备名".into());
     }
+    let result = if ensure_md && !trimmed.to_ascii_lowercase().ends_with(".md") {
+        format!("{trimmed}.md")
+    } else {
+        trimmed.to_owned()
+    };
+    if is_windows_reserved_name(&result) {
+        return Err("名称不能使用系统保留设备名".into());
+    }
+    Ok(result)
 }
 
 pub struct NotesCache {
@@ -121,8 +250,56 @@ impl NotesCache {
         Ok(self.root.join("content").join(format!("{safe}.md")))
     }
 
+    fn ensure_safe_cache_path(&self, target: &Path, create_parents: bool) -> Result<(), String> {
+        if create_parents {
+            fs::create_dir_all(&self.root).map_err(|_| "创建本地笔记缓存目录失败")?;
+            if let Some(parent) = target.parent() {
+                fs::create_dir_all(parent).map_err(|_| "创建本地笔记缓存子目录失败")?;
+            }
+        }
+        if let Ok(meta) = fs::symlink_metadata(&self.root)
+            && is_reparse_point(&meta)
+        {
+            return Err("本地笔记缓存根目录存在非法符号链接".into());
+        }
+        let content_dir = self.root.join("content");
+        if let Ok(meta) = fs::symlink_metadata(&content_dir)
+            && is_reparse_point(&meta)
+        {
+            return Err("本地笔记内容目录存在非法符号链接".into());
+        }
+        if let Ok(meta) = fs::symlink_metadata(target)
+            && is_reparse_point(&meta)
+        {
+            return Err("本地笔记缓存文件存在非法符号链接".into());
+        }
+        if self.root.exists() {
+            let canon_root =
+                fs::canonicalize(&self.root).map_err(|_| "无法校验本地笔记缓存根目录")?;
+            if let Some(parent) = target.parent()
+                && parent.exists()
+            {
+                let canon_parent =
+                    fs::canonicalize(parent).map_err(|_| "无法校验本地笔记缓存目录")?;
+                if !canon_parent.starts_with(&canon_root) {
+                    return Err("本地笔记缓存路径越界".into());
+                }
+            }
+            if target.exists() {
+                let canon_target =
+                    fs::canonicalize(target).map_err(|_| "无法校验本地笔记缓存路径")?;
+                if !canon_target.starts_with(&canon_root) {
+                    return Err("本地笔记缓存文件路径越界".into());
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn load_nodes_unlocked(&self) -> Result<Vec<CloudNoteNode>, String> {
-        match fs::read(self.index_path()) {
+        let index = self.index_path();
+        self.ensure_safe_cache_path(&index, false)?;
+        match fs::read(&index) {
             Ok(bytes) => {
                 let parsed: NotesIndexFile =
                     serde_json::from_slice(&bytes).map_err(|_| "本地笔记索引损坏")?;
@@ -134,21 +311,24 @@ impl NotesCache {
     }
 
     fn save_nodes_unlocked(&self, nodes: &[CloudNoteNode]) -> Result<(), String> {
-        fs::create_dir_all(&self.root).map_err(|_| "创建本地笔记缓存目录失败")?;
+        let target = self.index_path();
+        self.ensure_safe_cache_path(&target, true)?;
         let data = serde_json::to_vec_pretty(&NotesIndexFile {
             nodes: nodes.to_vec(),
         })
         .map_err(|_| "序列化本地笔记索引失败")?;
-        let tmp = self.root.join("index.json.tmp");
-        fs::write(&tmp, data).map_err(|_| "写入本地笔记临时索引失败")?;
-        let target = self.index_path();
-        if target.exists() {
-            let _ = fs::remove_file(&target);
+        let tmp = unique_tmp_path(&self.root, "index");
+        {
+            let mut file = File::create(&tmp).map_err(|_| "写入本地笔记临时索引失败")?;
+            file.write_all(&data)
+                .map_err(|_| "写入本地笔记临时索引失败")?;
+            file.sync_all().map_err(|_| "同步本地笔记临时索引失败")?;
         }
-        fs::rename(&tmp, &target).map_err(|_| {
+        if crate::shell::atomic_replace_file(&tmp, &target).is_err() {
             let _ = fs::remove_file(&tmp);
-            "更新本地笔记索引失败".to_owned()
-        })
+            return Err("更新本地笔记索引失败".into());
+        }
+        Ok(())
     }
 
     pub fn load_nodes(&self) -> Result<Vec<CloudNoteNode>, String> {
@@ -175,7 +355,8 @@ impl NotesCache {
 
     pub fn read_content(&self, id: &str) -> Result<Option<String>, String> {
         let path = self.content_path(id)?;
-        match fs::read_to_string(path) {
+        self.ensure_safe_cache_path(&path, false)?;
+        match fs::read_to_string(&path) {
             Ok(text) => Ok(Some(text)),
             Err(err) if err.kind() == ErrorKind::NotFound => Ok(None),
             Err(_) => Err("读取本地笔记内容失败".into()),
@@ -184,16 +365,66 @@ impl NotesCache {
 
     pub fn write_content(&self, id: &str, content: &str) -> Result<(), String> {
         let path = self.content_path(id)?;
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).map_err(|_| "创建笔记内容缓存目录失败")?;
+        self.ensure_safe_cache_path(&path, true)?;
+        let parent = path.parent().ok_or("本地笔记缓存目录无效")?;
+        let tmp = unique_tmp_path(parent, "note");
+        {
+            let mut file = File::create(&tmp).map_err(|_| "保存本地笔记临时内容失败")?;
+            file.write_all(content.as_bytes())
+                .map_err(|_| "保存本地笔记临时内容失败")?;
+            file.sync_all().map_err(|_| "同步本地笔记内容失败")?;
         }
-        fs::write(path, content).map_err(|_| "保存本地笔记内容失败".into())
+        if crate::shell::atomic_replace_file(&tmp, &path).is_err() {
+            let _ = fs::remove_file(&tmp);
+            return Err("保存本地笔记内容失败".into());
+        }
+        Ok(())
     }
 
     pub fn remove_content(&self, id: &str) {
-        if let Ok(path) = self.content_path(id) {
+        if let Ok(path) = self.content_path(id)
+            && self.ensure_safe_cache_path(&path, false).is_ok()
+        {
             let _ = fs::remove_file(path);
         }
+    }
+
+    /// Removes cloud-synced notes and their local cached content while preserving
+    /// unsynced local drafts/dirty/conflicted notes and their ancestor folders.
+    pub fn remove_synced_only(&self) -> Result<(), String> {
+        self.mutate_nodes(|nodes| {
+            let existing = std::mem::take(nodes);
+            let mut keep_ids: HashSet<String> = HashSet::new();
+            for node in &existing {
+                if !node.is_folder && node.sync_state != NoteSyncState::Synced {
+                    keep_ids.insert(node.id.clone());
+                    let mut cur_parent = node.parent_id.as_deref();
+                    let mut guard_depth = 0;
+                    while let Some(pid) = cur_parent
+                        && guard_depth < 32
+                    {
+                        guard_depth += 1;
+                        keep_ids.insert(pid.to_owned());
+                        cur_parent = existing
+                            .iter()
+                            .find(|n| n.id == pid)
+                            .and_then(|n| n.parent_id.as_deref());
+                    }
+                } else if node.is_folder && node.remote_id.is_none() {
+                    keep_ids.insert(node.id.clone());
+                }
+            }
+            let mut kept = Vec::new();
+            for node in existing {
+                if keep_ids.contains(&node.id) {
+                    kept.push(node);
+                } else if !node.is_folder {
+                    self.remove_content(&node.id);
+                }
+            }
+            *nodes = kept;
+            Ok(())
+        })
     }
 
     pub fn upsert_local_draft(
@@ -468,7 +699,6 @@ pub struct ScannedFolderEntry {
 
 const MAX_FOLDER_IMPORT_DEPTH: usize = 10;
 const MAX_FOLDER_IMPORT_ENTRIES: usize = 500;
-const MAX_MARKDOWN_FILE_BYTES: u64 = 2 * 1024 * 1024;
 #[cfg(test)]
 const MAX_CLOUD_UPLOAD_DEPTH: usize = 16;
 #[cfg(test)]
@@ -494,9 +724,10 @@ fn is_markdown_file_name(name: &str) -> bool {
 /// and all `.md`/`.markdown` files in parent-before-child order.
 pub fn collect_markdown_folder_tree(root: &Path) -> Result<Vec<ScannedFolderEntry>, String> {
     let root_meta = fs::symlink_metadata(root).map_err(|_| "无法访问所选文件夹")?;
-    if !root_meta.is_dir() {
+    if is_reparse_point(&root_meta) || !root_meta.is_dir() {
         return Err("所选路径不是有效文件夹".into());
     }
+    let canon_root = fs::canonicalize(root).map_err(|_| "无法校验所选文件夹路径")?;
     let root_raw = root
         .file_name()
         .and_then(|n| n.to_str())
@@ -504,6 +735,7 @@ pub fn collect_markdown_folder_tree(root: &Path) -> Result<Vec<ScannedFolderEntr
     let root_name = sanitize_entry_name(root_raw, false)?;
 
     let mut entries = Vec::new();
+    let mut total_bytes: u64 = 0;
     let root_key = "0".to_owned();
     entries.push(ScannedFolderEntry {
         local_key: root_key.clone(),
@@ -515,21 +747,24 @@ pub fn collect_markdown_folder_tree(root: &Path) -> Result<Vec<ScannedFolderEntr
 
     fn walk(
         dir: &Path,
+        canon_root: &Path,
         parent_key: &str,
         depth: usize,
+        total_bytes: &mut u64,
         out: &mut Vec<ScannedFolderEntry>,
     ) -> Result<(), String> {
         if depth >= MAX_FOLDER_IMPORT_DEPTH {
             return Ok(());
         }
         let rd = fs::read_dir(dir).map_err(|_| "读取文件夹内容失败")?;
-        let mut children: Vec<(bool, String, PathBuf)> = Vec::new();
+        let mut children: Vec<(bool, String, PathBuf, u64)> = Vec::new();
         for item in rd.flatten() {
             let path = item.path();
             let Ok(meta) = fs::symlink_metadata(&path) else {
                 continue;
             };
-            if meta.file_type().is_symlink() {
+            // Reject both symlinks and Windows NTFS directory junctions/reparse points.
+            if is_reparse_point(&meta) || !is_within_canonical_root(canon_root, &path) {
                 continue;
             }
             let Some(raw_name) = path.file_name().and_then(|n| n.to_str()) else {
@@ -540,19 +775,15 @@ pub fn collect_markdown_folder_tree(root: &Path) -> Result<Vec<ScannedFolderEntr
                     continue;
                 }
                 if let Ok(safe) = sanitize_entry_name(raw_name, false) {
-                    children.push((true, safe, path));
+                    children.push((true, safe, path, 0));
                 }
             } else if meta.is_file() && is_markdown_file_name(raw_name) {
-                if meta.len() > MAX_MARKDOWN_FILE_BYTES {
+                let len = meta.len();
+                if len > MAX_MARKDOWN_FILE_BYTES {
                     return Err(format!("「{raw_name}」超过单篇 2 MB 上限"));
                 }
-                let normalized = if raw_name.to_ascii_lowercase().ends_with(".markdown") {
-                    format!("{}.md", &raw_name[..raw_name.len() - ".markdown".len()])
-                } else {
-                    raw_name.to_owned()
-                };
-                if let Ok(safe) = sanitize_entry_name(&normalized, true) {
-                    children.push((false, safe, path));
+                if let Ok(safe) = normalize_markdown_filename(raw_name) {
+                    children.push((false, safe, path, len));
                 }
             }
         }
@@ -561,11 +792,17 @@ pub fn collect_markdown_folder_tree(root: &Path) -> Result<Vec<ScannedFolderEntr
                 .then_with(|| a.1.to_lowercase().cmp(&b.1.to_lowercase()))
         });
 
-        for (is_dir, name, path) in children {
+        for (is_dir, name, path, file_len) in children {
             if out.len() >= MAX_FOLDER_IMPORT_ENTRIES {
                 return Err(format!(
                     "单次上传最多包含 {MAX_FOLDER_IMPORT_ENTRIES} 个目录与笔记"
                 ));
+            }
+            if !is_dir {
+                *total_bytes = total_bytes.saturating_add(file_len);
+                if *total_bytes > MAX_BATCH_UPLOAD_BYTES {
+                    return Err("单次批量上传总大小超过 32 MB 上限".into());
+                }
             }
             let key = out.len().to_string();
             out.push(ScannedFolderEntry {
@@ -576,13 +813,20 @@ pub fn collect_markdown_folder_tree(root: &Path) -> Result<Vec<ScannedFolderEntr
                 path: path.clone(),
             });
             if is_dir {
-                walk(&path, &key, depth + 1, out)?;
+                walk(&path, canon_root, &key, depth + 1, total_bytes, out)?;
             }
         }
         Ok(())
     }
 
-    walk(root, &root_key, 0, &mut entries)?;
+    walk(
+        root,
+        &canon_root,
+        &root_key,
+        0,
+        &mut total_bytes,
+        &mut entries,
+    )?;
     Ok(entries)
 }
 
@@ -709,17 +953,167 @@ mod tests {
     #[test]
     fn sanitize_rejects_traversal_and_adds_md_extension() {
         assert!(sanitize_note_id("../secret").is_err());
+        assert!(sanitize_note_id("..\\secret").is_err());
         assert!(sanitize_note_id("a/b").is_err());
+        assert!(sanitize_note_id(".").is_err());
+        assert!(sanitize_note_id("..").is_err());
+        assert!(sanitize_note_id(".hidden").is_err());
+        assert!(sanitize_note_id("foo.").is_err());
+        for reserved in [
+            "CON",
+            "con",
+            "NUL",
+            "PRN",
+            "AUX",
+            "COM1",
+            "COM9",
+            "LPT1",
+            "LPT9",
+            "CON.md",
+            "nul.backup",
+        ] {
+            assert!(
+                sanitize_note_id(reserved).is_err(),
+                "note id should reject reserved {reserved}"
+            );
+            assert!(
+                sanitize_entry_name(reserved, true).is_err(),
+                "entry name should reject reserved {reserved}"
+            );
+        }
         assert_eq!(sanitize_note_id("note_1-abc.md").unwrap(), "note_1-abc.md");
 
-        assert!(sanitize_entry_name("a/b.md", true).is_err());
-        assert!(sanitize_entry_name("..", false).is_err());
+        for bad_name in [
+            "a/b.md",
+            "..",
+            "a:stream.md",
+            "a*b.md",
+            "a?b.md",
+            "a\"b.md",
+            "a<b.md",
+            "a>b.md",
+            "a|b.md",
+            "foo.",
+            "foo. ",
+            ".hidden",
+        ] {
+            assert!(
+                sanitize_entry_name(bad_name, true).is_err(),
+                "entry name should reject {bad_name:?}"
+            );
+        }
         assert_eq!(
             sanitize_entry_name("设计笔记", true).unwrap(),
             "设计笔记.md"
         );
         assert_eq!(sanitize_entry_name("demo.MD", true).unwrap(), "demo.MD");
         assert_eq!(sanitize_entry_name("文件夹", false).unwrap(), "文件夹");
+    }
+
+    #[test]
+    fn remove_synced_only_preserves_unsynced_drafts_and_parent_folders() {
+        let dir = std::env::temp_dir().join(format!(
+            "jarvis-notes-disconnect-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        let cache = NotesCache::new(dir.clone());
+
+        let folder = cache
+            .upsert_local_folder("dir-1", "工作", None, 10)
+            .unwrap();
+        cache
+            .upsert_local_draft("n-synced", "已同步", Some(folder.id.clone()), "cloud", 11)
+            .unwrap();
+        cache
+            .mark_synced(
+                "n-synced",
+                "r-1",
+                "已同步.md",
+                Some(folder.id.clone()),
+                Some("t1".into()),
+                5,
+                12,
+            )
+            .unwrap();
+        cache
+            .upsert_local_draft("n-draft", "本地草稿", Some(folder.id.clone()), "local", 13)
+            .unwrap();
+
+        cache.remove_synced_only().unwrap();
+        let remaining = cache.load_nodes().unwrap();
+        assert!(remaining.iter().any(|n| n.id == "n-draft"));
+        assert!(remaining.iter().any(|n| n.id == folder.id));
+        assert!(!remaining.iter().any(|n| n.id == "n-synced"));
+        assert!(cache.read_content("n-synced").unwrap().is_none());
+        assert_eq!(
+            cache.read_content("n-draft").unwrap().as_deref(),
+            Some("local")
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn collect_markdown_folder_tree_enforces_32mb_batch_limit() {
+        let dir = std::env::temp_dir().join(format!(
+            "jarvis-notes-batch-limit-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        // 17 files * 2 MB = 34 MB > 32 MB limit
+        let chunk = vec![b'a'; (2 * 1024 * 1024) - 16];
+        for i in 0..17 {
+            fs::write(dir.join(format!("note-{i:02}.md")), &chunk).unwrap();
+        }
+        let err = collect_markdown_folder_tree(&dir).unwrap_err();
+        assert!(err.contains("32 MB"), "unexpected error: {err}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn canonical_root_boundary_and_markdown_filename_helpers_work() {
+        let base = std::env::temp_dir().join(format!(
+            "jarvis-notes-canon-boundary-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&base);
+        let root = base.join("allowed");
+        let outside = base.join("outside");
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        let inside_file = root.join("ok.md");
+        let outside_file = outside.join("secret.md");
+        fs::write(&inside_file, "# ok").unwrap();
+        fs::write(&outside_file, "# secret").unwrap();
+
+        let canon_root = fs::canonicalize(&root).unwrap();
+        assert!(is_within_canonical_root(&canon_root, &inside_file));
+        assert!(!is_within_canonical_root(&canon_root, &outside_file));
+        assert!(!is_within_canonical_root(&canon_root, &outside));
+
+        assert_eq!(
+            normalize_markdown_filename("guide.markdown").unwrap(),
+            "guide.md"
+        );
+        assert_eq!(
+            normalize_markdown_filename("README.MARKDOWN").unwrap(),
+            "README.md"
+        );
+        assert_eq!(normalize_markdown_filename("notes.md").unwrap(), "notes.md");
+
+        // Long Chinese filename (45 chars = 135 bytes) must safely truncate when adding conflict suffix.
+        let long_cn = format!("{}.md", "中".repeat(45));
+        let copy = build_conflict_copy_name(&long_cn, 1234).unwrap();
+        assert!(
+            copy.len() <= 140,
+            "conflict copy exceeded 140 bytes: {}",
+            copy.len()
+        );
+        assert!(copy.ends_with("-冲突副本-1234.md"));
+
+        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]

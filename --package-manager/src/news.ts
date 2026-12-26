@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
-import { openUrl } from '@tauri-apps/plugin-opener';
 import type { Settings } from './chat.ts';
+import { openSafeExternalUrl, safeExternalHref } from './safeUrl.ts';
 import { openSettings, registerSectionReset, setSectionDirty } from './settings.ts';
 import { builtins, collect, feedAddress, migrateSources, nextRefreshAt, parseTranslations, translatedStories, translationBatches, untranslatedTitles, refreshPeriod as period, uniqueStories, type RawStory, type Source, type Story } from './newsData.ts';
 
@@ -431,11 +431,12 @@ export function setupNews(
       if (item.original && item.original !== item.title) meta.append('AI 翻译');
       button.title = [...new Set([item.title, item.original, item.link].filter(Boolean))].join('\n');
       button.append(title, meta);
+      const safeLink = safeExternalHref(item.link);
       button.onclick = () => {
         if (!native) return toast('浏览器预览使用模拟资讯');
-        if (/^https?:\/\//i.test(item.link)) void openUrl(item.link).catch(() => toast('无法打开新闻原文'));
+        if (safeLink) void openSafeExternalUrl(safeLink, true).catch(() => toast('无法打开新闻原文'));
       };
-      if (container === expanded && /^https?:\/\//i.test(item.link)) {
+      if (container === expanded && safeLink) {
         const wrap = document.createElement('div');
         wrap.className = 'newsItemRow';
         const copyBtn = document.createElement('button');

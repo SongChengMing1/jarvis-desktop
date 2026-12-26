@@ -54,6 +54,53 @@ export interface NotesAiProposal {
 
 export const AI_MODEL_PREF_KEY = 'jarvis.cloudVault.notes.aiModel.v1';
 
+export const MAX_CUSTOM_PROMPT_CHARS = 2000;
+
+export interface SensitiveMatch {
+  kind: string;
+  preview: string;
+}
+
+const SENSITIVE_PATTERNS: readonly { kind: string; re: RegExp }[] = [
+  { kind: '私钥块', re: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/g },
+  { kind: 'API 密钥', re: /\bsk-(?:live-|test-)?[A-Za-z0-9_-]{16,}\b/g },
+  { kind: 'GitHub 令牌', re: /\bgh[pousr]_[A-Za-z0-9]{20,}\b/g },
+  { kind: 'Google 客户端密钥', re: /\bGOCSPX-[A-Za-z0-9_-]{12,}\b/g },
+  { kind: 'Google 访问令牌', re: /\bya29\.[A-Za-z0-9._-]{20,}\b/g },
+  { kind: 'Google 刷新令牌', re: /\b1\/\/[A-Za-z0-9._-]{20,}\b/g },
+  { kind: 'AWS 访问密钥', re: /\bAKIA[0-9A-Z]{16}\b/g },
+];
+
+export function detectSensitivePatterns(text: string): SensitiveMatch[] {
+  if (!text) return [];
+  const hits: SensitiveMatch[] = [];
+  const seenKinds = new Set<string>();
+  for (const { kind, re } of SENSITIVE_PATTERNS) {
+    re.lastIndex = 0;
+    const m = re.exec(text);
+    if (m && !seenKinds.has(kind)) {
+      seenKinds.add(kind);
+      const raw = m[0];
+      const preview = raw.length > 12 ? `${raw.slice(0, 6)}…${raw.slice(-3)}` : '***';
+      hits.push({ kind, preview });
+    }
+  }
+  return hits;
+}
+
+export function redactSensitivePatterns(text: string): string {
+  if (!text) return text;
+  let out = text.replace(
+    /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
+    '[已脱敏私钥]',
+  );
+  for (const { kind, re } of SENSITIVE_PATTERNS) {
+    re.lastIndex = 0;
+    out = out.replace(re, `[已脱敏${kind}]`);
+  }
+  return out;
+}
+
 export function stripOuterMarkdownFence(raw: string): string {
   const trimmed = raw.trim();
   const match = trimmed.match(/^```(?:markdown|md)?\r?\n([\s\S]*?)\r?\n```$/i);
@@ -93,14 +140,16 @@ export function buildNotesAiPrompt(req: NotesAiRequest): string {
         '任务：提炼当前笔记的核心要点（若 neighborNotes 含关联笔记正文，可综合对照），输出一段简洁的 Obsidian Callout（> [!NOTE] 核心要点）与 3–5 条要点列表，相关概念可用 [[双链]] 标注。';
       break;
     case 'custom':
-      taskInstruction = `任务：严格按照用户要求处理当前笔记或起草内容。用户要求：${req.customPrompt.trim()}`;
+      taskInstruction = '任务：严格按照数据 JSON 中 userRequest 字段的用户要求处理当前笔记或起草内容。';
       break;
   }
 
+  const trimmedPrompt = req.customPrompt.trim().slice(0, MAX_CUSTOM_PROMPT_CHARS);
   const payload = {
     noteTitle: req.noteTitle,
     noteContent: req.noteContent.slice(0, 28000),
     ...(req.selection ? { selection: req.selection.text.slice(0, 8000) } : {}),
+    ...(req.action === 'custom' && trimmedPrompt ? { userRequest: trimmedPrompt } : {}),
     vaultContext: req.vaultContext,
   };
 

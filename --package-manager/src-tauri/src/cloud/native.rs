@@ -1,26 +1,33 @@
 use super::{
     CloudStatus, CloudWorkspaceFolders, CustomOAuthInput, FOLDER_FILES_NAME, FOLDER_NOTES_NAME,
     FOLDER_VAULT_NAME, OAUTH_CALLBACK_PATH, OAuthClientCredentials, OAuthCredentialSource,
-    WORKSPACE_ROOT_NAME, base64url_no_pad, build_google_auth_url, escape_drive_query_literal,
-    mask_client_id, oauth_callback_html, parse_oauth_callback_request,
-    percent_encode_query_component, pkce_code_challenge, resolve_custom_oauth_input,
-    vault_crypto::{DEFAULT_IDLE_LOCK_MINUTES, VaultSession},
+    WORKSPACE_ROOT_NAME, base64url_no_pad, build_google_auth_url,
+    clipboard::SecretClipboardManager,
+    escape_drive_query_literal, mask_client_id,
+    notes_cache::NotesCache,
+    oauth_callback_html, parse_oauth_callback_request, percent_encode_query_component,
+    pkce_code_challenge, resolve_custom_oauth_input,
+    vault_crypto::{
+        DEFAULT_IDLE_LOCK_MINUTES, VaultIdleWatchControl, VaultSession, normalize_idle_timeout,
+    },
 };
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::HashSet,
     ffi::c_void,
-    fs,
+    fmt,
+    fs::{self, File},
     io::{ErrorKind, Read, Write},
     net::{TcpListener, TcpStream},
     path::{Path, PathBuf},
     ptr::{null, null_mut},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU32, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
-use tauri::{AppHandle, Manager, State, Url};
+use tauri::{AppHandle, Manager, State, Url, WebviewWindow};
 use windows::{
     Win32::{
         Foundation::{ERROR_CANCELLED, HLOCAL, HWND, LocalFree},
@@ -38,6 +45,7 @@ use windows::{
     },
     core::{PCWSTR, w},
 };
+use zeroize::{Zeroize, Zeroizing};
 
 const BUILTIN_CLIENT_ID: Option<&str> = option_env!("JARVIS_GOOGLE_OAUTH_CLIENT_ID");
 const BUILTIN_CLIENT_SECRET: Option<&str> = option_env!("JARVIS_GOOGLE_OAUTH_CLIENT_SECRET");
@@ -50,7 +58,14 @@ pub(crate) struct CloudState {
     pub(crate) auth_lock: Mutex<()>,
     pub(crate) oauth_cancel_gen: Arc<AtomicU64>,
     pub(crate) vault_session: Mutex<Option<VaultSession>>,
+    pub(crate) vault_write_lock: Mutex<()>,
     pub(crate) vault_idle_minutes: AtomicU32,
+    pub(crate) vault_lock_on_hide: AtomicBool,
+    pub(crate) vault_failed_attempts: AtomicU32,
+    pub(crate) vault_lockout_until_ms: AtomicU64,
+    pub(crate) allowed_files_folders: Mutex<HashSet<String>>,
+    pub(crate) clipboard: SecretClipboardManager,
+    pub(crate) idle_watch: VaultIdleWatchControl,
 }
 
 impl Default for CloudState {
@@ -59,12 +74,50 @@ impl Default for CloudState {
             auth_lock: Mutex::new(()),
             oauth_cancel_gen: Arc::new(AtomicU64::new(0)),
             vault_session: Mutex::new(None),
+            vault_write_lock: Mutex::new(()),
             vault_idle_minutes: AtomicU32::new(DEFAULT_IDLE_LOCK_MINUTES),
+            vault_lock_on_hide: AtomicBool::new(true),
+            vault_failed_attempts: AtomicU32::new(0),
+            vault_lockout_until_ms: AtomicU64::new(0),
+            allowed_files_folders: Mutex::new(HashSet::new()),
+            clipboard: SecretClipboardManager::default(),
+            idle_watch: VaultIdleWatchControl::default(),
         }
     }
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+impl CloudState {
+    pub(crate) fn apply_vault_preferences(
+        &self,
+        prefs: crate::hud_config::VaultSecurityPreferences,
+    ) {
+        let minutes = normalize_idle_timeout(prefs.idle_lock_minutes);
+        self.vault_idle_minutes.store(minutes, Ordering::Relaxed);
+        self.vault_lock_on_hide
+            .store(prefs.lock_on_hide, Ordering::Relaxed);
+    }
+
+    pub(crate) fn reset_allowed_files_folders(&self, files_root_id: Option<&str>) {
+        if let Ok(mut guard) = self.allowed_files_folders.lock() {
+            guard.clear();
+            if let Some(root) = files_root_id
+                && !root.is_empty()
+            {
+                guard.insert(root.to_owned());
+            }
+        }
+    }
+
+    pub(crate) fn ensure_files_root_allowed(&self, files_root_id: &str) {
+        if let Ok(mut guard) = self.allowed_files_folders.lock()
+            && !files_root_id.is_empty()
+        {
+            guard.insert(files_root_id.to_owned());
+        }
+    }
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
 pub(crate) struct PersistedCloudAuth {
     custom_client: Option<OAuthClientCredentials>,
     pub(crate) access_token: Option<String>,
@@ -74,6 +127,38 @@ pub(crate) struct PersistedCloudAuth {
     pub(crate) account_name: Option<String>,
     pub(crate) workspace: Option<CloudWorkspaceFolders>,
     pub(crate) last_verified_at: Option<u64>,
+}
+
+impl fmt::Debug for PersistedCloudAuth {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PersistedCloudAuth")
+            .field("custom_client", &self.custom_client)
+            .field(
+                "access_token",
+                &self.access_token.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field(
+                "refresh_token",
+                &self.refresh_token.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("expires_at_unix", &self.expires_at_unix)
+            .field("account_email", &self.account_email)
+            .field("workspace_ready", &self.workspace.is_some())
+            .field("last_verified_at", &self.last_verified_at)
+            .finish()
+    }
+}
+
+impl Drop for PersistedCloudAuth {
+    fn drop(&mut self) {
+        if let Some(ref mut tok) = self.access_token {
+            tok.zeroize();
+        }
+        if let Some(ref mut tok) = self.refresh_token {
+            tok.zeroize();
+        }
+        self.custom_client = None;
+    }
 }
 
 #[derive(Deserialize)]
@@ -209,7 +294,7 @@ fn dpapi_transform(bytes: &mut [u8], encrypt: bool) -> Result<Vec<u8>, String> {
         }
         .map_err(|_| "无法使用当前 Windows 账户加解密云匣凭据，请重新配置或重新连接")?;
         if output.pbData.is_null() {
-            return Err("Windows DPAPI 未返回数据".into());
+            return Err("系统安全凭据读取失败，请重新连接".into());
         }
         let data = std::slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec();
         let _ = LocalFree(Some(HLOCAL(output.pbData.cast())));
@@ -223,26 +308,28 @@ pub(crate) fn read_auth_unlocked(path: &Path) -> Result<PersistedCloudAuth, Stri
         Err(err) if err.kind() == ErrorKind::NotFound => return Ok(PersistedCloudAuth::default()),
         Err(_) => return Err("读取云匣加密凭据失败".into()),
     };
-    let decrypted = dpapi_transform(&mut raw, false)?;
-    serde_json::from_slice(&decrypted).map_err(|_| "云匣凭据文件损坏，请重新连接".into())
+    let decrypted = Zeroizing::new(dpapi_transform(&mut raw, false)?);
+    serde_json::from_slice(decrypted.as_slice()).map_err(|_| "云匣凭据文件损坏，请重新连接".into())
 }
 
 pub(crate) fn write_auth_unlocked(path: &Path, auth: &PersistedCloudAuth) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|_| "无法创建云匣配置目录")?;
     }
-    let mut plain = serde_json::to_vec(auth).map_err(|_| "序列化云匣凭据失败")?;
-    let encrypted = dpapi_transform(&mut plain, true)?;
-    plain.fill(0);
-    let tmp_path = path.with_extension("dat.tmp");
-    fs::write(&tmp_path, &encrypted).map_err(|_| "写入云匣临时凭据文件失败")?;
-    if path.exists() {
-        let _ = fs::remove_file(path);
+    let mut plain = Zeroizing::new(serde_json::to_vec(auth).map_err(|_| "序列化云匣凭据失败")?);
+    let encrypted = dpapi_transform(plain.as_mut_slice(), true)?;
+    let tmp_path = path.with_extension(format!("dat.{}.tmp", std::process::id()));
+    {
+        let mut file = File::create(&tmp_path).map_err(|_| "写入云匣临时凭据文件失败")?;
+        file.write_all(&encrypted)
+            .map_err(|_| "写入云匣临时凭据文件失败")?;
+        file.sync_all().map_err(|_| "同步云匣临时凭据文件失败")?;
     }
-    fs::rename(&tmp_path, path).map_err(|_| {
+    if crate::shell::atomic_replace_file(&tmp_path, path).is_err() {
         let _ = fs::remove_file(&tmp_path);
-        "更新云匣凭据文件失败".to_owned()
-    })
+        return Err("更新云匣凭据文件失败".to_owned());
+    }
+    Ok(())
 }
 
 pub(crate) fn build_status(auth: &PersistedCloudAuth) -> CloudStatus {
@@ -324,7 +411,8 @@ pub(crate) fn google_http_error(status: u32) -> String {
     format!("{reason}（HTTP {status}）")
 }
 
-pub(crate) fn google_http_exchange(
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn google_http_exchange_limited(
     method: &str,
     url_str: &str,
     bearer_token: Option<&str>,
@@ -333,6 +421,7 @@ pub(crate) fn google_http_exchange(
     body: Option<&[u8]>,
     timeout_ms: i32,
     allow_308: bool,
+    max_response_bytes: usize,
 ) -> Result<HttpResponse, String> {
     let endpoint = Url::parse(url_str).map_err(|_| "Google 接口地址无效")?;
     if endpoint.scheme() != "https" {
@@ -444,7 +533,7 @@ pub(crate) fn google_http_exchange(
             if count == 0 {
                 break;
             }
-            if response.len() + count as usize > MAX_HTTP_RESPONSE_BYTES {
+            if response.len() + count as usize > max_response_bytes {
                 return Err("Google 响应体过大，已终止读取".into());
             }
             response.extend_from_slice(&buffer[..count as usize]);
@@ -465,7 +554,7 @@ pub(crate) fn google_http_request(
     body: Option<&[u8]>,
     timeout_ms: i32,
 ) -> Result<Vec<u8>, String> {
-    google_http_exchange(
+    google_http_exchange_limited(
         method,
         url_str,
         bearer_token,
@@ -474,6 +563,30 @@ pub(crate) fn google_http_request(
         body,
         timeout_ms,
         false,
+        MAX_HTTP_RESPONSE_BYTES,
+    )
+    .map(|r| r.body)
+}
+
+pub(crate) fn google_http_request_limited(
+    method: &str,
+    url_str: &str,
+    bearer_token: Option<&str>,
+    content_type: Option<&str>,
+    body: Option<&[u8]>,
+    timeout_ms: i32,
+    max_response_bytes: usize,
+) -> Result<Vec<u8>, String> {
+    google_http_exchange_limited(
+        method,
+        url_str,
+        bearer_token,
+        content_type,
+        &[],
+        body,
+        timeout_ms,
+        false,
+        max_response_bytes,
     )
     .map(|r| r.body)
 }
@@ -708,12 +821,13 @@ pub(crate) fn with_valid_token_and_workspace<T>(
     if token_changed || !had_workspace {
         let _guard = state.auth_lock.lock().map_err(|_| "云匣状态锁异常")?;
         let mut current = read_auth_unlocked(&path)?;
-        current.access_token = snapshot.access_token;
-        current.refresh_token = snapshot.refresh_token;
+        current.access_token = snapshot.access_token.take();
+        current.refresh_token = snapshot.refresh_token.take();
         current.expires_at_unix = snapshot.expires_at_unix;
         current.workspace = Some(ws.clone());
         let _ = write_auth_unlocked(&path, &current);
     }
+    state.ensure_files_root_allowed(&ws.files_id);
     action(&token, &ws)
 }
 
@@ -876,9 +990,11 @@ fn wait_for_oauth_callback(
 
 #[tauri::command]
 pub(crate) async fn cloud_get_status(
+    window: WebviewWindow,
     app: AppHandle,
     _state: State<'_, CloudState>,
 ) -> Result<CloudStatus, String> {
+    crate::desktop::ensure_main_window(&window)?;
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<CloudState>();
         let path = auth_path(&app)?;
@@ -892,10 +1008,12 @@ pub(crate) async fn cloud_get_status(
 
 #[tauri::command]
 pub(crate) async fn cloud_save_custom_oauth(
+    window: WebviewWindow,
     app: AppHandle,
     _state: State<'_, CloudState>,
     input: CustomOAuthInput,
 ) -> Result<CloudStatus, String> {
+    crate::desktop::ensure_main_window(&window)?;
     let creds = resolve_custom_oauth_input(&input)?;
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<CloudState>();
@@ -915,6 +1033,7 @@ pub(crate) async fn cloud_save_custom_oauth(
             auth.account_name = None;
             auth.workspace = None;
             auth.last_verified_at = None;
+            state.reset_allowed_files_folders(None);
         }
         write_auth_unlocked(&path, &auth)?;
         Ok(build_status(&auth))
@@ -925,9 +1044,11 @@ pub(crate) async fn cloud_save_custom_oauth(
 
 #[tauri::command]
 pub(crate) async fn cloud_clear_custom_oauth(
+    window: WebviewWindow,
     app: AppHandle,
     _state: State<'_, CloudState>,
 ) -> Result<CloudStatus, String> {
+    crate::desktop::ensure_main_window(&window)?;
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<CloudState>();
         let path = auth_path(&app)?;
@@ -941,6 +1062,7 @@ pub(crate) async fn cloud_clear_custom_oauth(
             auth.account_name = None;
             auth.workspace = None;
             auth.last_verified_at = None;
+            state.reset_allowed_files_folders(None);
             write_auth_unlocked(&path, &auth)?;
         }
         Ok(build_status(&auth))
@@ -950,15 +1072,22 @@ pub(crate) async fn cloud_clear_custom_oauth(
 }
 
 #[tauri::command]
-pub(crate) fn cloud_cancel_oauth(state: State<'_, CloudState>) {
+pub(crate) fn cloud_cancel_oauth(
+    window: WebviewWindow,
+    state: State<'_, CloudState>,
+) -> Result<(), String> {
+    crate::desktop::ensure_main_window(&window)?;
     state.oauth_cancel_gen.fetch_add(1, Ordering::Relaxed);
+    Ok(())
 }
 
 #[tauri::command]
 pub(crate) async fn cloud_connect_google_drive(
+    window: WebviewWindow,
     app: AppHandle,
     _state: State<'_, CloudState>,
 ) -> Result<CloudStatus, String> {
+    crate::desktop::ensure_main_window(&window)?;
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<CloudState>();
         let path = auth_path(&app)?;
@@ -1006,6 +1135,7 @@ pub(crate) async fn cloud_connect_google_drive(
             auth.account_email = info.email;
             auth.account_name = info.name;
         }
+        state.reset_allowed_files_folders(Some(&workspace.files_id));
         auth.workspace = Some(workspace);
         auth.last_verified_at = Some(now_unix_secs());
         write_auth_unlocked(&path, &auth)?;
@@ -1017,15 +1147,19 @@ pub(crate) async fn cloud_connect_google_drive(
 
 #[tauri::command]
 pub(crate) async fn cloud_disconnect_google_drive(
+    window: WebviewWindow,
     app: AppHandle,
     _state: State<'_, CloudState>,
+    clear_synced_note_cache: Option<bool>,
 ) -> Result<CloudStatus, String> {
+    crate::desktop::ensure_main_window(&window)?;
+    let should_clear_notes = clear_synced_note_cache.unwrap_or(true);
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<CloudState>();
-        if let Ok(mut guard) = state.vault_session.lock()
-            && let Some(mut session) = guard.take()
-        {
-            session.lock();
+        super::drive_ops::lock_vault_internal(&app, "disconnect");
+        state.reset_allowed_files_folders(None);
+        if should_clear_notes && let Ok(dir) = app_data_cloud_dir(&app) {
+            let _ = NotesCache::new(dir.join("notes-cache")).remove_synced_only();
         }
         let path = auth_path(&app)?;
         let (token_to_revoke, updated_status) = {
@@ -1068,9 +1202,11 @@ pub(crate) async fn cloud_disconnect_google_drive(
 
 #[tauri::command]
 pub(crate) async fn cloud_ensure_workspace(
+    window: WebviewWindow,
     app: AppHandle,
     _state: State<'_, CloudState>,
 ) -> Result<CloudStatus, String> {
+    crate::desktop::ensure_main_window(&window)?;
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<CloudState>();
         let path = auth_path(&app)?;
@@ -1085,13 +1221,14 @@ pub(crate) async fn cloud_ensure_workspace(
 
         let _guard = state.auth_lock.lock().map_err(|_| "云匣状态锁异常")?;
         let mut auth = read_auth_unlocked(&path)?;
-        auth.access_token = snapshot.access_token;
-        auth.refresh_token = snapshot.refresh_token;
+        auth.access_token = snapshot.access_token.take();
+        auth.refresh_token = snapshot.refresh_token.take();
         auth.expires_at_unix = snapshot.expires_at_unix;
         if let Some(info) = user_info {
             auth.account_email = info.email;
             auth.account_name = info.name;
         }
+        state.reset_allowed_files_folders(Some(&workspace.files_id));
         auth.workspace = Some(workspace);
         auth.last_verified_at = Some(now_unix_secs());
         write_auth_unlocked(&path, &auth)?;
@@ -1099,4 +1236,31 @@ pub(crate) async fn cloud_ensure_workspace(
     })
     .await
     .map_err(|_| "校验云端空间任务中断".to_owned())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn persisted_cloud_auth_debug_redacts_tokens_and_secret() {
+        let auth = PersistedCloudAuth {
+            custom_client: Some(OAuthClientCredentials {
+                client_id: "1234567890-abc.apps.googleusercontent.com".into(),
+                client_secret: "GOCSPX-top-secret".into(),
+            }),
+            access_token: Some("ya29.super_access_token".into()),
+            refresh_token: Some("1//0gSuperRefreshToken".into()),
+            expires_at_unix: Some(12345),
+            account_email: Some("user@example.com".into()),
+            account_name: Some("User".into()),
+            workspace: None,
+            last_verified_at: Some(12345),
+        };
+        let dbg = format!("{auth:?}");
+        assert!(!dbg.contains("GOCSPX-top-secret"));
+        assert!(!dbg.contains("ya29.super_access_token"));
+        assert!(!dbg.contains("1//0gSuperRefreshToken"));
+        assert!(dbg.contains("[REDACTED]"));
+    }
 }

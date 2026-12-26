@@ -206,23 +206,42 @@ export async function bootPreviewSimulator(host: PreviewSimulatorHost) {
     return trendingPromise;
   };
 
-  let cloudControllerPromise: Promise<{ open: (sec?: 'files' | 'notes' | 'vault') => void; ensureLoaded: () => void }> | null = null;
+  type CloudVaultCtrl = ReturnType<typeof import('./cloudVault').initCloudVault>;
+  let cloudCtrl: CloudVaultCtrl | null = null;
+  let cloudControllerPromise: Promise<CloudVaultCtrl> | null = null;
   const ensureCloud = () => {
-    cloudControllerPromise ??= import('./cloudVault').then(({ initCloudVault }) => initCloudVault({
-      nativeWindows: false,
-      standalone: true,
-      getModels: () => chat.getModels(),
-      onOpenAiSettings: () => switchTab('settings', 'models'),
-      onOpenCloudSettings: () => switchTab('settings', 'cloud'),
-      onOpenCloudSecrets: () => switchTab('cloud', undefined, 'vault'),
-      onStatusChange: status => {
-        const dot = document.getElementById('cloudNavDot');
-        if (dot) dot.dataset.state = status.connected ? 'connected' : 'disconnected';
-      },
-      onToast: msg => toast(msg),
-    }));
+    cloudControllerPromise ??= import('./cloudVault').then(({ initCloudVault }) => {
+      cloudCtrl = initCloudVault({
+        nativeWindows: false,
+        standalone: true,
+        getModels: () => chat.getModels(),
+        onOpenAiSettings: () => switchTab('settings', 'models'),
+        onOpenCloudSettings: () => switchTab('settings', 'cloud'),
+        onOpenCloudSecrets: () => switchTab('cloud', undefined, 'vault'),
+        onStatusChange: status => {
+          const dot = document.getElementById('cloudNavDot');
+          if (dot) dot.dataset.state = status.connected ? 'connected' : 'disconnected';
+        },
+        onToast: msg => toast(msg),
+      });
+      return cloudCtrl;
+    });
     return cloudControllerPromise;
   };
+
+  type UpdaterCtrl = ReturnType<typeof import('./updater').initUpdater>;
+  let updaterPromise: Promise<UpdaterCtrl> | null = null;
+  const ensureUpdater = (autoCheckDelayMs = 600) => {
+    updaterPromise ??= import('./updater').then(({ initUpdater }) => initUpdater({
+      nativeWindows: false,
+      toast,
+      autoCheckDelayMs,
+    }));
+    return updaterPromise;
+  };
+  if (new URLSearchParams(window.location.search).get('mockUpdate') === '1') {
+    void ensureUpdater(400);
+  }
 
   panels.settings?.addEventListener('settings-section-changed', event => {
     const sec = (event as CustomEvent<SettingsSection>).detail;
@@ -236,6 +255,8 @@ export async function bootPreviewSimulator(host: PreviewSimulatorHost) {
       void ensureTrending().then(() => {
         panels.settings?.dispatchEvent(new Event('prepare-settings'));
       });
+    } else if (sec === 'desktop') {
+      void ensureUpdater().then(ctrl => ctrl.syncSettingsUi());
     }
   });
 
@@ -244,7 +265,11 @@ export async function bootPreviewSimulator(host: PreviewSimulatorHost) {
     section?: SettingsSection,
     cloudSection?: 'files' | 'notes' | 'vault',
   ) => {
+    const prevTab = activeTab;
     activeTab = tab;
+    if (prevTab === 'cloud' && tab !== 'cloud') {
+      cloudCtrl?.onLeaveCloud();
+    }
     if (titleEl) titleEl.textContent = TAB_TITLES[tab];
     for (const btn of navBtns) {
       const selected = btn.dataset.tab === tab;
@@ -282,6 +307,9 @@ export async function bootPreviewSimulator(host: PreviewSimulatorHost) {
       panels.settings?.dispatchEvent(new Event('prepare-settings'));
       applySection(targetSec);
       desktopCtrl.renderDesktopState();
+      if (targetSec === 'desktop') {
+        void ensureUpdater().then(ctrl => ctrl.syncSettingsUi());
+      }
     }
   };
 
@@ -397,12 +425,14 @@ export async function bootPreviewSimulator(host: PreviewSimulatorHost) {
   document.getElementById('wbQuickBtn')?.addEventListener('click', () => openQuickChat());
   document.getElementById('wbMinBtn')?.addEventListener('click', () => {
     wbMinimized = true; wbFocused = false; syncPreviewWindows();
+    cloudCtrl?.onWindowHidden();
   });
   document.getElementById('wbMaxBtn')?.addEventListener('click', () => {
     wbMaximized = !wbMaximized; syncPreviewWindows();
   });
   document.getElementById('wbCloseBtn')?.addEventListener('click', () => {
     wbVisible = false; wbFocused = false; syncPreviewWindows();
+    cloudCtrl?.onWindowHidden();
     toast('已隐藏至托盘（按 Alt+Space 或点击侧边胶囊随时恢复）');
   });
   document.getElementById('simBrowserClose')?.addEventListener('click', () => {
@@ -611,6 +641,12 @@ export async function bootPreviewSimulator(host: PreviewSimulatorHost) {
 
   window.addEventListener('keydown', event => {
     if (event.isComposing) return;
+    if (
+      document.getElementById('updateDialog')?.hasAttribute('open')
+      || Boolean(document.querySelector('dialog[open]:not(.wb-panel)'))
+    ) {
+      return;
+    }
     const targetEl = event.target as HTMLElement | null;
     const isAltSpace = event.altKey && event.code === 'Space';
     const inNotesOrInput = Boolean(

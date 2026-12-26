@@ -16,13 +16,20 @@ import {
 } from '../src/cloudFiles.ts';
 import {
   PreviewVaultStore,
+  PASSPHRASE_WORDS,
   classifySecretGroups,
   estimateEntropyBits,
   formatServerConnectCommand,
+  formatUserFacingVaultError,
   generatePassphrase,
   generateRandomPassword,
+  inferTitleFromUrl,
   maskAccountHint,
+  parseEnvSecretAssignment,
+  parseMultilineSecretPaste,
   parseSmartPaste,
+  secureRandomInt,
+  validateSafeHttpUrl,
 } from '../src/cloudSecretsState.ts';
 import {
   initCloudSecrets,
@@ -327,19 +334,53 @@ test('password generator supports random, avoid-ambiguous, passphrase, and entro
   assert.equal(estimateEntropyBits(''), 0);
 });
 
-test('parseSmartPaste handles URLs and KEY=VALUE snippets', () => {
+test('parseSmartPaste handles full URLs, multiline pastes, and strict KEY=VALUE snippets', () => {
   assert.deepEqual(parseSmartPaste('https://github.com/login', 'website'), {
     title: 'Github',
-    url: 'https://github.com',
+    url: 'https://github.com/login',
   });
-  assert.deepEqual(parseSmartPaste('OPENAI_API_KEY="sk-test123"', 'api_key'), {
+  assert.deepEqual(parseSmartPaste('https://ikuuu.win/auth/login', 'website'), {
+    title: 'Ikuuu',
+    url: 'https://ikuuu.win/auth/login',
+  });
+  assert.deepEqual(parseSmartPaste('OPENAI_API_KEY="sk-test123="', 'api_key'), {
     title: 'OPENAI',
-    password: 'sk-test123',
+    password: 'sk-test123=',
   });
   assert.deepEqual(parseSmartPaste('https://api.deepseek.com/v1', 'api_key'), {
-    title: 'Api',
-    baseUrl: 'https://api.deepseek.com',
+    title: 'Deepseek',
+    baseUrl: 'https://api.deepseek.com/v1',
   });
+  // Base64 keys containing '=' / '==' must NOT be misparsed as KEY=VALUE assignments
+  assert.equal(parseEnvSecretAssignment('QWxhZGRpbjpvcGVuIHNlc2FtZQ=='), null);
+  assert.equal(parseEnvSecretAssignment('token_abc123='), null);
+  assert.equal(parseEnvSecretAssignment('KEY==='), null);
+  // Dangerous schemes must never have https:// prepended
+  assert.deepEqual(parseSmartPaste('javascript:alert(1)', 'website'), {});
+  assert.deepEqual(parseSmartPaste('file:///C:/Windows/win.ini', 'website'), {});
+  assert.deepEqual(parseSmartPaste('data:text/html,hi', 'website'), {});
+  // IP addresses skip bogus numeric title like "192"
+  assert.equal(inferTitleFromUrl('http://192.168.1.88:5000/login'), '');
+  // Multiline structured pastes preserve full URL and split account/password cleanly
+  assert.deepEqual(
+    parseMultilineSecretPaste('https://ikuuu.win/auth/login\nalice@example.com\nSec#1234', 'website'),
+    {
+      title: 'Ikuuu',
+      url: 'https://ikuuu.win/auth/login',
+      username: 'alice@example.com',
+      password: 'Sec#1234',
+    },
+  );
+  assert.deepEqual(
+    parseMultilineSecretPaste('网址：https://panel.example.com:8443/v2?next=%2Fhome#top\n账号：admin\n密码：P@ss==', 'website'),
+    {
+      title: 'Panel',
+      url: 'https://panel.example.com:8443/v2?next=%2Fhome#top',
+      username: 'admin',
+      password: 'P@ss==',
+    },
+  );
+  assert.equal(parseMultilineSecretPaste('just line one\njust line two', 'website'), null);
 });
 
 test('PreviewVaultStore handles init, lock, unlock, CRUD, and master password change', () => {
@@ -694,10 +735,9 @@ test('bundle hygiene and excluded scope guardrails hold', () => {
   const cssWithoutComments = css.replace(/\/\*[\s\S]*?\*\//g, '');
   assert.doesNotMatch(cssWithoutComments, /backdrop-filter/);
 
-  // Ensure explicitly excluded features were NOT introduced in Secrets module,
-  // and password vault does not auto-lock on idle, dialog close, or HUD pause.
+  // Ensure explicitly excluded features were NOT introduced in Secrets module.
   const secretsTs = readFileSync(new URL('../src/cloudSecrets.ts', import.meta.url), 'utf8');
-  assert.doesNotMatch(secretsTs, /totp|2FA|Windows Hello|clipboard\.writeText\(''\)|弱密码|重复密码|即将过期|idleTimer|分钟锁/i);
+  assert.doesNotMatch(secretsTs, /totp|2FA|Windows Hello|弱密码|重复密码|即将过期/i);
   const vaultTs = readFileSync(new URL('../src/cloudVault.ts', import.meta.url), 'utf8');
   assert.doesNotMatch(vaultTs, /visibility === 'paused'[\s\S]*?lockNow/);
   assert.doesNotMatch(vaultTs, /云匣 · ONLINE|手动填写 ▾|收起填写 ▴/);
@@ -708,7 +748,7 @@ test('bundle hygiene and excluded scope guardrails hold', () => {
   const filesTs = readFileSync(new URL('../src/cloudFiles.ts', import.meta.url), 'utf8');
   assert.match(filesTs, /driveFileParentFolderUrl/);
   assert.match(filesTs, /driveFolderWebUrl/);
-  assert.match(filesTs, /openUrl/);
+  assert.match(filesTs, /openSafeExternalUrl/);
   assert.match(filesTs, /cloud_list_files/);
   assert.match(filesTs, /在 Drive 中打开/);
   assert.match(filesTs, /在 Google Drive 所在文件夹中查看/);
@@ -1217,4 +1257,453 @@ test('Round 2 Cloud Files (.cfCount, Alt+ArrowLeft, Ctrl+F) and Password Vault (
     globalThis.document = prevDoc;
     globalThis.window = prevWin;
   }
+});
+
+test('Stage 3: URL & Base64 paste fixes (C6), unbiased CSPRNG, SSH safety, and DOM reveal/lock/IPC hardening', async t => {
+  // 1. Unbiased CSPRNG & 256-word passphrase & SSH injection guard
+  assert.equal(PASSPHRASE_WORDS.length, 256);
+  assert.equal(new Set(PASSPHRASE_WORDS).size, 256);
+  const phraseBits = estimateEntropyBits(generatePassphrase(5), 'phrase');
+  assert.ok(phraseBits >= 45 && phraseBits <= 50, `expected realistic 5-word passphrase entropy, got ${phraseBits}`);
+
+  // secureRandomInt fails closed without crypto.getRandomValues (never falls back to Math.random)
+  const prevCrypto = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+  try {
+    Object.defineProperty(globalThis, 'crypto', { configurable: true, value: undefined });
+    assert.throws(() => secureRandomInt(10), /安全随机数/);
+  } finally {
+    if (prevCrypto) Object.defineProperty(globalThis, 'crypto', prevCrypto);
+  }
+
+  // SSH command rejects option injection & shell metacharacters
+  assert.equal(formatServerConnectCommand({ username: 'root', host: '-oProxyCommand=calc', port: '22' }), '');
+  assert.equal(formatServerConnectCommand({ username: '-oEvil', host: '10.0.0.1', port: '22' }), '');
+  assert.equal(formatServerConnectCommand({ username: 'root', host: '10.0.0.1;rm -rf /', port: '22' }), '');
+  assert.equal(formatServerConnectCommand({ username: 'root', host: '10.0.0.1\nid', port: '22' }), '');
+  assert.equal(formatServerConnectCommand({ username: 'root', host: '10.0.0.1', port: '99999' }), '');
+  assert.equal(formatServerConnectCommand({ username: 'root', host: '10.0.0.1', port: '22;id' }), '');
+
+  // Strong URL allowlist
+  assert.equal(validateSafeHttpUrl('https://ikuuu.win/auth/login'), 'https://ikuuu.win/auth/login');
+  assert.equal(validateSafeHttpUrl('http://192.168.1.88:5000/login'), 'http://192.168.1.88:5000/login');
+  for (const bad of [
+    'javascript:alert(1)',
+    'file:///C:/Windows/win.ini',
+    'data:text/html,hi',
+    'vbscript:msgbox(1)',
+    'mailto:user@example.com',
+    'https://user:pass@ikuuu.win/login',
+    'http://127.0.0.1:1420/',
+    'http://localhost:8080/',
+    'http:///C:/Windows/cmd.exe',
+    'https://example.com/a\r\nb',
+    'https://example.com\\..\\calc',
+  ]) {
+    assert.equal(validateSafeHttpUrl(bad), null, `should reject URL: ${bad}`);
+  }
+
+  // 2. Real DOM paste & security behavior in initCloudSecrets
+  const mock = createMockDom();
+  const prevDoc = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  const prevWin = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  const winListeners = new Map();
+  t.after(() => {
+    if (prevDoc) Object.defineProperty(globalThis, 'document', prevDoc);
+    else delete globalThis.document;
+    if (prevWin) Object.defineProperty(globalThis, 'window', prevWin);
+    else delete globalThis.window;
+  });
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: mock.document });
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: {
+      setTimeout,
+      clearTimeout,
+      open() { return null; },
+      addEventListener(type, fn) {
+        if (!winListeners.has(type)) winListeners.set(type, new Set());
+        winListeners.get(type).add(fn);
+      },
+      removeEventListener(type, fn) {
+        winListeners.get(type)?.delete(fn);
+      },
+    },
+  });
+
+  const invokeCalls = [];
+  const unlockedStatus = {
+    initialized: true,
+    unlocked: true,
+    entryCount: 1,
+    idleLockMinutes: 5,
+    lockOnHide: true,
+    offlineOnly: false,
+    hasConflict: false,
+    remoteModifiedTime: '2026-12-26T00:00:00Z',
+    localSnapshotCount: 1,
+  };
+  const sampleEntry = {
+    id: 'sec-1',
+    kind: 'website',
+    title: 'Ikuuu',
+    url: 'https://ikuuu.win/auth/login',
+    username: 'alice@example.com',
+    password: 'MySecretPassword#99',
+    contact: '',
+    baseUrl: '',
+    host: '',
+    port: '',
+    notes: '',
+    tags: [],
+    favorite: false,
+    customFields: [{ label: 'Recovery', value: 'rec-secret-code', secret: true }],
+    createdAt: 1,
+    updatedAt: 1,
+  };
+
+  const container = mock.document.createElement('div');
+  const ctrl = initCloudSecrets({
+    container,
+    nativeWindows: true,
+    isConnected: () => true,
+    onNavigateConnect() {},
+    revealTimeoutMs: 25,
+    invokeFn: async (cmd, args) => {
+      invokeCalls.push({ cmd, args });
+      if (cmd === 'cloud_vault_status') return unlockedStatus;
+      if (cmd === 'cloud_vault_list_summaries') {
+        return [{ id: 'sec-1', kind: 'website', title: 'Ikuuu', subtitleMasked: 'a***@example.com', tags: [], favorite: false, updatedAt: 1 }];
+      }
+      if (cmd === 'cloud_vault_get_entry') return sampleEntry;
+      if (cmd === 'cloud_vault_copy_secret') return { clearAfterSeconds: 30 };
+      if (cmd === 'open_external_url') return undefined;
+      if (cmd === 'cloud_vault_set_security_prefs') return args;
+      if (cmd === 'cloud_vault_touch_activity') return undefined;
+      if (cmd === 'cloud_vault_lock') return { ...unlockedStatus, unlocked: false, entryCount: null };
+      throw new Error(`unexpected cmd: ${cmd}`);
+    },
+  });
+
+  ctrl.refresh();
+  await new Promise(r => setTimeout(r, 0));
+
+  // Detail view: secret copy invokes cloud_vault_copy_secret (not plain clipboard), open URL invokes open_external_url
+  const detailBtns = container.querySelectorAll('.cvFieldActions button');
+  const openBtn = detailBtns.find(b => b.getAttribute('aria-label') === '在浏览器中打开 网址');
+  assert.ok(openBtn);
+  openBtn.dispatch('click');
+  await new Promise(r => setTimeout(r, 0));
+  assert.deepEqual(
+    invokeCalls.find(c => c.cmd === 'open_external_url'),
+    { cmd: 'open_external_url', args: { url: 'https://ikuuu.win/auth/login' } },
+  );
+
+  const copyPwBtn = detailBtns.find(b => b.getAttribute('aria-label') === '复制密码');
+  assert.ok(copyPwBtn);
+  copyPwBtn.dispatch('click');
+  await new Promise(r => setTimeout(r, 0));
+  assert.deepEqual(
+    invokeCalls.find(c => c.cmd === 'cloud_vault_copy_secret'),
+    { cmd: 'cloud_vault_copy_secret', args: { entryId: 'sec-1', field: 'password' } },
+  );
+
+  // Reveal button auto-remasks after revealTimeoutMs
+  const pinBtn = detailBtns.find(b => b.getAttribute('aria-label') === '切换密码明文显示');
+  assert.ok(pinBtn);
+  pinBtn.dispatch('click');
+  assert.equal(pinBtn.getAttribute('aria-pressed'), 'true');
+  assert.equal(pinBtn.textContent, '遮罩');
+  await new Promise(r => setTimeout(r, 40));
+  assert.equal(pinBtn.getAttribute('aria-pressed'), 'false');
+  assert.equal(pinBtn.textContent, '显示');
+
+  // Window blur immediately remasks a revealed secret
+  pinBtn.dispatch('click');
+  assert.equal(pinBtn.getAttribute('aria-pressed'), 'true');
+  for (const fn of winListeners.get('blur') ?? []) fn();
+  assert.equal(pinBtn.getAttribute('aria-pressed'), 'false');
+
+  // Open new-entry editor to test single-line URL paste, multi-line paste, and Base64 API Key paste
+  const addBtn = container.querySelector('.cvSearchRow .cvIconBtn.primary');
+  addBtn.dispatch('click');
+
+  const formInputs = container.querySelectorAll('.cvEditorForm input');
+  const titleInput = formInputs[0];
+  const urlInput = formInputs[1];
+  const userInput = formInputs[2];
+  const pwInput = formInputs[3];
+
+  // Input hygiene: password defaults to type="password" and all text inputs disable spellcheck & autocomplete
+  assert.equal(pwInput.type, 'password');
+  assert.equal(urlInput.getAttribute('autocomplete'), 'off');
+  assert.equal(urlInput.getAttribute('autocapitalize'), 'off');
+  assert.equal(pwInput.getAttribute('autocomplete'), 'new-password');
+
+  // T1-01: Single-line URL paste does NOT call preventDefault() and does NOT pre-mutate urlInput.value
+  const singlePasteEv = {
+    type: 'paste',
+    defaultPrevented: false,
+    preventDefault() { this.defaultPrevented = true; },
+    clipboardData: { getData: () => 'https://ikuuu.win/auth/login' },
+  };
+  urlInput.selectionStart = 0;
+  urlInput.selectionEnd = 0;
+  urlInput.dispatchEvent(singlePasteEv);
+  assert.equal(singlePasteEv.defaultPrevented, false);
+  assert.equal(urlInput.value, ''); // browser native paste will insert full URL once without duplication
+  assert.equal(titleInput.value, 'Ikuuu');
+
+  // T1-multiline: Multi-line structured paste calls preventDefault(), writes full URL, and fills empty companion fields
+  titleInput.value = '';
+  urlInput.value = '';
+  userInput.value = '';
+  pwInput.value = '';
+  const multiPasteEv = {
+    type: 'paste',
+    defaultPrevented: false,
+    preventDefault() { this.defaultPrevented = true; },
+    clipboardData: { getData: () => 'https://ikuuu.win/auth/login?from=home\nbob@example.com\nS3cret!Pass' },
+  };
+  urlInput.dispatchEvent(multiPasteEv);
+  assert.equal(multiPasteEv.defaultPrevented, true);
+  assert.equal(urlInput.value, 'https://ikuuu.win/auth/login?from=home');
+  assert.equal(titleInput.value, 'Ikuuu');
+  assert.equal(userInput.value, 'bob@example.com');
+  assert.equal(pwInput.value, 'S3cret!Pass');
+
+  // Unrecognized multi-line paste in URL bar prevents gluing account/password lines into URL
+  urlInput.value = '';
+  const badMultiEv = {
+    type: 'paste',
+    defaultPrevented: false,
+    preventDefault() { this.defaultPrevented = true; },
+    clipboardData: { getData: () => 'not-a-url-line\nmy-secret-password' },
+  };
+  urlInput.dispatchEvent(badMultiEv);
+  assert.equal(badMultiEv.defaultPrevented, true);
+  assert.equal(urlInput.value, 'not-a-url-line');
+
+  // Switch editor kind to api_key to verify Base64 '=' paste and .env KEY=VALUE paste
+  const apiTile = container.querySelectorAll('.cvKindTile')[1];
+  apiTile.dispatch('click');
+  const apiInputs = container.querySelectorAll('.cvEditorForm input');
+  const apiTitle = apiInputs[0];
+  const apiPw = apiInputs[2];
+  apiTitle.value = '';
+  apiPw.value = '';
+  apiPw.selectionStart = 0;
+  apiPw.selectionEnd = 0;
+
+  // T1-12: Base64 API Key with '==' must pass natively (preventDefault === false)
+  const b64PasteEv = {
+    type: 'paste',
+    defaultPrevented: false,
+    preventDefault() { this.defaultPrevented = true; },
+    clipboardData: { getData: () => 'QWxhZGRpbjpvcGVuIHNlc2FtZQ==' },
+  };
+  apiPw.dispatchEvent(b64PasteEv);
+  assert.equal(b64PasteEv.defaultPrevented, false);
+
+  // T1-13: Strict uppercase .env assignment is cleanly extracted
+  const envPasteEv = {
+    type: 'paste',
+    defaultPrevented: false,
+    preventDefault() { this.defaultPrevented = true; },
+    clipboardData: { getData: () => 'OPENAI_API_KEY="sk-live-abc123="' },
+  };
+  apiPw.dispatchEvent(envPasteEv);
+  assert.equal(envPasteEv.defaultPrevented, true);
+  assert.equal(apiPw.value, 'sk-live-abc123=');
+  assert.equal(apiTitle.value, 'OPENAI');
+
+  // Security prefs IPC
+  const savedPrefs = await ctrl.setSecurityPrefs(3, false);
+  assert.deepEqual(savedPrefs, { idleLockMinutes: 3, lockOnHide: false });
+  assert.deepEqual(
+    invokeCalls.find(c => c.cmd === 'cloud_vault_set_security_prefs'),
+    { cmd: 'cloud_vault_set_security_prefs', args: { idleLockMinutes: 3, lockOnHide: false } },
+  );
+
+  ctrl.dispose();
+});
+
+test('Stage 5A: P0-1 error sanitization, P1-5 import overwrite confirm bar & Settings 20s timer race fix', async t => {
+  // P0-1: zero internal crypto/system jargon exposed to user-facing UI
+  const forbidden = /\b(?:Argon2id|AES-256-GCM|DPAPI|KDF|Salt|Nonce|base64)\b/i;
+  for (const raw of [
+    '密码库 KDF 内存参数异常，已拒绝解密',
+    '密码库 Salt 编码无效',
+    '初始化 Argon2id 参数失败',
+    'Argon2id 密钥派生失败',
+    '初始化 AES-256-GCM 失败',
+    '密码库 Nonce 长度无效',
+    'base64 长度无效',
+    'Windows DPAPI 未返回数据',
+  ]) {
+    const clean = formatUserFacingVaultError(raw);
+    assert.ok(clean.length > 0);
+    assert.doesNotMatch(clean, forbidden, `must not expose tech term for: ${raw} -> ${clean}`);
+  }
+  assert.equal(formatUserFacingVaultError('主密码错误'), '主密码错误');
+
+  // P1-5: Import conflict two-button confirmation & Settings master password timer race + blur remask
+  const mock = createMockDom();
+  const prevDoc = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  const prevWin = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  const winListeners = new Map();
+  t.after(() => {
+    if (prevDoc) Object.defineProperty(globalThis, 'document', prevDoc);
+    else delete globalThis.document;
+    if (prevWin) Object.defineProperty(globalThis, 'window', prevWin);
+    else delete globalThis.window;
+  });
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: mock.document });
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: {
+      setTimeout,
+      clearTimeout,
+      open() { return null; },
+      addEventListener(type, fn) {
+        if (!winListeners.has(type)) winListeners.set(type, new Set());
+        winListeners.get(type).add(fn);
+      },
+      removeEventListener(type, fn) {
+        winListeners.get(type)?.delete(fn);
+      },
+    },
+  });
+
+  // 1) Airlock import conflict renders explicit .cvImportConfirmRow with danger confirm + cancel
+  const importCalls = [];
+  const container = mock.document.createElement('div');
+  const secrets = initCloudSecrets({
+    container,
+    nativeWindows: true,
+    isConnected: () => true,
+    onNavigateConnect() {},
+    invokeFn: async (cmd, args) => {
+      importCalls.push({ cmd, args });
+      if (cmd === 'cloud_vault_status') {
+        return {
+          initialized: true,
+          unlocked: false,
+          entryCount: null,
+          idleLockMinutes: 5,
+          lockOnHide: true,
+          offlineOnly: false,
+          hasConflict: false,
+          remoteModifiedTime: null,
+          localSnapshotCount: 0,
+        };
+      }
+      if (cmd === 'cloud_vault_import_encrypted') {
+        if (!args.overwriteRemote) throw new Error('云端已存在密码库，是否覆盖云端并导入？');
+        return {
+          initialized: true,
+          unlocked: true,
+          entryCount: 0,
+          idleLockMinutes: 5,
+          lockOnHide: true,
+          offlineOnly: false,
+          hasConflict: false,
+          remoteModifiedTime: null,
+          localSnapshotCount: 1,
+        };
+      }
+      if (cmd === 'cloud_vault_list_summaries') return [];
+      throw new Error(`unexpected cmd: ${cmd}`);
+    },
+  });
+  secrets.refresh();
+  await new Promise(r => setTimeout(r, 0));
+
+  const pw1 = container.querySelector('.cvLockForm input');
+  const importBtn = container.querySelector('.cvLockLinks button');
+  const confirmRow = container.querySelector('.cvImportConfirmRow');
+  assert.ok(pw1 && importBtn && confirmRow);
+  assert.equal(confirmRow.hidden, true);
+
+  pw1.value = 'backup-pw-123';
+  importBtn.dispatch('click');
+  await new Promise(r => setTimeout(r, 0));
+  assert.equal(confirmRow.hidden, false);
+
+  // Editing password disarms overwrite confirmation automatically
+  pw1.dispatch('input');
+  assert.equal(confirmRow.hidden, true);
+
+  // Trigger conflict again, then cancel via explicit cancel button
+  importBtn.dispatch('click');
+  await new Promise(r => setTimeout(r, 0));
+  assert.equal(confirmRow.hidden, false);
+  const [confirmOverwriteBtn, cancelOverwriteBtn] = confirmRow.querySelectorAll('button');
+  assert.ok(confirmOverwriteBtn.classList.contains('danger'));
+  assert.equal(cancelOverwriteBtn.textContent, '取消');
+  cancelOverwriteBtn.dispatch('click');
+  assert.equal(confirmRow.hidden, true);
+
+  // Trigger conflict and confirm overwrite -> passes overwriteRemote: true
+  importBtn.dispatch('click');
+  await new Promise(r => setTimeout(r, 0));
+  confirmOverwriteBtn.dispatch('click');
+  await new Promise(r => setTimeout(r, 0));
+  assert.equal(importCalls.some(c => c.cmd === 'cloud_vault_import_encrypted' && c.args.overwriteRemote === true), true);
+  assert.equal(secrets.isUnlocked(), true);
+  secrets.dispose();
+
+  // 2) Settings master password eye toggle: no stale timer race + blur immediately remasks
+  const reg = (tag, id, cls = '') => {
+    const el = mock.document.createElement(tag);
+    el.id = id;
+    if (cls) el.className = cls;
+    mock.byId.set(id, el);
+    return el;
+  };
+  mock.byId.clear();
+  const settingsDialog = reg('dialog', 'settingsDialog');
+  const pwForm = reg('form', 'cloudVaultPwForm', 'cloudVaultPwCard');
+  const curPw = reg('input', 'cloudVaultCurPw', 'hud-input');
+  curPw.type = 'password';
+  const curToggle = mock.document.createElement('button');
+  curToggle.type = 'button';
+  curToggle.className = 'icon-btn bordered lg cloudPwToggle';
+  curToggle.setAttribute('data-target', 'cloudVaultCurPw');
+  pwForm.append(curPw, curToggle);
+  settingsDialog.append(pwForm);
+
+  const settingsCtrl = initVaultMasterPasswordSettings({
+    dialog: settingsDialog,
+    initialStatus: {
+      initialized: true,
+      unlocked: true,
+      entryCount: 1,
+      idleLockMinutes: 5,
+      lockOnHide: true,
+      offlineOnly: false,
+      hasConflict: false,
+      remoteModifiedTime: null,
+      localSnapshotCount: 1,
+    },
+    revealTimeoutMs: 60,
+    onNavigateVault() {},
+    onChangeMasterPassword: async () => { throw new Error('unused'); },
+  });
+
+  // Show (starts 60ms timer T1), hide at 25ms, show again at 35ms (starts 60ms timer T2, cancelling T1)
+  curToggle.dispatch('click');
+  assert.equal(curPw.type, 'text');
+  await new Promise(r => setTimeout(r, 25));
+  curToggle.dispatch('click');
+  assert.equal(curPw.type, 'password');
+  await new Promise(r => setTimeout(r, 10));
+  curToggle.dispatch('click');
+  assert.equal(curPw.type, 'text');
+  // Wait 35ms (total 70ms since T1 started, only 35ms since T2 started): must STILL be 'text'!
+  await new Promise(r => setTimeout(r, 35));
+  assert.equal(curPw.type, 'text', 'stale first timer must not prematurely remask');
+  // Window blur immediately remasks
+  for (const fn of winListeners.get('blur') ?? []) fn();
+  assert.equal(curPw.type, 'password');
+  settingsCtrl.dispose();
 });

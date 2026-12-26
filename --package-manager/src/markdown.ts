@@ -3,21 +3,9 @@ import { addSvgPreview, svgImageUrl } from './chatSvg.ts';
 import { copyButton } from './copyButton.ts';
 import { hljs } from './highlight.ts';
 import { chatMarkdown, typeset } from './math.ts';
+import { safeExternalHref } from './safeUrl.ts';
 
-export { copyButton };
-
-export function safeExternalHref(raw: string | undefined | null): string | null {
-  if (!raw) return null;
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
-    return parsed.href;
-  } catch {
-    return null;
-  }
-}
+export { copyButton, safeExternalHref };
 
 function codeBlock(source: string, hint: string, complete: boolean) {
   const block = document.createElement('section');

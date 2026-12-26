@@ -41,5 +41,9 @@ test('unfinished streams, prices, escaped dollars and code are not formulas', ()
 test('invalid TeX falls back, and untrusted commands cannot embed links or images', () => {
   assert.equal(typeset('\\frac{1}', false), null);
   assert.doesNotMatch(typeset('\\href{https://example.com}{x}', false) ?? '', /<a\b/);
+  assert.doesNotMatch(typeset('\\href{javascript:alert(1)}{x}', false) ?? '', /<a\b/);
   assert.doesNotMatch(typeset('\\includegraphics{https://example.com}', false) ?? '', /<img\b/);
+  assert.doesNotMatch(typeset('\\htmlClass{evil}{x}', false) ?? '', /class="evil"/);
+  assert.doesNotMatch(typeset('\\htmlId{evil}{x}', false) ?? '', /id="evil"/);
+  assert.doesNotMatch(typeset('\\htmlStyle{background:url(https://example.com)}{x}', false) ?? '', /style="[^"]*(?:background|url\()/);
 });

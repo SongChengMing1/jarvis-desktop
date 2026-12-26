@@ -199,6 +199,7 @@
         <button type="button" class="wb-nav-btn" id="openSettings" role="tab" aria-selected="false" data-tab="settings" aria-controls="settingsDialog" title="设置 (Ctrl+,)">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
           <span>设置</span>
+          <i class="wb-nav-dot" id="settingsNavDot" data-state="idle" hidden aria-hidden="true"></i>
         </button>
       </div>
     </aside>
@@ -206,7 +207,7 @@
     <div id="wbMain">
       <header id="wbTitlebar">
         <h1 id="wbTitle">对话</h1>
-        <span class="spacer" data-tauri-drag-region></span>
+        <span class="spacer"></span>
         <div class="wb-win-btns">
           <button type="button" class="win-btn" id="wbQuickBtn" title="打开快捷对话 (Alt+Space)" aria-label="打开快捷对话">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>
@@ -222,6 +223,22 @@
           </button>
         </div>
       </header>
+
+      <section id="updateBanner" class="update-banner" role="region" aria-label="版本更新提示" hidden>
+        <div class="update-banner-main">
+          <svg class="update-banner-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 16V8"/><polyline points="8.5 11.5 12 8 15.5 11.5"/></svg>
+          <span class="update-banner-label">发现新版本</span>
+          <span id="updateBannerVer" class="num update-banner-ver"></span>
+          <span id="updateBannerPreTag" class="update-badge-pre" hidden>预发布</span>
+        </div>
+        <div class="update-banner-acts">
+          <button type="button" class="h-btn sm primary" id="updateBannerOpenBtn">查看更新</button>
+          <button type="button" class="h-btn sm" id="updateBannerSnoozeBtn">稍后提醒</button>
+          <button type="button" class="icon-btn" id="updateBannerDismissBtn" title="本次隐藏更新提示" aria-label="本次隐藏更新提示">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
+      </section>
 
       <div id="wbStage">
         <!-- VIEW 1: CHAT -->
@@ -374,6 +391,7 @@
               <button type="button" data-section="desktop" aria-controls="desktopSettings" aria-pressed="false" title="外观与入口">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="18" x2="12" y2="21"/></svg>
                 <span>外观入口</span>
+                <i class="settings-nav-dot" id="desktopSectionDot" data-state="idle" hidden aria-hidden="true"></i>
               </button>
             </nav>
             <div id="settingsMain">
@@ -597,7 +615,7 @@
                       <div class="field full">
                         <label class="fl" for="cloudVaultCurPw">当前主密码</label>
                         <div class="input-group">
-                          <input id="cloudVaultCurPw" class="hud-input" type="password" autocomplete="current-password" spellcheck="false" placeholder="输入当前主密码">
+                          <input id="cloudVaultCurPw" class="hud-input" type="password" autocomplete="new-password" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="输入当前主密码">
                           <button type="button" class="icon-btn bordered lg cloudPwToggle" data-target="cloudVaultCurPw" aria-pressed="false" title="显示或隐藏当前主密码" aria-label="显示或隐藏当前主密码">
                             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
                           </button>
@@ -606,7 +624,7 @@
                       <div class="field">
                         <label class="fl" for="cloudVaultNewPw">新主密码</label>
                         <div class="input-group">
-                          <input id="cloudVaultNewPw" class="hud-input" type="password" autocomplete="new-password" spellcheck="false" placeholder="至少 6 位字符">
+                          <input id="cloudVaultNewPw" class="hud-input" type="password" autocomplete="new-password" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="至少 6 位字符">
                           <button type="button" class="icon-btn bordered lg cloudPwToggle" data-target="cloudVaultNewPw" aria-pressed="false" title="显示或隐藏新主密码" aria-label="显示或隐藏新主密码">
                             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
                           </button>
@@ -615,7 +633,7 @@
                       <div class="field">
                         <label class="fl" for="cloudVaultConfirmPw">确认新主密码</label>
                         <div class="input-group">
-                          <input id="cloudVaultConfirmPw" class="hud-input" type="password" autocomplete="new-password" spellcheck="false" placeholder="再次输入新主密码">
+                          <input id="cloudVaultConfirmPw" class="hud-input" type="password" autocomplete="new-password" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="再次输入新主密码">
                           <button type="button" class="icon-btn bordered lg cloudPwToggle" data-target="cloudVaultConfirmPw" aria-pressed="false" title="显示或隐藏确认新主密码" aria-label="显示或隐藏确认新主密码">
                             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
                           </button>
@@ -627,6 +645,24 @@
                       <button type="submit" id="cloudVaultSavePwBtn" class="h-btn primary">更新主密码</button>
                     </div>
                   </form>
+
+                  <div class="sec-hd"><h3>密码本安全</h3></div>
+                  <div class="setting-row">
+                    <div class="r-lbl">空闲自动锁定</div>
+                    <div class="seg-blade" id="vaultIdleLockBlade" role="group" aria-label="空闲自动锁定">
+                      <button type="button" data-idle-min="1" aria-pressed="false">1 分钟</button>
+                      <button type="button" data-idle-min="3" aria-pressed="false">3 分钟</button>
+                      <button type="button" data-idle-min="5" class="active" aria-pressed="true">5 分钟</button>
+                      <button type="button" data-idle-min="10" aria-pressed="false">10 分钟</button>
+                      <button type="button" data-idle-min="0" aria-pressed="false">关闭</button>
+                    </div>
+                  </div>
+                  <div class="switch-grid">
+                    <label class="switch-item">
+                      <span class="sw-label">隐藏至托盘时自动锁定</span>
+                      <input id="prefVaultLockOnHide" class="hud-toggle" type="checkbox" checked>
+                    </label>
+                  </div>
                 </div>
               </section>
 
@@ -693,20 +729,33 @@
                   </div>
 
                   <div class="sec-hd">
-                    <h3>运行与日志</h3>
+                    <h3>关于与更新</h3>
                     <div class="meta-pair num">
                       <span id="appVersionBadge">v2.1.0-alpha.2</span>
                     </div>
                   </div>
                   <div class="diag-strip">
-                    <div class="diag-values num">
-                      <span id="displayTelemetryBadge">Trove 案匣 · 个人工作台</span>
+                    <div class="diag-values">
+                      <span id="displayTelemetryBadge">Trove 案匣</span>
+                      <span id="updateStatusSummary" class="update-meta-text" role="status" aria-atomic="true">尚未检查</span>
                     </div>
                     <div class="diag-actions">
+                      <button type="button" class="h-btn sm primary" id="openUpdateDialogBtn" hidden>查看更新</button>
+                      <button type="button" class="h-btn sm" id="checkUpdateBtn">检查更新</button>
                       <button type="button" class="icon-btn bordered lg" id="openLogsDir" title="打开日志目录" aria-label="打开日志目录">
                         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>
                       </button>
                     </div>
+                  </div>
+                  <div class="switch-grid">
+                    <label class="switch-item">
+                      <span class="sw-label">启动时自动检查更新</span>
+                      <input id="prefUpdateAutoCheck" class="hud-toggle" type="checkbox" checked>
+                    </label>
+                    <label class="switch-item">
+                      <span class="sw-label">接收预发布更新</span>
+                      <input id="prefUpdatePrerelease" class="hud-toggle" type="checkbox">
+                    </label>
                   </div>
                   <span id="desktopSettingsStatus" class="inline-status" role="status"></span>
                 </div>
@@ -717,6 +766,35 @@
       </div>
     </div>
   </section>
+
+  <dialog id="updateDialog" class="hudDialog update-dialog" aria-labelledby="updateDialogTitle">
+    <header class="update-dialog-hd">
+      <h2 id="updateDialogTitle">发现新版本</h2>
+      <button type="button" class="icon-btn bordered" id="updateDialogCloseBtn" title="关闭 (Esc)" aria-label="关闭">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </header>
+    <div class="update-dialog-body">
+      <div class="update-ver-row">
+        <span id="updateDialogCurVer" class="num update-ver-cur">v2.1.0-alpha.2</span>
+        <svg class="update-ver-arrow" viewBox="0 0 24 24" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="13 6 19 12 13 18"/></svg>
+        <strong id="updateDialogNewVer" class="num update-ver-new"></strong>
+        <span id="updateDialogPreTag" class="update-badge-pre" hidden>预发布</span>
+      </div>
+      <div id="updateDialogMeta" class="update-dialog-meta num" hidden></div>
+      <div id="updateDialogNotes" class="update-dialog-notes" tabindex="0" aria-label="更新说明"></div>
+    </div>
+    <footer class="update-dialog-foot">
+      <button type="button" class="h-btn" id="updateDialogSkipBtn">跳过此版本</button>
+      <div class="update-dialog-foot-right">
+        <button type="button" class="h-btn" id="updateDialogSnoozeBtn">稍后提醒</button>
+        <button type="button" class="h-btn primary" id="updateDialogDownloadBtn">
+          <span>前往下载</span>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 5h5v5"/><path d="M10 14 19 5"/><path d="M19 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h4"/></svg>
+        </button>
+      </div>
+    </footer>
+  </dialog>
 
   <div id="toast" role="status" aria-live="polite"></div>
 

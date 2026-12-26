@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
     sync::atomic::{AtomicU32, Ordering},
 };
-use tauri::{AppHandle, Emitter, Manager, ipc::Channel};
+use tauri::{AppHandle, Emitter, Manager, WebviewWindow, ipc::Channel};
 use windows::{
     Win32::{
         Foundation::{HLOCAL, LocalFree},
@@ -96,16 +96,22 @@ fn write(file: &Path, profiles: Vec<Profile>) -> Result<Vec<Settings>, String> {
 }
 
 #[tauri::command]
-pub(crate) async fn ai_settings(app: AppHandle) -> Result<Vec<Settings>, String> {
+pub(crate) async fn ai_settings(
+    window: WebviewWindow,
+    app: AppHandle,
+) -> Result<Vec<Settings>, String> {
+    crate::desktop::ensure_chat_window(&window)?;
     Ok(public_settings(read(&path(&app)?)?))
 }
 
 #[tauri::command]
 pub(crate) async fn save_ai_settings(
+    window: WebviewWindow,
     app: AppHandle,
     settings: Settings,
     key: String,
 ) -> Result<Vec<Settings>, String> {
+    crate::desktop::ensure_main_window(&window)?;
     let _lock = WRITE_LOCK.lock().map_err(|_| "无法修改配置")?;
     let file = path(&app)?;
     let mut profiles = read(&file)?;
@@ -118,7 +124,12 @@ pub(crate) async fn save_ai_settings(
 }
 
 #[tauri::command]
-pub(crate) async fn clear_ai_settings(app: AppHandle, id: String) -> Result<Vec<Settings>, String> {
+pub(crate) async fn clear_ai_settings(
+    window: WebviewWindow,
+    app: AppHandle,
+    id: String,
+) -> Result<Vec<Settings>, String> {
+    crate::desktop::ensure_main_window(&window)?;
     let _lock = WRITE_LOCK.lock().map_err(|_| "无法修改配置")?;
     let file = path(&app)?;
     let mut profiles = read(&file)?;
@@ -160,10 +171,12 @@ fn request(
 
 #[tauri::command]
 pub(crate) async fn test_ai_connection(
+    window: WebviewWindow,
     app: AppHandle,
     settings: Settings,
     key: String,
 ) -> Result<(), String> {
+    crate::desktop::ensure_main_window(&window)?;
     let profile = resolve(&read(&path(&app)?)?, settings, key)?;
     tauri::async_runtime::spawn_blocking(move || {
         let prompt = Message {
@@ -179,19 +192,23 @@ pub(crate) async fn test_ai_connection(
 // A separate single-turn request never participates in chat history or cancellation.
 #[tauri::command]
 pub(crate) async fn translate_news_titles(
+    window: WebviewWindow,
     app: AppHandle,
     settings: Settings,
     titles: Vec<String>,
 ) -> Result<String, String> {
+    crate::desktop::ensure_main_window(&window)?;
     translate_batch(app, settings, titles, "新闻标题").await
 }
 
 #[tauri::command]
 pub(crate) async fn translate_repo_descriptions(
+    window: WebviewWindow,
     app: AppHandle,
     settings: Settings,
     titles: Vec<String>,
 ) -> Result<String, String> {
+    crate::desktop::ensure_main_window(&window)?;
     translate_batch(app, settings, titles, "GitHub 仓库简介").await
 }
 
@@ -250,23 +267,29 @@ static ACTIVE: AtomicU32 = AtomicU32::new(0);
 static NOTES_AI_ACTIVE: AtomicU32 = AtomicU32::new(0);
 
 #[tauri::command]
-pub(crate) fn stop_chat(id: u32) {
+pub(crate) fn stop_chat(window: WebviewWindow, id: u32) -> Result<(), String> {
+    crate::desktop::ensure_chat_window(&window)?;
     let _ = ACTIVE.compare_exchange(id, 0, Ordering::SeqCst, Ordering::SeqCst);
+    Ok(())
 }
 
 #[tauri::command]
-pub(crate) fn cloud_notes_ai_stop(id: u32) {
+pub(crate) fn cloud_notes_ai_stop(window: WebviewWindow, id: u32) -> Result<(), String> {
+    crate::desktop::ensure_main_window(&window)?;
     let _ = NOTES_AI_ACTIVE.compare_exchange(id, 0, Ordering::SeqCst, Ordering::SeqCst);
+    Ok(())
 }
 
 #[tauri::command]
 pub(crate) async fn cloud_notes_ai_stream(
+    window: WebviewWindow,
     app: AppHandle,
     id: u32,
     settings: Settings,
     prompt: String,
     on_text: Channel<String>,
 ) -> Result<String, String> {
+    crate::desktop::ensure_main_window(&window)?;
     if prompt.trim().is_empty() || prompt.len() > 96_000 {
         return Err("笔记 AI 请求内容大小无效".into());
     }
@@ -289,12 +312,13 @@ pub(crate) async fn cloud_notes_ai_stream(
         )
     })
     .await;
-    cloud_notes_ai_stop(id);
+    let _ = NOTES_AI_ACTIVE.compare_exchange(id, 0, Ordering::SeqCst, Ordering::SeqCst);
     result.map_err(|_| "笔记 AI 请求失败")?
 }
 
 #[tauri::command]
 pub(crate) async fn stream_chat(
+    window: WebviewWindow,
     app: AppHandle,
     id: u32,
     profile_id: String,
@@ -302,6 +326,7 @@ pub(crate) async fn stream_chat(
     messages: Vec<Message>,
     on_text: Channel<String>,
 ) -> Result<String, String> {
+    crate::desktop::ensure_chat_window(&window)?;
     let profile = read(&path(&app)?)?
         .into_iter()
         .next()
@@ -323,7 +348,7 @@ pub(crate) async fn stream_chat(
         )
     })
     .await;
-    stop_chat(id);
+    let _ = ACTIVE.compare_exchange(id, 0, Ordering::SeqCst, Ordering::SeqCst);
     result.map_err(|_| "对话请求失败")?
 }
 

@@ -39,7 +39,33 @@ test('unsupported, partial and active content stays source-only', () => {
     '<image href="https://example.org/a"/>', '<use xlink:href="file:///a"/>',
     '<style>@import "a";</style>', '<path fill="url(https://example.org/a)"/>',
     '<?xml-stylesheet href="a"?>', '\ud800',
-  ]) assert.equal(svgImageUrl('<svg>' + snippet + '</svg>', 'svg'), undefined);
+    // Stage 3 security bypass vectors (XML entity, CSS escape, SMIL, dangerous tags)
+    '<style>@&#x69;mport "https://example.com/a.css";</style>',
+    '<style>rect{fill:\\75 rl(https://example.com/a)}</style><rect/>',
+    '<rect style="fill:\\75 rl(https://example.com/a)"/>',
+    '<rect fill="&#x75;rl(https://example.com/a)"/>',
+    '<set attributeName="href" to="javascript:alert(1)"/>',
+    '<animate attributeName="xlink:href" values="https://example.com/a"/>',
+    '<a href="javascript:alert(1)"><rect/></a>',
+    '<feImage href="https://example.com/a.png"/>',
+    '<use href="data:image/svg+xml,<svg/>"/>',
+    '<iframe src="https://example.com"/>',
+    '<object data="https://example.com"/>',
+    '<embed src="https://example.com"/>',
+    '<g on&#x6c;oad="run()"/>',
+    '<filter><feGaussianBlur stdDeviation="500"/></filter>',
+    // Stage 5A P1-6 bypass vectors (CSS image-set, CSS comment splitting, xml:base, high numOctaves)
+    '<rect style="background-image: image-set(&quot;https://evil.com/t.png&quot; 1x)"/>',
+    '<rect style="width: expr/**/ession(alert(1))"/>',
+    '<rect style="background-image: cross-fade(url(#a), url(#b))"/>',
+    '<rect style="background-image: image(&quot;https://evil.com/a.png&quot;)"/>',
+    '<filter><feTurbulence numOctaves="32"/></filter>',
+  ]) assert.equal(svgImageUrl('<svg>' + snippet + '</svg>', 'svg'), undefined, `should reject: ${snippet}`);
+  assert.equal(svgImageUrl('<svg xml:base="https://evil.com/"><rect width="10" height="10"/></svg>', 'svg'), undefined);
+  assert.ok(svgImageUrl('<svg><filter id="f"><feTurbulence numOctaves="4"/></filter><rect filter="url(#f)"/></svg>', 'svg'));
+  // Size (>48KB) and node-count (>500) DoS limits
+  assert.equal(svgImageUrl('<svg>' + '<rect/>'.repeat(501) + '</svg>', 'svg'), undefined);
+  assert.equal(svgImageUrl('<svg><desc>' + 'a'.repeat(49 * 1024) + '</desc></svg>', 'svg'), undefined);
   assert.equal(svgImageUrl(diagram, 'js'), undefined);
   for (const src of ['<svg>', '<div>' + diagram + '</div>', '<!DOCTYPE svg>' + diagram, 'not SVG']) {
     assert.equal(svgImageUrl(src, 'svg'), undefined);

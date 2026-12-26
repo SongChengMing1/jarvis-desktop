@@ -18,6 +18,19 @@ export interface FrontendLogPayload {
   message: string;
 }
 
+const SENSITIVE_KV_RE = /(["']?(?:master[_-]?password|current[_-]?password|new[_-]?password|password|passphrase|api[_-]?key|client[_-]?secret|access[_-]?token|refresh[_-]?token|private[_-]?key|secret|token|authorization)["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;&}]+)/gi;
+const SENSITIVE_PREFIX_RE = /\b(?:sk-(?:live-|test-)?[A-Za-z0-9_-]{8,}|gh[pousr]_[A-Za-z0-9]{12,}|glpat-[A-Za-z0-9_-]{10,}|xox[bp]-[A-Za-z0-9-]{10,}|GOCSPX-[A-Za-z0-9_-]{8,}|ya29\.[A-Za-z0-9._-]{12,}|1\/\/[A-Za-z0-9._-]{12,}|AKIA[0-9A-Z]{16}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}(?:\.[A-Za-z0-9_-]*)?)\b/g;
+const BEARER_RE = /\b(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi;
+const PEM_RE = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g;
+
+export function sanitizeSensitiveText(raw: string): string {
+  return raw
+    .replace(PEM_RE, '[REDACTED]')
+    .replace(BEARER_RE, '$1[REDACTED]')
+    .replace(SENSITIVE_KV_RE, '$1[REDACTED]')
+    .replace(SENSITIVE_PREFIX_RE, '[REDACTED]');
+}
+
 export function defaultDiagnostics(nativeWindows: boolean): AppDiagnostics {
   return {
     version: APP_FALLBACK_VERSION,
@@ -73,7 +86,7 @@ export function createFrontendErrorReporter(
   const lastSeen = new Map<string, number>();
 
   return (level: DiagnosticLevel, scope: string, rawMessage: string): boolean => {
-    const message = rawMessage.replace(/\s+/g, ' ').trim().slice(0, 420);
+    const message = sanitizeSensitiveText(rawMessage).replace(/\s+/g, ' ').trim().slice(0, 420);
     if (!message) return false;
     const cleanScope = scope.trim().replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 28) || 'runtime';
     const ts = now();
@@ -98,16 +111,22 @@ export function createFrontendErrorReporter(
   };
 }
 
-function describeUnknownReason(reason: unknown): string {
+export function describeUnknownReason(reason: unknown): string {
   if (reason instanceof Error) {
-    return `${reason.name}: ${reason.message}`;
+    return sanitizeSensitiveText(`${reason.name}: ${reason.message}`);
   }
-  if (typeof reason === 'string') return reason;
-  try {
-    return JSON.stringify(reason);
-  } catch {
-    return String(reason);
+  if (typeof reason === 'string') return sanitizeSensitiveText(reason);
+  if (typeof reason === 'number' || typeof reason === 'boolean') return String(reason);
+  if (reason && typeof reason === 'object') {
+    const obj = reason as Record<string, unknown>;
+    const name = typeof obj.name === 'string' ? obj.name.trim() : '';
+    const msg = typeof obj.message === 'string' ? obj.message.trim() : '';
+    if (name && msg) return sanitizeSensitiveText(`${name}: ${msg}`);
+    if (msg) return sanitizeSensitiveText(msg);
+    if (name) return sanitizeSensitiveText(name);
+    return '[Object]';
   }
+  return 'Unknown error';
 }
 
 export function installGlobalErrorHooks(

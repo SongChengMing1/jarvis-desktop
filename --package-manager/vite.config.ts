@@ -30,7 +30,7 @@ export default defineConfig(() => ({
             {
               name: "shared-core",
               priority: 60,
-              test: /vite\/preload-helper|[\\/]src[\\/](copyButton|settings|preferences|capsule|autostart|diagnostics|previewModels|desktopSettings)\.ts$/,
+              test: /vite\/preload-helper|[\\/]src[\\/](copyButton|settings|preferences|capsule|autostart|diagnostics|previewModels|desktopSettings|safeUrl)\.ts$/,
             },
             {
               name: "vendor-tauri",
@@ -61,6 +61,11 @@ export default defineConfig(() => ({
               name: "note-markdown",
               priority: 25,
               test: /[\\/]src[\\/]noteMarkdown\.ts$/,
+            },
+            {
+              name: "updater",
+              priority: 20,
+              test: /[\\/]src[\\/](updater|updaterState)\.ts$/,
             },
           ],
         },

@@ -120,6 +120,7 @@ pub(crate) fn record_config_recovery(backup_name: &str) {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn mark_previous_unclean_exit() {
     if let Ok(mut info) = runtime_state().lock() {
         info.previous_unclean_exit = true;
@@ -237,6 +238,12 @@ pub(crate) fn sanitize_log_text(input: &str) -> String {
             continue;
         }
 
+        if is_sensitive_key_prefix_token(raw_token) {
+            out.push_str(raw_token);
+            redact_next = true;
+            continue;
+        }
+
         out.push_str(&sanitize_token(raw_token));
     }
 
@@ -293,14 +300,40 @@ fn sanitize_token(token: &str) -> String {
     token.to_string()
 }
 
+fn is_sensitive_key_prefix_token(token: &str) -> bool {
+    let trimmed = token.trim();
+    if let Some(key) = trimmed
+        .strip_suffix(':')
+        .or_else(|| trimmed.strip_suffix('='))
+    {
+        return is_sensitive_key(key);
+    }
+    false
+}
+
 fn looks_like_secret_prefix(lower: &str) -> bool {
-    let trimmed = lower.trim_matches(|ch: char| matches!(ch, '"' | '\'' | ',' | ';' | ')' | '('));
+    let trimmed = lower.trim_matches(|ch: char| {
+        matches!(
+            ch,
+            '"' | '\'' | ',' | ';' | ')' | '(' | '{' | '}' | '[' | ']'
+        )
+    });
     (trimmed.starts_with("sk-") && trimmed.len() >= 12)
+        || (trimmed.starts_with("sk_live_") && trimmed.len() >= 12)
+        || (trimmed.starts_with("sk_test_") && trimmed.len() >= 12)
         || (trimmed.starts_with("gocspx-") && trimmed.len() >= 12)
         || (trimmed.starts_with("aiza") && trimmed.len() >= 16)
         || (trimmed.starts_with("ya29.") && trimmed.len() >= 16)
+        || (trimmed.starts_with("1//") && trimmed.len() >= 12)
+        || (trimmed.starts_with("eyj") && trimmed.len() >= 16)
         || (trimmed.starts_with("ghp_") && trimmed.len() >= 16)
+        || (trimmed.starts_with("gho_") && trimmed.len() >= 16)
+        || (trimmed.starts_with("ghu_") && trimmed.len() >= 16)
         || (trimmed.starts_with("github_pat_") && trimmed.len() >= 20)
+        || (trimmed.starts_with("glpat-") && trimmed.len() >= 16)
+        || (trimmed.starts_with("xoxb-") && trimmed.len() >= 16)
+        || (trimmed.starts_with("xoxp-") && trimmed.len() >= 16)
+        || (trimmed.starts_with("akia") && trimmed.len() >= 16)
 }
 
 fn is_sensitive_key(raw_key: &str) -> bool {
@@ -312,15 +345,34 @@ fn is_sensitive_key(raw_key: &str) -> bool {
         "api_key"
             | "apikey"
             | "api-key"
+            | "x-api-key"
             | "token"
             | "access_token"
+            | "accesstoken"
+            | "access-token"
             | "refresh_token"
+            | "refreshtoken"
+            | "refresh-token"
             | "id_token"
+            | "idtoken"
             | "client_secret"
+            | "clientsecret"
+            | "client-secret"
             | "secret"
+            | "secret_key"
+            | "secretkey"
+            | "private_key"
+            | "privatekey"
+            | "passphrase"
             | "password"
             | "passwd"
             | "master_password"
+            | "masterpassword"
+            | "master-password"
+            | "current_password"
+            | "currentpassword"
+            | "new_password"
+            | "newpassword"
             | "authorization"
             | "code"
     )
@@ -355,8 +407,9 @@ pub(crate) fn format_utc_timestamp(epoch_secs: u64) -> String {
 
 #[cfg(target_os = "windows")]
 #[tauri::command]
-pub(crate) fn get_app_diagnostics() -> AppDiagnostics {
-    snapshot()
+pub(crate) fn get_app_diagnostics(window: tauri::WebviewWindow) -> Result<AppDiagnostics, String> {
+    crate::desktop::ensure_main_window(&window)?;
+    Ok(snapshot())
 }
 
 #[cfg(target_os = "windows")]
@@ -367,8 +420,7 @@ pub(crate) fn log_frontend_event(level: String, scope: String, message: String) 
 }
 
 #[cfg(target_os = "windows")]
-#[tauri::command]
-pub(crate) async fn open_logs_dir() -> Result<(), String> {
+pub(crate) async fn open_logs_dir_internal() -> Result<(), String> {
     let dir = runtime_state()
         .lock()
         .ok()
@@ -376,16 +428,23 @@ pub(crate) async fn open_logs_dir() -> Result<(), String> {
         .or_else(default_windows_log_dir)
         .ok_or_else(|| "无法定位诊断日志目录".to_string())?;
     tauri::async_runtime::spawn_blocking(move || {
-        fs::create_dir_all(&dir).map_err(|error| format!("无法创建日志目录（{error}）"))?;
+        fs::create_dir_all(&dir).map_err(|_| "无法创建日志目录".to_string())?;
         let status = crate::shell::open(dir.as_os_str(), None)
-            .map_err(|error| format!("无法打开日志目录（{error}）"))?;
+            .map_err(|_| "无法打开日志目录".to_string())?;
         if status <= 32 {
-            return Err(format!("系统未能打开日志目录（代码 {status}）"));
+            return Err("系统未能打开日志目录".into());
         }
         Ok(())
     })
     .await
-    .map_err(|error| format!("无法打开日志目录（{error}）"))?
+    .map_err(|_| "无法打开日志目录".to_string())?
+}
+
+#[cfg(target_os = "windows")]
+#[tauri::command]
+pub(crate) async fn open_logs_dir(window: tauri::WebviewWindow) -> Result<(), String> {
+    crate::desktop::ensure_main_window(&window)?;
+    open_logs_dir_internal().await
 }
 
 #[cfg(test)]
@@ -417,6 +476,29 @@ mod tests {
         assert!(clean.contains("code=[REDACTED]"));
         assert!(clean.contains("api_key=[REDACTED]"));
         assert!(clean.contains("password:[REDACTED]"));
+    }
+
+    #[test]
+    fn sanitizes_json_spaced_keys_camel_case_and_extended_token_prefixes() {
+        let raw = r#"{"password": "MySecret123", "masterPassword": "topsecret"} refreshToken: 1//0gRefreshTokenExample123456 eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig sk_live_1234567890abcdef gho_1234567890abcdef glpat-1234567890abcdef xoxb-1234567890abcdef AKIA1234567890ABCDEF"#;
+        let clean = sanitize_log_text(raw);
+        for leaked in [
+            "MySecret123",
+            "topsecret",
+            "0gRefreshTokenExample123456",
+            "eyJhbGciOiJIUzI1NiJ9",
+            "sk_live_1234567890abcdef",
+            "gho_1234567890abcdef",
+            "glpat-1234567890abcdef",
+            "xoxb-1234567890abcdef",
+            "AKIA1234567890ABCDEF",
+        ] {
+            assert!(
+                !clean.contains(leaked),
+                "secret leaked in log: {leaked} -> {clean}"
+            );
+        }
+        assert!(clean.contains("[REDACTED]"));
     }
 
     #[test]

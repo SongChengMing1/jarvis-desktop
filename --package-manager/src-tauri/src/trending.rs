@@ -64,7 +64,11 @@ fn parse(html: &str) -> Result<Vec<Repo>, String> {
 
 #[cfg(target_os = "windows")]
 #[tauri::command]
-pub(crate) async fn fetch_trending(period: String) -> Result<Vec<Repo>, String> {
+pub(crate) async fn fetch_trending(
+    window: tauri::WebviewWindow,
+    period: String,
+) -> Result<Vec<Repo>, String> {
+    crate::desktop::ensure_main_window(&window)?;
     if !matches!(period.as_str(), "daily" | "weekly" | "monthly") {
         return Err("无效的趋势周期".into());
     }

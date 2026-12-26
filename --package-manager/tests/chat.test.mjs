@@ -95,7 +95,7 @@ async function mount(t, native = true, models = [], hostOptions = {}, beforeRead
         return models.filter(m => m.id !== args.id);
       }
       if (command === 'stop_chat') return;
-      if (command === 'plugin:opener|open_url') {
+      if (command === 'open_external_url') {
         openedUrls.push(args.url);
         return;
       }

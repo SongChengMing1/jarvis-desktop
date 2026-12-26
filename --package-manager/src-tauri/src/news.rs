@@ -167,7 +167,11 @@ pub(crate) fn download_text(endpoint: &Url) -> Result<String, String> {
 
 #[cfg(target_os = "windows")]
 #[tauri::command]
-pub(crate) async fn fetch_news(url: String) -> Result<Vec<Story>, String> {
+pub(crate) async fn fetch_news(
+    window: tauri::WebviewWindow,
+    url: String,
+) -> Result<Vec<Story>, String> {
+    crate::desktop::ensure_main_window(&window)?;
     let endpoint = Url::parse(&url).map_err(|_| "订阅地址无效")?;
     if endpoint.scheme() != "https"
         || !endpoint.username().is_empty()

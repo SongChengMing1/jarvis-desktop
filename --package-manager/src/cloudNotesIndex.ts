@@ -82,13 +82,23 @@ export function noteTitleFromName(name: string): string {
   return name.replace(/\.md$/i, '');
 }
 
+const WINDOWS_RESERVED_NAME_RE = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i;
+const MAX_NOTE_SEGMENT_LEN = 120;
+
+export function isWindowsReservedName(name: string): boolean {
+  return WINDOWS_RESERVED_NAME_RE.test(name.trim());
+}
+
 export function sanitizeNoteSegment(raw: string): string {
-  return raw
-    .replace(/[\u0000-\u001f\\/:*?"<>|]+/g, ' ')
+  if (/(?:^|[\\/])\.\.(?:[\\/]|$)/.test(raw.trim())) return '';
+  const cleaned = raw
+    .replace(/[\u0000-\u001f\u007f\\/:*?"<>|]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
     .replace(/^\.+|\.+$/g, '')
     .trim();
+  if (!cleaned || isWindowsReservedName(cleaned)) return '';
+  return cleaned.slice(0, MAX_NOTE_SEGMENT_LEN).replace(/[. ]+$/g, '').trim();
 }
 
 export function parseFrontmatter(raw: string): ParsedFrontmatter {

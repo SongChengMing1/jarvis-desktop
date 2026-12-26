@@ -1,18 +1,21 @@
 import { invoke } from '@tauri-apps/api/core';
-import { openUrl } from '@tauri-apps/plugin-opener';
 import type { Settings } from './chat.ts';
 import {
   AI_MODEL_PREF_KEY,
   buildLineDiff,
+  detectSensitivePatterns,
   extractAiSuggestions,
   PREVIEW_AI_MODELS,
+  redactSensitivePatterns,
   startNotesAiStream,
   stripOuterMarkdownFence,
   type ActiveAiStreamHandle,
   type NotesAiAction,
   type NotesAiProposal,
   type NotesAiSelection,
+  type SensitiveMatch,
 } from './cloudNotesAi.ts';
+import { openSafeExternalUrl } from './safeUrl.ts';
 import {
   buildVaultAiContext,
   buildVaultIndex,
@@ -33,6 +36,11 @@ import {
 } from './cloudNotesIndex.ts';
 
 export type { CloudNoteNode, NoteSyncState };
+
+const MAX_IMPORT_FILE_BYTES = 2 * 1024 * 1024;
+const MAX_IMPORT_FILES = 100;
+const MAX_IMPORT_FOLDER_NODES = 500;
+const MAX_IMPORT_TOTAL_BYTES = 32 * 1024 * 1024;
 
 type NoteViewMode = 'preview' | 'edit' | 'split';
 type RailMode = 'tree' | 'search' | 'tags';
@@ -345,6 +353,11 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
   let activeAiStream: ActiveAiStreamHandle | null = null;
   let aiProposal: NotesAiProposal | null = null;
   let aiProposalNoteId: string | null = null;
+  let pendingSensitiveAi: {
+    action: NotesAiAction;
+    customPrompt: string;
+    hits: SensitiveMatch[];
+  } | null = null;
   let aiPromptDraft = '';
   let aiUndoSnap: { noteId: string; content: string; label: string } | null = null;
   let editorSel: NotesAiSelection = { start: 0, end: 0, text: '' };
@@ -1511,6 +1524,7 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
           } else {
             activeNote = null;
             activeConflictRemote = null;
+            pendingSensitiveAi = null;
             renderAll();
           }
         } else {
@@ -1603,10 +1617,20 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
     newDirBtn.innerHTML = creatingFolder ? SPINNER_SVG : NEW_DIR_ICON_SVG;
     if (uploadingLabel) {
       railBusyBar.hidden = false;
-      railBusyBar.innerHTML = `${SPINNER_SVG}<span>${uploadingLabel}</span>`;
+      railBusyBar.innerHTML = '';
+      const spin = document.createElement('span');
+      spin.innerHTML = SPINNER_SVG;
+      const text = document.createElement('span');
+      text.textContent = uploadingLabel;
+      railBusyBar.append(spin, text);
     } else if (creatingFolder) {
       railBusyBar.hidden = false;
-      railBusyBar.innerHTML = `${SPINNER_SVG}<span>正在新建目录…</span>`;
+      railBusyBar.innerHTML = '';
+      const spin = document.createElement('span');
+      spin.innerHTML = SPINNER_SVG;
+      const text = document.createElement('span');
+      text.textContent = '正在新建目录…';
+      railBusyBar.append(spin, text);
     } else {
       railBusyBar.hidden = true;
       railBusyBar.innerHTML = '';
@@ -1998,7 +2022,14 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
       }
       return;
     }
-    const target = preview.querySelector<HTMLElement>(`#${headingId}`);
+    if (!/^h-\d+$/.test(headingId)) return;
+    let target: HTMLElement | null = null;
+    for (const h of preview.querySelectorAll<HTMLElement>('h1, h2, h3, h4, h5, h6')) {
+      if (h.id === headingId) {
+        target = h;
+        break;
+      }
+    }
     if (target) {
       target.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'start' });
     }
@@ -2166,18 +2197,45 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
     renderDrawer();
   };
 
-  const runAiAction = (action: NotesAiAction, customPrompt = '') => {
+  const runAiAction = (
+    action: NotesAiAction,
+    customPrompt = '',
+    sensitiveMode: 'check' | 'redact' | 'raw' = 'check',
+  ) => {
     const model = resolveSelectedModel();
     if (!model) {
       onToast?.('请先在设置中心配置 AI 模型', '笔记本');
       return;
     }
+    const rawContent = activeNote ? textarea.value : '';
+    const rawSelection = action === 'rewrite' && editorSel.text ? { ...editorSel } : null;
+    if (sensitiveMode === 'check') {
+      const scanSource = `${rawContent}\n${rawSelection?.text ?? ''}\n${customPrompt}`;
+      const hits = detectSensitivePatterns(scanSource);
+      if (hits.length) {
+        pendingSensitiveAi = { action, customPrompt, hits };
+        renderDrawer();
+        return;
+      }
+    }
+    pendingSensitiveAi = null;
     if (aiStreaming) stopAi();
     const currentId = activeNote?.id ?? null;
     const currentTitle = activeNote ? noteTitleFromName(activeNote.name) : '新笔记';
-    const currentContent = activeNote ? textarea.value : '';
-    const selection = action === 'rewrite' && editorSel.text ? { ...editorSel } : null;
+    const currentContent = sensitiveMode === 'redact' ? redactSensitivePatterns(rawContent) : rawContent;
+    const selection = rawSelection
+      ? {
+          ...rawSelection,
+          text: sensitiveMode === 'redact' ? redactSensitivePatterns(rawSelection.text) : rawSelection.text,
+        }
+      : null;
+    const effectivePrompt = sensitiveMode === 'redact' ? redactSensitivePatterns(customPrompt) : customPrompt;
     const vaultContext = buildVaultAiContext(vaultIndex, currentId, contentsMap, includeNeighborNotes);
+    if (sensitiveMode === 'redact') {
+      for (const nb of vaultContext.neighborNotes) {
+        if (nb.content) nb.content = redactSensitivePatterns(nb.content);
+      }
+    }
 
     const titleMap: Record<NotesAiAction, string> = {
       organize: '知识网络整理建议',
@@ -2198,7 +2256,7 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
       suggestedLinks: [],
       diffMode: action === 'organize' || action === 'rewrite',
       selection,
-      newNoteTitle: action === 'custom' ? customPrompt.slice(0, 18) || 'AI 笔记' : `${currentTitle}-AI`,
+      newNoteTitle: action === 'custom' ? effectivePrompt.slice(0, 18) || 'AI 笔记' : `${currentTitle}-AI`,
     };
     if (action === 'custom') aiPromptDraft = '';
     aiStreaming = true;
@@ -2214,7 +2272,7 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
         noteTitle: currentTitle,
         noteContent: currentContent,
         selection,
-        customPrompt,
+        customPrompt: effectivePrompt,
         vaultContext,
       },
       onChunk(fullText) {
@@ -2335,6 +2393,48 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
     });
     topRow.append(modelSel, nbToggle);
     drawerBody.append(topRow);
+
+    if (includeNeighborNotes && entry) {
+      const nbPreview = buildVaultAiContext(vaultIndex, entry.id, contentsMap, false).neighborNotes;
+      if (nbPreview.length) {
+        const nbList = document.createElement('div');
+        nbList.className = 'cnAiNeighborBar';
+        nbList.textContent = `附带关联参考：${nbPreview.map(n => n.title).join('、')}`;
+        drawerBody.append(nbList);
+      }
+    }
+
+    if (pendingSensitiveAi) {
+      const pending = pendingSensitiveAi;
+      const warnBox = document.createElement('div');
+      warnBox.className = 'cnAiSensitiveWarn';
+      warnBox.setAttribute('role', 'alert');
+      const warnMsg = document.createElement('div');
+      warnMsg.textContent = `检测到疑似敏感凭据（${pending.hits.map(h => h.kind).join('、')}），是否脱敏后再发送？`;
+      const warnActs = document.createElement('div');
+      warnActs.className = 'cnAiSensitiveActs';
+      const redactBtn = document.createElement('button');
+      redactBtn.type = 'button';
+      redactBtn.className = 'micro-btn accent';
+      redactBtn.textContent = '脱敏后发送';
+      redactBtn.addEventListener('click', () => runAiAction(pending.action, pending.customPrompt, 'redact'));
+      const rawBtn = document.createElement('button');
+      rawBtn.type = 'button';
+      rawBtn.className = 'micro-btn';
+      rawBtn.textContent = '按原文发送';
+      rawBtn.addEventListener('click', () => runAiAction(pending.action, pending.customPrompt, 'raw'));
+      const cancelWarnBtn = document.createElement('button');
+      cancelWarnBtn.type = 'button';
+      cancelWarnBtn.className = 'micro-btn';
+      cancelWarnBtn.textContent = '取消';
+      cancelWarnBtn.addEventListener('click', () => {
+        pendingSensitiveAi = null;
+        renderDrawer();
+      });
+      warnActs.append(redactBtn, rawBtn, cancelWarnBtn);
+      warnBox.append(warnMsg, warnActs);
+      drawerBody.append(warnBox);
+    }
 
     const chips = document.createElement('div');
     chips.className = 'cnAiChips';
@@ -2718,6 +2818,7 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
         await openNote(preferred, true, '', initMode);
       } else {
         activeNote = null;
+        pendingSensitiveAi = null;
         renderAll();
       }
       if (railMode !== 'tree' || (drawerOpen && drawerTab !== 'outline')) {
@@ -2809,6 +2910,7 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
         }
         aiProposal = null;
         aiProposalNoteId = null;
+        pendingSensitiveAi = null;
         preview.scrollTop = 0;
         textarea.scrollTop = 0;
       }
@@ -3405,6 +3507,8 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
       const dirMap = new Map<string, string>();
       let folderCount = 0;
       let noteCount = 0;
+      let totalBytes = 0;
+      let skippedCount = 0;
       let firstNote: CloudNoteNode | null = null;
       let rootFolderName = '';
       let rootFolderId: string | null = null;
@@ -3412,14 +3516,17 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
       const ensureFolder = (segments: string[]): string | null => {
         let parentId = targetParentId;
         let pathKey = '';
-        for (const seg of segments) {
-          if (!seg || seg.startsWith('.') || seg.toLowerCase() === 'node_modules') return null;
+        for (const rawSeg of segments) {
+          if (!rawSeg || rawSeg.startsWith('.') || rawSeg.toLowerCase() === 'node_modules') return null;
+          const seg = sanitizeNoteSegment(rawSeg);
+          if (!seg) return null;
           pathKey = pathKey ? `${pathKey}/${seg}` : seg;
           const existing = dirMap.get(pathKey);
           if (existing) {
             parentId = existing;
             continue;
           }
+          if (folderCount + noteCount >= MAX_IMPORT_FOLDER_NODES) return null;
           const id = `pn-dir-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`;
           store.nodes.push({
             id,
@@ -3444,6 +3551,10 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
       };
 
       for (const file of all) {
+        if (folderCount + noteCount >= MAX_IMPORT_FOLDER_NODES) {
+          skippedCount++;
+          continue;
+        }
         const rel = (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name;
         const parts = rel.split('/').filter(Boolean);
         if (parts.length < 2) continue;
@@ -3451,14 +3562,28 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
         const fileName = parts[parts.length - 1];
         if (dirSegs.some(s => s.startsWith('.') || s.toLowerCase() === 'node_modules')) continue;
         const parentId = ensureFolder(dirSegs);
+        if (!parentId && dirSegs.length) {
+          skippedCount++;
+          continue;
+        }
         if (!/\.(md|markdown)$/i.test(fileName)) continue;
+        if (file.size > MAX_IMPORT_FILE_BYTES || totalBytes + file.size > MAX_IMPORT_TOTAL_BYTES) {
+          skippedCount++;
+          continue;
+        }
+        const stem = sanitizeNoteSegment(fileName.replace(/\.(md|markdown)$/i, ''));
+        if (!stem) {
+          skippedCount++;
+          continue;
+        }
 
         const content = await file.text();
-        const safeName = fileName.toLowerCase().endsWith('.markdown')
-          ? `${fileName.slice(0, -'.markdown'.length)}.md`
-          : fileName.toLowerCase().endsWith('.md')
-            ? fileName
-            : `${fileName}.md`;
+        if (content.length > MAX_IMPORT_FILE_BYTES || totalBytes + content.length > MAX_IMPORT_TOTAL_BYTES) {
+          skippedCount++;
+          continue;
+        }
+        totalBytes += content.length;
+        const safeName = `${stem}.md`;
         const id = `pn-up-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`;
         const node: CloudNoteNode = {
           id,
@@ -3479,7 +3604,7 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
       }
 
       if (!folderCount && !noteCount) {
-        onToast?.('所选文件夹中未找到可导入的内容', '笔记本');
+        onToast?.(skippedCount ? '导入文件超出大小或命名限制' : '所选文件夹中未找到可导入的内容', '笔记本');
         return;
       }
       savePreviewNotes(store);
@@ -3492,10 +3617,11 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
         if (rootFolderId) setSelectedNode(rootFolderId);
         renderAll();
       }
+      const skipSuffix = skippedCount ? `（已跳过 ${skippedCount} 个超限或非法项）` : '';
       onToast?.(
         noteCount
-          ? `已导入「${rootFolderName || '文件夹'}」（${folderCount} 个目录，${noteCount} 篇笔记）`
-          : `已导入空目录「${rootFolderName || '文件夹'}」`,
+          ? `已导入「${rootFolderName || '文件夹'}」（${folderCount} 个目录，${noteCount} 篇笔记）${skipSuffix}`
+          : `已导入空目录「${rootFolderName || '文件夹'}」${skipSuffix}`,
         '笔记本',
       );
     } finally {
@@ -3507,17 +3633,39 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
   const handleImportFiles = async (files: FileList) => {
     const list = Array.from(files).filter(f => /\.(md|markdown)$/i.test(f.name) || f.type === 'text/markdown');
     if (!list.length || uploadingLabel) return;
+    if (list.length > MAX_IMPORT_FILES) {
+      onToast?.(`单次最多导入 ${MAX_IMPORT_FILES} 篇 Markdown 笔记`, '笔记本');
+      return;
+    }
     const targetParentId = resolveSelectedTargetFolder(nodes, selectedNodeId);
     uploadingLabel = '正在导入笔记…';
     renderRailBusyChrome();
     try {
       let first: CloudNoteNode | null = null;
+      let importedCount = 0;
+      let skippedCount = 0;
+      let totalBytes = 0;
       for (const file of list) {
+        if (file.size > MAX_IMPORT_FILE_BYTES || totalBytes + file.size > MAX_IMPORT_TOTAL_BYTES) {
+          skippedCount++;
+          continue;
+        }
+        const stem = sanitizeNoteSegment(file.name.replace(/\.(md|markdown)$/i, ''));
+        if (!stem) {
+          skippedCount++;
+          continue;
+        }
+        const safeName = `${stem}.md`;
         const content = await file.text();
+        if (content.length > MAX_IMPORT_FILE_BYTES || totalBytes + content.length > MAX_IMPORT_TOTAL_BYTES) {
+          skippedCount++;
+          continue;
+        }
+        totalBytes += content.length;
         if (nativeWindows) {
           const created = await invoke<CloudNoteNode>('cloud_notes_save_local', {
             noteId: null,
-            name: file.name,
+            name: safeName,
             parentId: targetParentId,
             content,
           });
@@ -3526,7 +3674,6 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
           first ??= created;
         } else {
           const store = loadPreviewNotes();
-          const safeName = file.name.toLowerCase().endsWith('.md') ? file.name : `${file.name}.md`;
           const id = `pn-up-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`;
           const node: CloudNoteNode = {
             id,
@@ -3546,13 +3693,19 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
           contentsMap[id] = content;
           first ??= node;
         }
+        importedCount++;
       }
       if (targetParentId) {
         collapsedDirs.delete(targetParentId);
         persistUi();
       }
       if (first) await openNote(first);
-      onToast?.(`已导入 ${list.length} 篇 Markdown 笔记`, '笔记本');
+      if (importedCount) {
+        const skipNote = skippedCount ? `（已跳过 ${skippedCount} 个超限或非法文件）` : '';
+        onToast?.(`已导入 ${importedCount} 篇 Markdown 笔记${skipNote}`, '笔记本');
+      } else {
+        onToast?.('所选文件超出单篇 2 MB / 总量 32 MB 限制或文件名非法', '笔记本');
+      }
     } finally {
       uploadingLabel = null;
       renderRailBusyChrome();
@@ -3602,6 +3755,7 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
         } else {
           activeNote = null;
           activeConflictRemote = null;
+          pendingSensitiveAi = null;
           renderAll();
         }
       } else {
@@ -3941,11 +4095,11 @@ export function initCloudNotes(options: CloudNotesOptions): CloudNotesController
     if (ext?.dataset.extUrl) {
       e.preventDefault();
       const url = ext.dataset.extUrl;
-      if (nativeWindows) {
-        void openUrl(url).catch(() => onToast?.('无法在浏览器中打开链接', '笔记本'));
-      } else {
-        window.open(url, '_blank', 'noopener,noreferrer');
-      }
+      void openSafeExternalUrl(url, nativeWindows)
+        .then(ok => {
+          if (!ok) onToast?.('链接地址不受支持', '笔记本');
+        })
+        .catch(() => onToast?.('无法在浏览器中打开链接', '笔记本'));
     }
   });
 

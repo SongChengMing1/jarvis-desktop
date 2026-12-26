@@ -6,11 +6,15 @@ use argon2::{Algorithm, Argon2, Params, Version};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
-    fs,
-    io::ErrorKind,
+    fmt,
+    fs::{self, File},
+    io::{ErrorKind, Write},
     path::{Path, PathBuf},
+    sync::{Arc, Condvar, Mutex},
+    thread::{self, JoinHandle},
+    time::{Duration, Instant},
 };
-use zeroize::{Zeroize, ZeroizeOnDrop};
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 pub const VAULT_FORMAT: &str = "jarvis-cipher-vault";
 pub const VAULT_VERSION: u32 = 1;
@@ -18,8 +22,19 @@ pub const VAULT_FILE_NAME: &str = "vault.jcv";
 pub const DEFAULT_ARGON2_MEMORY_KIB: u32 = 65_536;
 pub const DEFAULT_ARGON2_TIME_COST: u32 = 3;
 pub const DEFAULT_ARGON2_PARALLELISM: u32 = 1;
-pub const DEFAULT_IDLE_LOCK_MINUTES: u32 = 3;
+pub const DEFAULT_IDLE_LOCK_MINUTES: u32 = 5;
 pub const MAX_ENCRYPTED_SNAPSHOTS: usize = 5;
+pub const MAX_VAULT_IMPORT_BYTES: u64 = 8 * 1024 * 1024;
+pub const MAX_VAULT_ENTRIES: usize = 10_000;
+
+/// Pure-Rust constant-time comparison for 32-byte keys or SHA-256 digests.
+pub fn ct_eq_32(a: &[u8; 32], b: &[u8; 32]) -> bool {
+    let mut diff = 0u8;
+    for i in 0..32 {
+        diff |= std::hint::black_box(a[i] ^ b[i]);
+    }
+    std::hint::black_box(diff) == 0
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -86,7 +101,7 @@ pub enum VaultEntryKind {
     Note,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
 #[serde(rename_all = "camelCase")]
 pub struct VaultCustomField {
     pub label: String,
@@ -94,7 +109,17 @@ pub struct VaultCustomField {
     pub secret: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+impl fmt::Debug for VaultCustomField {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("VaultCustomField")
+            .field("label", &"[REDACTED]")
+            .field("value", &"[REDACTED]")
+            .field("secret", &self.secret)
+            .finish()
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VaultEntry {
     pub id: String,
@@ -126,10 +151,44 @@ pub struct VaultEntry {
     pub updated_at: u64,
 }
 
+impl fmt::Debug for VaultEntry {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("VaultEntry")
+            .field("id", &self.id)
+            .field("kind", &self.kind)
+            .field("title", &"[REDACTED]")
+            .field("url", &"[REDACTED]")
+            .field("username", &"[REDACTED]")
+            .field("password", &"[REDACTED]")
+            .field("contact", &"[REDACTED]")
+            .field("base_url", &"[REDACTED]")
+            .field("host", &"[REDACTED]")
+            .field("port", &"[REDACTED]")
+            .field("notes", &"[REDACTED]")
+            .field("tags_count", &self.tags.len())
+            .field("favorite", &self.favorite)
+            .field("custom_fields_count", &self.custom_fields.len())
+            .field("created_at", &self.created_at)
+            .field("updated_at", &self.updated_at)
+            .finish()
+    }
+}
+
 impl Drop for VaultEntry {
     fn drop(&mut self) {
+        self.title.zeroize();
+        self.url.zeroize();
+        self.username.zeroize();
         self.password.zeroize();
+        self.contact.zeroize();
+        self.base_url.zeroize();
+        self.host.zeroize();
+        self.port.zeroize();
         self.notes.zeroize();
+        for tag in &mut self.tags {
+            tag.zeroize();
+        }
+        self.tags.clear();
         self.custom_fields.clear();
     }
 }
@@ -193,7 +252,7 @@ pub struct VaultEntrySummary {
     pub updated_at: u64,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VaultPayload {
     pub schema: u32,
@@ -202,6 +261,27 @@ pub struct VaultPayload {
     pub entries: Vec<VaultEntry>,
     #[serde(default)]
     pub pad: String,
+}
+
+impl fmt::Debug for VaultPayload {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("VaultPayload")
+            .field("schema", &self.schema)
+            .field("updated_at", &self.updated_at)
+            .field("entries_count", &self.entries.len())
+            .field("pad", &"[REDACTED]")
+            .finish()
+    }
+}
+
+pub fn validate_payload(payload: &VaultPayload) -> Result<(), String> {
+    if payload.schema != 1 {
+        return Err("不支持的密码库数据架构版本".into());
+    }
+    if payload.entries.len() > MAX_VAULT_ENTRIES {
+        return Err("密码库条目数量超出安全上限".into());
+    }
+    Ok(())
 }
 
 impl VaultPayload {
@@ -228,6 +308,7 @@ pub struct VaultSession {
     pub conflict_remote_envelope: Option<VaultEnvelope>,
     pub conflict_remote_modified_time: Option<String>,
     pub idle_lock_minutes: u32,
+    pub last_activity: Instant,
 }
 
 impl VaultSession {
@@ -237,6 +318,17 @@ impl VaultSession {
         self.payload.pad.zeroize();
         self.conflict_remote_envelope = None;
         self.conflict_remote_modified_time = None;
+    }
+
+    pub fn is_idle_expired(&self) -> bool {
+        if self.idle_lock_minutes == 0 {
+            return false;
+        }
+        self.last_activity.elapsed() >= Duration::from_secs(u64::from(self.idle_lock_minutes) * 60)
+    }
+
+    pub fn touch(&mut self) {
+        self.last_activity = Instant::now();
     }
 }
 
@@ -248,8 +340,147 @@ impl Drop for VaultSession {
 
 pub fn normalize_idle_timeout(minutes: u32) -> u32 {
     match minutes {
-        1 | 3 | 5 | 10 => minutes,
+        0 | 1 | 3 | 5 | 10 => minutes,
         _ => DEFAULT_IDLE_LOCK_MINUTES,
+    }
+}
+
+/// Computes exponential backoff cooldown in milliseconds after repeated failed unlock attempts.
+pub fn compute_lockout_ms(failed_attempts: u32) -> u64 {
+    if failed_attempts < 5 {
+        return 0;
+    }
+    let exp = (failed_attempts - 5).min(4);
+    (1_000u64 << exp).min(15_000)
+}
+
+struct IdleWatchState {
+    deadline: Option<Instant>,
+    stopped: bool,
+}
+
+/// Zero-CPU `Condvar`-based idle timeout controller for the unlocked vault session.
+/// Parks indefinitely when disarmed (locked or `idle_lock_minutes == 0`).
+#[derive(Clone)]
+pub struct VaultIdleWatchControl {
+    inner: Arc<(Mutex<IdleWatchState>, Condvar)>,
+}
+
+impl Default for VaultIdleWatchControl {
+    fn default() -> Self {
+        Self {
+            inner: Arc::new((
+                Mutex::new(IdleWatchState {
+                    deadline: None,
+                    stopped: false,
+                }),
+                Condvar::new(),
+            )),
+        }
+    }
+}
+
+impl VaultIdleWatchControl {
+    pub fn arm_duration(&self, timeout: Duration) {
+        let (lock, cvar) = &*self.inner;
+        if let Ok(mut state) = lock.lock() {
+            state.deadline = if timeout.is_zero() {
+                None
+            } else {
+                Some(Instant::now() + timeout)
+            };
+            cvar.notify_all();
+        }
+    }
+
+    pub fn arm_minutes(&self, minutes: u32) {
+        let normalized = normalize_idle_timeout(minutes);
+        if normalized == 0 {
+            self.disarm();
+        } else {
+            self.arm_duration(Duration::from_secs(u64::from(normalized) * 60));
+        }
+    }
+
+    pub fn disarm(&self) {
+        let (lock, cvar) = &*self.inner;
+        if let Ok(mut state) = lock.lock() {
+            state.deadline = None;
+            cvar.notify_all();
+        }
+    }
+
+    pub fn stop(&self) {
+        let (lock, cvar) = &*self.inner;
+        if let Ok(mut state) = lock.lock() {
+            state.stopped = true;
+            state.deadline = None;
+            cvar.notify_all();
+        }
+    }
+}
+
+pub struct VaultIdleWatcher {
+    control: VaultIdleWatchControl,
+    worker: Option<JoinHandle<()>>,
+}
+
+impl VaultIdleWatcher {
+    pub fn start(
+        control: VaultIdleWatchControl,
+        on_expire: impl Fn() + Send + 'static,
+    ) -> std::io::Result<Self> {
+        let worker_control = control.clone();
+        let worker = thread::Builder::new()
+            .name("trove-vault-idle".into())
+            .spawn(move || {
+                let (lock, cvar) = &*worker_control.inner;
+                loop {
+                    let should_fire = {
+                        let Ok(mut state) = lock.lock() else {
+                            break;
+                        };
+                        loop {
+                            if state.stopped {
+                                return;
+                            }
+                            let Some(deadline) = state.deadline else {
+                                state = match cvar.wait(state) {
+                                    Ok(g) => g,
+                                    Err(_) => return,
+                                };
+                                continue;
+                            };
+                            let now = Instant::now();
+                            if now >= deadline {
+                                state.deadline = None;
+                                break true;
+                            }
+                            let wait_for = deadline.saturating_duration_since(now);
+                            state = match cvar.wait_timeout(state, wait_for) {
+                                Ok((g, _)) => g,
+                                Err(_) => return,
+                            };
+                        }
+                    };
+                    if should_fire {
+                        on_expire();
+                    }
+                }
+            })?;
+        Ok(Self {
+            control,
+            worker: Some(worker),
+        })
+    }
+}
+
+impl Drop for VaultIdleWatcher {
+    fn drop(&mut self) {
+        self.control.stop();
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
     }
 }
 
@@ -293,26 +524,26 @@ pub fn mask_hint(text: &str) -> String {
 
 pub fn derive_key(password: &str, kdf: &VaultKdfParams) -> Result<MasterKey, String> {
     if kdf.alg != "argon2id" {
-        return Err("不支持的密钥派生算法".into());
+        return Err("不支持的密码库安全格式".into());
     }
     if kdf.m_cost_kib < 4096 || kdf.m_cost_kib > 524_288 {
-        return Err("密码库 KDF 内存参数异常，已拒绝解密".into());
+        return Err("密码库安全参数异常，已拒绝解密".into());
     }
     if kdf.t_cost == 0 || kdf.t_cost > 16 || kdf.p_cost == 0 || kdf.p_cost > 16 {
-        return Err("密码库 KDF 迭代参数异常，已拒绝解密".into());
+        return Err("密码库安全参数异常，已拒绝解密".into());
     }
-    let salt = base64_decode(&kdf.salt_b64).map_err(|_| "密码库 Salt 编码无效")?;
+    let salt = base64_decode(&kdf.salt_b64).map_err(|_| "密码库安全校验数据无效")?;
     if salt.len() < 16 || salt.len() > 64 {
-        return Err("密码库 Salt 长度无效".into());
+        return Err("密码库安全校验数据无效".into());
     }
     let params = Params::new(kdf.m_cost_kib, kdf.t_cost, kdf.p_cost, Some(32))
-        .map_err(|_| "初始化 Argon2id 参数失败")?;
+        .map_err(|_| "密码库加密服务初始化失败")?;
     let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
-    let mut out = [0u8; 32];
+    let mut key = MasterKey([0u8; 32]);
     argon2
-        .hash_password_into(password.as_bytes(), &salt, &mut out)
-        .map_err(|_| "Argon2id 密钥派生失败")?;
-    Ok(MasterKey(out))
+        .hash_password_into(password.as_bytes(), &salt, &mut key.0)
+        .map_err(|_| "密码库密钥校验失败")?;
+    Ok(key)
 }
 
 pub fn encrypt_payload(
@@ -325,7 +556,8 @@ pub fn encrypt_payload(
     let mut padded = payload.clone();
     padded.schema = 1;
     padded.pad = pad_hex;
-    let mut plaintext = serde_json::to_vec(&padded).map_err(|_| "序列化密码库载荷失败")?;
+    let plaintext =
+        Zeroizing::new(serde_json::to_vec(&padded).map_err(|_| "序列化密码库载荷失败")?);
 
     let envelope_header = VaultEnvelope {
         format: VAULT_FORMAT.to_owned(),
@@ -338,18 +570,17 @@ pub fn encrypt_payload(
         ciphertext_b64: String::new(),
     };
     let aad = envelope_header.header_aad();
-    let cipher = Aes256Gcm::new_from_slice(&key.0).map_err(|_| "初始化 AES-256-GCM 失败")?;
+    let cipher = Aes256Gcm::new_from_slice(&key.0).map_err(|_| "密码库加密服务初始化失败")?;
     let nonce = Nonce::from_slice(&nonce_bytes);
     let encrypted = cipher
         .encrypt(
             nonce,
             Payload {
-                msg: &plaintext,
+                msg: plaintext.as_slice(),
                 aad: aad.as_bytes(),
             },
         )
         .map_err(|_| "加密密码库失败")?;
-    plaintext.zeroize();
 
     Ok(VaultEnvelope {
         ciphertext_b64: base64_encode(&encrypted),
@@ -365,30 +596,31 @@ pub fn decrypt_envelope(
         return Err("不是受支持的 Trove 加密密码库格式".into());
     }
     if envelope.cipher.alg != "aes-256-gcm" {
-        return Err("不支持的密码库加密算法".into());
+        return Err("不支持的密码库安全格式".into());
     }
-    let nonce_bytes = base64_decode(&envelope.cipher.nonce_b64).map_err(|_| "密码库 Nonce 无效")?;
+    let nonce_bytes =
+        base64_decode(&envelope.cipher.nonce_b64).map_err(|_| "密码库安全校验数据无效")?;
     if nonce_bytes.len() != 12 {
-        return Err("密码库 Nonce 长度无效".into());
+        return Err("密码库安全校验数据无效".into());
     }
     let ciphertext = base64_decode(&envelope.ciphertext_b64).map_err(|_| "密码库密文损坏")?;
     let key = derive_key(password, &envelope.kdf)?;
-    let cipher = Aes256Gcm::new_from_slice(&key.0).map_err(|_| "初始化 AES-256-GCM 失败")?;
+    let cipher = Aes256Gcm::new_from_slice(&key.0).map_err(|_| "密码库加密服务初始化失败")?;
     let aad = envelope.header_aad();
-    let mut plaintext = cipher
-        .decrypt(
-            Nonce::from_slice(&nonce_bytes),
-            Payload {
-                msg: &ciphertext,
-                aad: aad.as_bytes(),
-            },
-        )
-        .map_err(|_| "主密码错误或密文已被篡改")?;
-    let payload: VaultPayload = serde_json::from_slice(&plaintext).map_err(|_| {
-        plaintext.zeroize();
-        "密码库内部数据损坏".to_owned()
-    })?;
-    plaintext.zeroize();
+    let plaintext = Zeroizing::new(
+        cipher
+            .decrypt(
+                Nonce::from_slice(&nonce_bytes),
+                Payload {
+                    msg: &ciphertext,
+                    aad: aad.as_bytes(),
+                },
+            )
+            .map_err(|_| "主密码错误或密文已被篡改")?,
+    );
+    let payload: VaultPayload =
+        serde_json::from_slice(plaintext.as_slice()).map_err(|_| "密码库内部数据损坏")?;
+    validate_payload(&payload)?;
     Ok((key, payload))
 }
 
@@ -437,9 +669,28 @@ pub fn save_encrypted_snapshot(
     max_keep: usize,
 ) -> Result<usize, String> {
     fs::create_dir_all(dir).map_err(|_| "无法创建密码库快照目录")?;
+    if fs::symlink_metadata(dir)
+        .map(|m| m.file_type().is_symlink())
+        .unwrap_or(false)
+    {
+        return Err("密码库快照目录存在非法符号链接".into());
+    }
     let name = format!("vault-{timestamp_ms:020}.jcv.bak");
     let target = dir.join(name);
-    fs::write(&target, envelope_bytes).map_err(|_| "写入本地加密快照失败")?;
+    let tmp = dir.join(format!(
+        "vault-{timestamp_ms:020}-{}.tmp",
+        std::process::id()
+    ));
+    {
+        let mut f = File::create(&tmp).map_err(|_| "写入本地加密快照失败")?;
+        f.write_all(envelope_bytes)
+            .map_err(|_| "写入本地加密快照失败")?;
+        f.sync_all().map_err(|_| "同步本地加密快照失败")?;
+    }
+    if crate::shell::atomic_replace_file(&tmp, &target).is_err() {
+        let _ = fs::remove_file(&tmp);
+        return Err("保存本地加密快照失败".into());
+    }
 
     let mut files: Vec<PathBuf> = fs::read_dir(dir)
         .map_err(|_| "读取密码库快照目录失败")?
@@ -526,18 +777,18 @@ pub fn base64_decode(input: &str) -> Result<Vec<u8>, String> {
     }
     let clean: Vec<u8> = input.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
     if !clean.len().is_multiple_of(4) {
-        return Err("base64 长度无效".into());
+        return Err("密码库密文编码无效".into());
     }
     let mut out = Vec::with_capacity((clean.len() / 4) * 3);
     for chunk in clean.chunks_exact(4) {
-        let c0 = val(chunk[0]).ok_or("base64 字符无效")?;
-        let c1 = val(chunk[1]).ok_or("base64 字符无效")?;
+        let c0 = val(chunk[0]).ok_or("密码库密文编码无效")?;
+        let c1 = val(chunk[1]).ok_or("密码库密文编码无效")?;
         out.push((c0 << 2) | (c1 >> 4));
         if chunk[2] != b'=' {
-            let c2 = val(chunk[2]).ok_or("base64 字符无效")?;
+            let c2 = val(chunk[2]).ok_or("密码库密文编码无效")?;
             out.push((c1 << 4) | (c2 >> 2));
             if chunk[3] != b'=' {
-                let c3 = val(chunk[3]).ok_or("base64 字符无效")?;
+                let c3 = val(chunk[3]).ok_or("密码库密文编码无效")?;
                 out.push((c2 << 6) | c3);
             }
         }
@@ -689,6 +940,114 @@ mod tests {
             .expect("load latest")
             .expect("exists");
         assert_eq!(latest, b"v7");
+        let leftover_tmp: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(leftover_tmp.is_empty());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn redacted_debug_never_leaks_plaintext_secrets() {
+        let entry = sample_entry("e1", "Corp Portal", "UltraSecret99!", 200);
+        let entry_dbg = format!("{entry:?}");
+        assert!(!entry_dbg.contains("UltraSecret99!"));
+        assert!(!entry_dbg.contains("secret memo"));
+        assert!(!entry_dbg.contains("commander@gmail.com"));
+        assert!(!entry_dbg.contains("9527"));
+
+        let cf_dbg = format!("{:?}", entry.custom_fields[0]);
+        assert!(!cf_dbg.contains("9527"));
+        assert!(!cf_dbg.contains("PIN"));
+
+        let mut payload = VaultPayload::new(100);
+        payload.pad = "deadbeefpad".into();
+        payload.entries.push(entry);
+        let payload_dbg = format!("{payload:?}");
+        assert!(!payload_dbg.contains("UltraSecret99!"));
+        assert!(!payload_dbg.contains("deadbeefpad"));
+    }
+
+    #[test]
+    fn constant_time_eq_idle_timeout_lockout_and_idle_watcher_work() {
+        let a = [0x42u8; 32];
+        let mut b = [0x42u8; 32];
+        assert!(ct_eq_32(&a, &b));
+        b[31] ^= 1;
+        assert!(!ct_eq_32(&a, &b));
+
+        assert_eq!(DEFAULT_IDLE_LOCK_MINUTES, 5);
+        assert_eq!(normalize_idle_timeout(0), 0);
+        assert_eq!(normalize_idle_timeout(1), 1);
+        assert_eq!(normalize_idle_timeout(3), 3);
+        assert_eq!(normalize_idle_timeout(5), 5);
+        assert_eq!(normalize_idle_timeout(10), 10);
+        assert_eq!(normalize_idle_timeout(99), 5);
+
+        assert_eq!(compute_lockout_ms(0), 0);
+        assert_eq!(compute_lockout_ms(4), 0);
+        assert_eq!(compute_lockout_ms(5), 1_000);
+        assert_eq!(compute_lockout_ms(6), 2_000);
+        assert_eq!(compute_lockout_ms(7), 4_000);
+        assert_eq!(compute_lockout_ms(8), 8_000);
+        assert_eq!(compute_lockout_ms(9), 15_000);
+        assert_eq!(compute_lockout_ms(20), 15_000);
+
+        // Validate payload schema and entry cap.
+        let mut bad_payload = VaultPayload::new(1);
+        bad_payload.schema = 99;
+        assert!(validate_payload(&bad_payload).is_err());
+
+        // Idle watcher parks when disarmed and fires once after armed duration elapses.
+        let control = VaultIdleWatchControl::default();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let watcher = VaultIdleWatcher::start(control.clone(), move || {
+            let _ = tx.send(());
+        })
+        .expect("idle watcher starts");
+
+        assert!(rx.recv_timeout(Duration::from_millis(50)).is_err());
+        control.arm_duration(Duration::from_millis(40));
+        assert!(rx.recv_timeout(Duration::from_millis(400)).is_ok());
+        // Does not fire again while disarmed.
+        assert!(rx.recv_timeout(Duration::from_millis(60)).is_err());
+        drop(watcher);
+    }
+
+    #[test]
+    fn user_facing_crypto_errors_omit_internal_jargon() {
+        let mut bad_kdf = test_kdf(1);
+        bad_kdf.m_cost_kib = 128;
+        let err_mem = derive_key("pass", &bad_kdf).err().unwrap();
+
+        let mut bad_salt = test_kdf(1);
+        bad_salt.salt_b64 = "!!!".into();
+        let err_salt = derive_key("pass", &bad_salt).err().unwrap();
+
+        let bad_env = VaultEnvelope {
+            format: VAULT_FORMAT.into(),
+            version: VAULT_VERSION,
+            kdf: test_kdf(1),
+            cipher: VaultCipherParams {
+                alg: "aes-256-gcm".into(),
+                nonce_b64: "short".into(),
+            },
+            ciphertext_b64: String::new(),
+        };
+        let err_nonce = decrypt_envelope("pass", &bad_env).err().unwrap();
+        let err_b64 = base64_decode("abc").unwrap_err();
+
+        for msg in [err_mem, err_salt, err_nonce, err_b64] {
+            for term in [
+                "Argon2", "AES-256", "KDF", "Salt", "Nonce", "DPAPI", "base64",
+            ] {
+                assert!(
+                    !msg.contains(term),
+                    "user-facing error must not expose internal term {term}: {msg}"
+                );
+            }
+        }
     }
 }

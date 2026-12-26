@@ -19,10 +19,12 @@ mod http;
 mod hud_config;
 #[cfg(any(target_os = "windows", test))]
 mod news;
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", test))]
 mod shell;
 #[cfg(any(target_os = "windows", test))]
 mod trending;
+#[cfg(any(target_os = "windows", test))]
+mod updater;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -83,12 +85,13 @@ pub fn run() {
         ),
     );
 
-    let builder = tauri::Builder::default().plugin(tauri_plugin_opener::init());
+    let builder = tauri::Builder::default();
 
     #[cfg(target_os = "windows")]
     let builder = builder
         .manage(desktop::WorkbenchState::default())
         .manage(cloud::native::CloudState::default())
+        .manage(updater::UpdaterState::default())
         .invoke_handler(tauri::generate_handler![
             ai::native::ai_settings,
             ai::native::save_ai_settings,
@@ -129,6 +132,13 @@ pub fn run() {
             diagnostics::open_logs_dir,
             hud_config::load_hud_config,
             hud_config::save_hud_preferences,
+            shell::open_external_url,
+            updater::get_update_status,
+            updater::check_for_updates,
+            updater::set_update_preferences,
+            updater::snooze_update,
+            updater::skip_update_version,
+            updater::open_release_url,
             cloud::native::cloud_get_status,
             cloud::native::cloud_save_custom_oauth,
             cloud::native::cloud_clear_custom_oauth,
@@ -158,6 +168,10 @@ pub fn run() {
             cloud::drive_ops::cloud_vault_resolve_conflict,
             cloud::drive_ops::cloud_vault_change_master_password,
             cloud::drive_ops::cloud_vault_set_idle_timeout,
+            cloud::drive_ops::cloud_vault_set_security_prefs,
+            cloud::drive_ops::cloud_vault_copy_secret,
+            cloud::drive_ops::cloud_vault_clear_clipboard,
+            cloud::drive_ops::cloud_vault_touch_activity,
             cloud::drive_ops::cloud_vault_export_encrypted,
             cloud::drive_ops::cloud_vault_import_encrypted,
         ]);
@@ -184,11 +198,46 @@ pub fn run() {
                     outcome.config.capsule,
                     outcome.config.preferences.quick_chat_hotkey_enabled,
                 );
+                app.state::<cloud::native::CloudState>()
+                    .apply_vault_preferences(outcome.config.vault);
             }
 
-            let main = app
-                .get_webview_window("main")
-                .ok_or_else(|| std::io::Error::other("找不到主工作台窗口"))?;
+            let main = if let Some(existing) = app.get_webview_window("main") {
+                existing
+            } else {
+                let main_cfg = app
+                    .config()
+                    .app
+                    .windows
+                    .iter()
+                    .find(|w| w.label == "main")
+                    .cloned()
+                    .ok_or_else(|| std::io::Error::other("找不到主工作台窗口配置"))?;
+                let mut builder = tauri::WebviewWindowBuilder::from_config(app, &main_cfg)?;
+                #[cfg(target_os = "windows")]
+                {
+                    builder = builder
+                        .on_navigation(|url| {
+                            let ok =
+                                desktop::is_allowed_app_navigation(url, cfg!(debug_assertions));
+                            if !ok {
+                                diagnostics::log_warn(
+                                    "security",
+                                    format!("已拦截主窗口外部导航请求（{}）", url.scheme()),
+                                );
+                            }
+                            ok
+                        })
+                        .on_new_window(|url, _| {
+                            diagnostics::log_warn(
+                                "security",
+                                format!("已拦截主窗口新窗口请求（{}）", url.scheme()),
+                            );
+                            tauri::webview::NewWindowResponse::Deny
+                        });
+                }
+                builder.build()?
+            };
 
             #[cfg(target_os = "windows")]
             desktop::setup(app, &main, autostart_launch)?;
@@ -203,6 +252,8 @@ pub fn run() {
 
     #[cfg(target_os = "windows")]
     let mut fullscreen_monitor = None;
+    #[cfg(target_os = "windows")]
+    let mut vault_idle_watcher = None;
 
     app.run(move |_app, _event| {
         #[cfg(target_os = "windows")]
@@ -226,9 +277,23 @@ pub fn run() {
                         );
                     }
                 }
+                match cloud::drive_ops::start_vault_idle_watcher(_app.clone()) {
+                    Ok(watcher) => vault_idle_watcher = Some(watcher),
+                    Err(error) => {
+                        diagnostics::log_warn(
+                            "security",
+                            format!("无法启动密码本空闲锁定监测：{error}"),
+                        );
+                    }
+                }
             }
             tauri::RunEvent::Exit => {
                 diagnostics::log_info("app", "Trove（案匣）正在正常退出");
+                cloud::drive_ops::lock_vault_internal(_app, "manual");
+                _app.state::<cloud::native::CloudState>()
+                    .clipboard
+                    .shutdown();
+                drop(vault_idle_watcher.take());
                 drop(fullscreen_monitor.take());
             }
             _ => {}

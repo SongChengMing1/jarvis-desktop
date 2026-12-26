@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
-import { openUrl } from '@tauri-apps/plugin-opener';
 import type { Settings } from './chat.ts';
 import { parseTranslations } from './newsData.ts';
+import { openSafeExternalUrl } from './safeUrl.ts';
 import { flashSettingsSync, registerSectionReset, setSectionDirty } from './settings.ts';
 import { needsRefresh, periods, previewRepos, validSnapshot, type Period, type Repo, type Snapshot } from './trendingData.ts';
 
@@ -220,8 +220,7 @@ export function setupTrending(
       const url = 'https://github.com/' + repo.path;
       button.title = [repo.path, stats, repo.description].join('\n');
       button.onclick = () => {
-        if (native) void openUrl(url).catch(() => toast('无法打开仓库'));
-        else window.open(url, '_blank', 'noopener,noreferrer');
+        void openSafeExternalUrl(url, native).catch(() => toast('无法打开仓库'));
       };
       if (expanded) {
         const row = document.createElement('div');

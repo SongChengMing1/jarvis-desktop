@@ -1,7 +1,7 @@
 import { copyButton } from './copyButton.ts';
 import { Channel, invoke } from '@tauri-apps/api/core';
-import { openUrl } from '@tauri-apps/plugin-opener';
 import { PREVIEW_AI_MODELS } from './previewModels.ts';
+import { openSafeExternalUrl } from './safeUrl.ts';
 import { notifyModelsChanged, openSettings, registerSectionReset, setSectionDirty } from './settings.ts';
 
 type MarkdownModule = typeof import('./markdown.ts');
@@ -380,12 +380,11 @@ export function setupChat(
     if (!anchor) return;
     const href = anchor.dataset?.href || anchor.getAttribute?.('href') || anchor.href || '';
     event.preventDefault();
-    if (!/^https?:\/\//i.test(href)) return;
-    if (native) {
-      void openUrl(href).catch(() => toast('无法打开链接'));
-    } else if (typeof window !== 'undefined' && typeof window.open === 'function') {
-      window.open(href, '_blank', 'noopener,noreferrer');
-    }
+    void openSafeExternalUrl(href, native)
+      .then(ok => {
+        if (!ok) toast('链接地址不受支持');
+      })
+      .catch(() => toast('无法打开链接'));
   }
   log?.addEventListener?.('click', handleMarkdownLinkClick);
   answer?.addEventListener?.('click', handleMarkdownLinkClick);

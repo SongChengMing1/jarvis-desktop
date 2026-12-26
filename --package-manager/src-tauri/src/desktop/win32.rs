@@ -45,6 +45,14 @@ const DWMWCP_ROUND: u32 = 2;
 const DWMWA_COLOR_NONE: u32 = 0xFFFFFFFE;
 const ERROR_HOTKEY_ALREADY_REGISTERED: u32 = 1409;
 const FULLSCREEN_POLL_INTERVAL: Duration = Duration::from_millis(1000);
+const NOTIFY_FOR_THIS_SESSION: DWORD = 0;
+const WM_WTSSESSION_CHANGE: UINT = 0x02B1;
+const WM_POWERBROADCAST: UINT = 0x0218;
+const PBT_APMSUSPEND: WPARAM = 0x0004;
+const WTS_CONSOLE_DISCONNECT: WPARAM = 0x2;
+const WTS_REMOTE_DISCONNECT: WPARAM = 0x4;
+const WTS_SESSION_LOGOFF: WPARAM = 0x6;
+const WTS_SESSION_LOCK: WPARAM = 0x7;
 
 pub(super) const HOTKEY_QUICK_CHAT_ID: i32 = 0x5443;
 pub(super) const WM_TROVE_WAKE: UINT = WM_APP + 0x54;
@@ -54,11 +62,18 @@ unsafe extern "system" {
     fn SHQueryUserNotificationState(pquns: *mut i32) -> i32;
 }
 
+#[link(name = "wtsapi32")]
+unsafe extern "system" {
+    fn WTSRegisterSessionNotification(hwnd: HWND, dw_flags: DWORD) -> i32;
+    fn WTSUnRegisterSessionNotification(hwnd: HWND) -> i32;
+}
+
 #[derive(Default)]
 pub(super) struct MainWindowCallbacks {
     pub(super) on_hotkey: Option<Box<dyn Fn()>>,
     pub(super) on_display_change: Option<Box<dyn Fn()>>,
     pub(super) on_session_end: Option<Box<dyn Fn()>>,
+    pub(super) on_security_lock: Option<Box<dyn Fn(&'static str)>>,
     pub(super) on_wake: Option<Box<dyn Fn()>>,
 }
 
@@ -381,6 +396,7 @@ pub(super) fn install_main_subclass(hwnd: HWND, callbacks: MainWindowCallbacks) 
             drop(Box::from_raw(state));
             return Err(io::Error::other("无法安装主窗口系统消息处理"));
         }
+        let _ = WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION);
     }
     Ok(())
 }
@@ -443,6 +459,30 @@ unsafe extern "system" fn main_window_proc(
                 }
                 return 0;
             }
+            WM_WTSSESSION_CHANGE
+                if matches!(
+                    wparam,
+                    WTS_SESSION_LOCK
+                        | WTS_CONSOLE_DISCONNECT
+                        | WTS_REMOTE_DISCONNECT
+                        | WTS_SESSION_LOGOFF
+                ) =>
+            {
+                if data != 0 {
+                    let state = &*(data as *const SubclassState);
+                    if let Some(cb) = state.callbacks.on_security_lock.as_ref() {
+                        cb("session_lock");
+                    }
+                }
+            }
+            WM_POWERBROADCAST if wparam == PBT_APMSUSPEND => {
+                if data != 0 {
+                    let state = &*(data as *const SubclassState);
+                    if let Some(cb) = state.callbacks.on_security_lock.as_ref() {
+                        cb("power_suspend");
+                    }
+                }
+            }
             WM_ENDSESSION if wparam != 0 => {
                 if data != 0 {
                     let state = &*(data as *const SubclassState);
@@ -452,6 +492,7 @@ unsafe extern "system" fn main_window_proc(
                 }
             }
             WM_NCDESTROY => {
+                let _ = WTSUnRegisterSessionNotification(hwnd);
                 let _ = UnregisterHotKey(hwnd, HOTKEY_QUICK_CHAT_ID);
                 KillTimer(hwnd, DISPLAY_REFIT_TIMER);
                 RemoveWindowSubclass(hwnd, Some(main_window_proc), subclass_id);

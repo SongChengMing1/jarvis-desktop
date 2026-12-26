@@ -464,23 +464,52 @@ async function bootNativeMain() {
     return trendingPromise;
   };
 
-  let cloudControllerPromise: Promise<{ open: (sec?: 'files' | 'notes' | 'vault') => void; ensureLoaded: () => void }> | null = null;
+  type CloudVaultCtrl = ReturnType<typeof import('./cloudVault').initCloudVault>;
+  let cloudCtrl: CloudVaultCtrl | null = null;
+  let cloudControllerPromise: Promise<CloudVaultCtrl> | null = null;
   const ensureCloud = () => {
-    cloudControllerPromise ??= import('./cloudVault').then(({ initCloudVault }) => initCloudVault({
-      nativeWindows: true,
-      standalone: true,
-      getModels: () => chat.getModels(),
-      onOpenAiSettings: () => switchTab('settings', 'models'),
-      onOpenCloudSettings: () => switchTab('settings', 'cloud'),
-      onOpenCloudSecrets: () => switchTab('cloud', undefined, 'vault'),
-      onStatusChange: status => {
-        const dot = document.getElementById('cloudNavDot');
-        if (dot) dot.dataset.state = status.connected ? 'connected' : 'disconnected';
-      },
-      onToast: message => toast(message),
-    }));
+    cloudControllerPromise ??= import('./cloudVault').then(({ initCloudVault }) => {
+      cloudCtrl = initCloudVault({
+        nativeWindows: true,
+        standalone: true,
+        getModels: () => chat.getModels(),
+        onOpenAiSettings: () => switchTab('settings', 'models'),
+        onOpenCloudSettings: () => switchTab('settings', 'cloud'),
+        onOpenCloudSecrets: () => switchTab('cloud', undefined, 'vault'),
+        onStatusChange: status => {
+          const dot = document.getElementById('cloudNavDot');
+          if (dot) dot.dataset.state = status.connected ? 'connected' : 'disconnected';
+        },
+        onToast: message => toast(message),
+      });
+      return cloudCtrl;
+    });
     return cloudControllerPromise;
   };
+
+  type UpdaterCtrl = ReturnType<typeof import('./updater').initUpdater>;
+  let updaterCtrl: UpdaterCtrl | null = null;
+  let updaterPromise: Promise<UpdaterCtrl> | null = null;
+  let updaterBootTimer: number | null = null;
+  const ensureUpdater = (autoCheckDelayMs = 8_000) => {
+    if (updaterBootTimer !== null) {
+      window.clearTimeout(updaterBootTimer);
+      updaterBootTimer = null;
+    }
+    updaterPromise ??= import('./updater').then(({ initUpdater }) => {
+      updaterCtrl = initUpdater({
+        nativeWindows: true,
+        toast,
+        autoCheckDelayMs,
+      });
+      return updaterCtrl;
+    });
+    return updaterPromise;
+  };
+  updaterBootTimer = window.setTimeout(() => {
+    updaterBootTimer = null;
+    void ensureUpdater(0);
+  }, 8_000);
 
   const isWindowVisible = () => wbState.mainVisible && !document.hidden;
 
@@ -488,6 +517,7 @@ async function bootNativeMain() {
     const visible = isWindowVisible();
     newsCtrl?.(visible && activeTab === 'news');
     trendingCtrl?.sync(visible && activeTab === 'trending');
+    if (!visible) cloudCtrl?.onWindowHidden();
   };
 
   document.addEventListener('visibilitychange', syncBackgroundModules);
@@ -504,6 +534,8 @@ async function bootNativeMain() {
       void ensureTrending().then(() => {
         panels.settings?.dispatchEvent(new Event('prepare-settings'));
       });
+    } else if (sec === 'desktop') {
+      void ensureUpdater().then(ctrl => ctrl.syncSettingsUi());
     }
   });
 
@@ -512,7 +544,11 @@ async function bootNativeMain() {
     section?: SettingsSection,
     cloudSection?: 'files' | 'notes' | 'vault',
   ) => {
+    const prevTab = activeTab;
     activeTab = tab;
+    if (prevTab === 'cloud' && tab !== 'cloud') {
+      cloudCtrl?.onLeaveCloud();
+    }
     if (titleEl) titleEl.textContent = TAB_TITLES[tab];
     for (const btn of navBtns) {
       const selected = btn.dataset.tab === tab;
@@ -550,6 +586,9 @@ async function bootNativeMain() {
       dialog?.dispatchEvent(new Event('prepare-settings'));
       applySection(section || 'models');
       desktopCtrl.renderDesktopState();
+      if (section === 'desktop') {
+        void ensureUpdater().then(ctrl => ctrl.syncSettingsUi());
+      }
     }
   };
 
@@ -650,6 +689,12 @@ async function bootNativeMain() {
   // Keyboard Tab Shortcuts
   window.addEventListener('keydown', event => {
     if (event.isComposing) return;
+    if (
+      document.getElementById('updateDialog')?.hasAttribute('open')
+      || Boolean(document.querySelector('dialog[open]:not(.wb-panel)'))
+    ) {
+      return;
+    }
     if (event.ctrlKey || event.metaKey) {
       const map: Record<string, WorkbenchTab> = {
         '1': 'chat',

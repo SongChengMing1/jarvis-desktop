@@ -8,6 +8,7 @@ import {
   type VaultKnowledgeIndex,
 } from './cloudNotesIndex.ts';
 import { typeset } from './math.ts';
+import { safeExternalHref } from './safeUrl.ts';
 
 const CALLOUT_LABELS: Record<string, string> = {
   note: 'NOTE',
@@ -151,24 +152,27 @@ function appendInline(parent: HTMLElement, text: string, index: VaultKnowledgeIn
       }
     }
 
-    // External link [label](https://...)
+    // External link [label](url)
     if (ch === '[') {
       EXT_LINK_RE.lastIndex = i;
       const lm = EXT_LINK_RE.exec(text);
       if (lm) {
-        flushPlain(i);
-        const a = document.createElement('a');
-        a.className = 'cnExtLink';
-        a.href = lm[2];
-        a.target = '_blank';
-        a.rel = 'noopener noreferrer';
-        a.dataset.extUrl = lm[2];
-        a.title = lm[2];
-        a.textContent = lm[1];
-        parent.append(a);
-        i += lm[0].length;
-        plainStart = i;
-        continue;
+        const safeHref = safeExternalHref(lm[2]);
+        if (safeHref) {
+          flushPlain(i);
+          const a = document.createElement('a');
+          a.className = 'cnExtLink';
+          a.href = safeHref;
+          a.target = '_blank';
+          a.rel = 'noopener noreferrer';
+          a.dataset.extUrl = safeHref;
+          a.title = safeHref;
+          a.textContent = lm[1];
+          parent.append(a);
+          i += lm[0].length;
+          plainStart = i;
+          continue;
+        }
       }
     }
 

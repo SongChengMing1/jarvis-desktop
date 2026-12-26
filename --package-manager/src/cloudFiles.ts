@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import { openUrl } from '@tauri-apps/plugin-opener';
+import { openSafeExternalUrl } from './safeUrl.ts';
 
 export interface DriveFileItem {
   id: string;
@@ -408,9 +408,9 @@ export function initCloudFiles(options: CloudFilesOptions): CloudFilesController
       return;
     }
     if (nativeWindows) {
-      void openUrl(url).catch(() => onToast?.('无法打开默认浏览器', '云端文件'));
+      void openSafeExternalUrl(url, true).catch(() => onToast?.('无法打开默认浏览器', '云端文件'));
     } else {
-      window.open(url, '_blank', 'noopener,noreferrer');
+      void openSafeExternalUrl(url, false);
       onToast?.(`已在 Google Drive 中打开：${label}`, '云端文件');
     }
   };
@@ -580,7 +580,14 @@ export function initCloudFiles(options: CloudFilesOptions): CloudFilesController
         'aria-label',
         isActive ? `按${label}排序，当前${sortDir === 'asc' ? '升序' : '降序'}` : `按${label}排序`,
       );
-      btn.innerHTML = `<span>${label}</span>${isActive ? (sortDir === 'asc' ? SORT_ASC_SVG : SORT_DESC_SVG) : ''}`;
+      const lblSpan = document.createElement('span');
+      lblSpan.textContent = label;
+      btn.append(lblSpan);
+      if (isActive) {
+        const ico = document.createElement('span');
+        ico.innerHTML = sortDir === 'asc' ? SORT_ASC_SVG : SORT_DESC_SVG;
+        btn.append(ico);
+      }
       btn.addEventListener('click', () => toggleSort(field));
       return btn;
     };

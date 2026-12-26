@@ -9,12 +9,13 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{
-    App, AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
-    WebviewWindowBuilder, WindowEvent,
+    App, AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, Url, WebviewUrl,
+    WebviewWindow, WebviewWindowBuilder, WindowEvent,
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    webview::NewWindowResponse,
 };
 use winapi::{
     shared::{
@@ -47,6 +48,51 @@ pub(crate) const MAIN_LABEL: &str = "main";
 const QUICK_CHAT_LABEL: &str = "quick-chat";
 const CAPSULE_LABEL: &str = "edge-capsule";
 const MAIN_WINDOW_TITLE: &str = "Trove · 案匣";
+
+pub(crate) fn ensure_main_window(window: &WebviewWindow) -> Result<(), String> {
+    if window.label() == MAIN_LABEL {
+        Ok(())
+    } else {
+        diagnostics::log_warn(
+            "security",
+            format!("已拦截来自非主窗口（{}）的敏感命令调用", window.label()),
+        );
+        Err("当前窗口无权执行此操作".into())
+    }
+}
+
+pub(crate) fn ensure_chat_window(window: &WebviewWindow) -> Result<(), String> {
+    let label = window.label();
+    if label == MAIN_LABEL || label == QUICK_CHAT_LABEL {
+        Ok(())
+    } else {
+        diagnostics::log_warn(
+            "security",
+            format!("已拦截来自未授权窗口（{label}）的对话或外链命令调用"),
+        );
+        Err("当前窗口无权执行此操作".into())
+    }
+}
+
+pub(crate) fn is_allowed_app_navigation(url: &Url, is_dev: bool) -> bool {
+    if url.scheme() == "about" && url.path() == "blank" {
+        return true;
+    }
+    if url.scheme() == "tauri" && url.host_str() == Some("localhost") {
+        return true;
+    }
+    if matches!(url.scheme(), "http" | "https") && url.host_str() == Some("tauri.localhost") {
+        return true;
+    }
+    if is_dev
+        && url.scheme() == "http"
+        && matches!(url.host_str(), Some("localhost" | "127.0.0.1"))
+        && url.port() == Some(1420)
+    {
+        return true;
+    }
+    false
+}
 const LEGACY_ICONS_MARKER_NAME: &str = "desktop-icons-hidden.marker";
 
 const QUICK_CHAT_LOGICAL_WIDTH: f64 = 696.0;
@@ -455,6 +501,7 @@ pub(crate) async fn minimize_main_workbench(
         if let Some(main) = handle.get_webview_window(MAIN_LABEL) {
             let _ = main.minimize();
         }
+        crate::cloud::drive_ops::on_main_window_hidden(&handle);
         Ok(emit_workbench_state(&handle))
     })
 }
@@ -581,8 +628,7 @@ pub(crate) async fn commit_edge_capsule(app: AppHandle) -> Result<WorkbenchState
     Ok(emit_workbench_state(&app))
 }
 
-#[tauri::command]
-pub(crate) async fn set_edge_capsule_enabled(
+async fn set_edge_capsule_enabled_internal(
     app: AppHandle,
     enabled: bool,
 ) -> Result<WorkbenchStateSnapshot, String> {
@@ -602,7 +648,16 @@ pub(crate) async fn set_edge_capsule_enabled(
 }
 
 #[tauri::command]
-pub(crate) async fn set_edge_capsule_side(
+pub(crate) async fn set_edge_capsule_enabled(
+    window: WebviewWindow,
+    app: AppHandle,
+    enabled: bool,
+) -> Result<WorkbenchStateSnapshot, String> {
+    ensure_main_window(&window)?;
+    set_edge_capsule_enabled_internal(app, enabled).await
+}
+
+async fn set_edge_capsule_side_internal(
     app: AppHandle,
     side: EdgeSide,
 ) -> Result<WorkbenchStateSnapshot, String> {
@@ -621,7 +676,16 @@ pub(crate) async fn set_edge_capsule_side(
 }
 
 #[tauri::command]
-pub(crate) async fn reset_edge_capsule(app: AppHandle) -> Result<WorkbenchStateSnapshot, String> {
+pub(crate) async fn set_edge_capsule_side(
+    window: WebviewWindow,
+    app: AppHandle,
+    side: EdgeSide,
+) -> Result<WorkbenchStateSnapshot, String> {
+    ensure_main_window(&window)?;
+    set_edge_capsule_side_internal(app, side).await
+}
+
+async fn reset_edge_capsule_internal(app: AppHandle) -> Result<WorkbenchStateSnapshot, String> {
     let state = app.state::<WorkbenchState>();
     let saved = state.set_capsule(CapsuleConfig::default());
     let handle = app.clone();
@@ -636,6 +700,15 @@ pub(crate) async fn reset_edge_capsule(app: AppHandle) -> Result<WorkbenchStateS
     .await
     .map_err(|e| format!("保存侧边胶囊位置失败（{e}）"))??;
     Ok(emit_workbench_state(&app))
+}
+
+#[tauri::command]
+pub(crate) async fn reset_edge_capsule(
+    window: WebviewWindow,
+    app: AppHandle,
+) -> Result<WorkbenchStateSnapshot, String> {
+    ensure_main_window(&window)?;
+    reset_edge_capsule_internal(app).await
 }
 
 #[tauri::command]
@@ -698,13 +771,13 @@ pub(crate) async fn open_capsule_menu(app: AppHandle) -> Result<(), String> {
                 };
                 let handle = app_handle.clone();
                 tauri::async_runtime::spawn(async move {
-                    let _ = set_edge_capsule_side(handle, next_side).await;
+                    let _ = set_edge_capsule_side_internal(handle, next_side).await;
                 });
             }
             MENU_HIDE_CAPSULE => {
                 let handle = app_handle.clone();
                 tauri::async_runtime::spawn(async move {
-                    let _ = set_edge_capsule_enabled(handle, false).await;
+                    let _ = set_edge_capsule_enabled_internal(handle, false).await;
                 });
             }
             _ => {}
@@ -715,9 +788,11 @@ pub(crate) async fn open_capsule_menu(app: AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 pub(crate) async fn set_quick_chat_hotkey_enabled(
+    window: WebviewWindow,
     app: AppHandle,
     enabled: bool,
 ) -> Result<WorkbenchStateSnapshot, String> {
+    ensure_main_window(&window)?;
     let apply_handle = app.clone();
     let (tx, rx) = std::sync::mpsc::channel();
     app.run_on_main_thread(move || {
@@ -743,16 +818,45 @@ pub(crate) async fn set_quick_chat_hotkey_enabled(
     Ok(snapshot)
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ChatUpdatedPayload {
+    #[serde(default)]
+    active_id: Option<String>,
+    #[serde(default)]
+    sender: Option<String>,
+}
+
+fn validate_chat_updated_payload(
+    event: &str,
+    payload: serde_json::Value,
+) -> Result<ChatUpdatedPayload, String> {
+    if event != "jarvis:chat-updated" {
+        return Err("不支持的内部同步事件".into());
+    }
+    let parsed: ChatUpdatedPayload =
+        serde_json::from_value(payload).map_err(|_| "同步事件载荷格式无效".to_string())?;
+    for field in [parsed.active_id.as_deref(), parsed.sender.as_deref()]
+        .into_iter()
+        .flatten()
+    {
+        if field.len() > 128 || field.chars().any(char::is_control) {
+            return Err("同步事件载荷字段超出安全限制".into());
+        }
+    }
+    Ok(parsed)
+}
+
 #[tauri::command]
 pub(crate) fn broadcast_event(
+    window: WebviewWindow,
     app: AppHandle,
     event: String,
     payload: serde_json::Value,
 ) -> Result<(), String> {
-    if (!event.starts_with("trove:") && !event.starts_with("jarvis:")) || event.len() > 64 {
-        return Err("不支持的内部同步事件".into());
-    }
-    app.emit(&event, payload)
+    ensure_chat_window(&window)?;
+    let validated = validate_chat_updated_payload(&event, payload)?;
+    app.emit(&event, validated)
         .map_err(|e| format!("无法广播事件（{e}）"))
 }
 
@@ -785,6 +889,7 @@ fn hide_main_window(app: &AppHandle) {
             win32::hide_window(hwnd.0.cast());
         }
     }
+    crate::cloud::drive_ops::on_main_window_hidden(app);
 }
 
 fn restore_main_window(
@@ -911,6 +1016,23 @@ fn show_quick_chat_window(app: &AppHandle) -> Result<(), String> {
     .always_on_top(true)
     .skip_taskbar(true)
     .visible(false)
+    .on_navigation(|url| {
+        let ok = is_allowed_app_navigation(url, cfg!(debug_assertions));
+        if !ok {
+            diagnostics::log_warn(
+                "security",
+                format!("已拦截 quick-chat 外部导航请求（{}）", url.scheme()),
+            );
+        }
+        ok
+    })
+    .on_new_window(|url, _| {
+        diagnostics::log_warn(
+            "security",
+            format!("已拦截 quick-chat 新窗口请求（{}）", url.scheme()),
+        );
+        NewWindowResponse::Deny
+    })
     .build()
     .map_err(|e| format!("无法创建快捷对话浮窗（{e}）"))?;
 
@@ -996,6 +1118,23 @@ fn ensure_capsule_window(app: &AppHandle) -> Result<WebviewWindow, String> {
     .always_on_top(true)
     .skip_taskbar(true)
     .visible(false)
+    .on_navigation(|url| {
+        let ok = is_allowed_app_navigation(url, cfg!(debug_assertions));
+        if !ok {
+            diagnostics::log_warn(
+                "security",
+                format!("已拦截 edge-capsule 外部导航请求（{}）", url.scheme()),
+            );
+        }
+        ok
+    })
+    .on_new_window(|url, _| {
+        diagnostics::log_warn(
+            "security",
+            format!("已拦截 edge-capsule 新窗口请求（{}）", url.scheme()),
+        );
+        NewWindowResponse::Deny
+    })
     .build()
     .map_err(|e| format!("无法创建侧边悬浮胶囊窗口（{e}）"))?;
 
@@ -1132,6 +1271,7 @@ pub fn setup(app: &App, main: &WebviewWindow, autostart_launch: bool) -> tauri::
             if let Ok(hwnd) = main_close.hwnd() {
                 win32::hide_window(hwnd.0.cast());
             }
+            crate::cloud::drive_ops::on_main_window_hidden(&app_events);
             emit_workbench_state_if_changed(&app_events);
         }
         WindowEvent::ScaleFactorChanged { .. } => {
@@ -1139,7 +1279,13 @@ pub fn setup(app: &App, main: &WebviewWindow, autostart_launch: bool) -> tauri::
                 diagnostics::log_warn("desktop", format!("DPI 变化后重适配失败：{error}"));
             }
         }
-        WindowEvent::Focused(_) | WindowEvent::Resized(_) => {
+        WindowEvent::Resized(_) => {
+            if main_close.is_minimized().unwrap_or(false) {
+                crate::cloud::drive_ops::on_main_window_hidden(&app_events);
+            }
+            emit_workbench_state_if_changed(&app_events);
+        }
+        WindowEvent::Focused(_) => {
             emit_workbench_state_if_changed(&app_events);
         }
         _ => {}
@@ -1224,7 +1370,7 @@ pub fn setup(app: &App, main: &WebviewWindow, autostart_launch: bool) -> tauri::
                 let handle = app.clone();
                 let next = !app.state::<WorkbenchState>().capsule().enabled;
                 tauri::async_runtime::spawn(async move {
-                    if let Err(error) = set_edge_capsule_enabled(handle, next).await {
+                    if let Err(error) = set_edge_capsule_enabled_internal(handle, next).await {
                         diagnostics::log_warn("desktop", format!("托盘切换侧边胶囊失败：{error}"));
                     }
                 });
@@ -1232,14 +1378,14 @@ pub fn setup(app: &App, main: &WebviewWindow, autostart_launch: bool) -> tauri::
             "reset-capsule" => {
                 let handle = app.clone();
                 tauri::async_runtime::spawn(async move {
-                    if let Err(error) = reset_edge_capsule(handle).await {
+                    if let Err(error) = reset_edge_capsule_internal(handle).await {
                         diagnostics::log_warn("desktop", format!("托盘重置侧边胶囊失败：{error}"));
                     }
                 });
             }
             "open-logs" => {
                 tauri::async_runtime::spawn(async {
-                    if let Err(error) = diagnostics::open_logs_dir().await {
+                    if let Err(error) = diagnostics::open_logs_dir_internal().await {
                         diagnostics::log_warn("desktop", format!("托盘打开日志目录失败：{error}"));
                     }
                 });
@@ -1256,6 +1402,8 @@ pub fn setup(app: &App, main: &WebviewWindow, autostart_launch: bool) -> tauri::
     // All actions defer to the next event-loop tick via `run_on_main_thread` to avoid WndProc re-entrancy.
     let app_hotkey = app.handle().clone();
     let app_display = app.handle().clone();
+    let app_session_end = app.handle().clone();
+    let app_security_lock = app.handle().clone();
     let app_wake = app.handle().clone();
     win32::install_main_subclass(
         main.hwnd()?.0.cast(),
@@ -1280,8 +1428,19 @@ pub fn setup(app: &App, main: &WebviewWindow, autostart_launch: bool) -> tauri::
                     }
                 });
             })),
-            on_session_end: Some(Box::new(|| {
-                diagnostics::log_info("desktop", "收到系统结束会话通知");
+            on_session_end: Some(Box::new(move || {
+                diagnostics::log_info("desktop", "收到系统结束会话通知，正在锁定密码本");
+                crate::cloud::drive_ops::lock_vault_internal(&app_session_end, "session_lock");
+            })),
+            on_security_lock: Some(Box::new(move |reason| {
+                diagnostics::log_info(
+                    "security",
+                    format!("收到系统安全事件（{reason}），正在锁定密码本"),
+                );
+                let handle = app_security_lock.clone();
+                let _ = app_security_lock.run_on_main_thread(move || {
+                    crate::cloud::drive_ops::lock_vault_internal(&handle, reason);
+                });
             })),
             on_wake: Some(Box::new(move || {
                 diagnostics::log_info("desktop", "收到二次启动唤醒信号，恢复主工作台窗口");
@@ -1466,6 +1625,82 @@ mod tests {
             state
                 .take_changed_snapshot_with_flags(true, true, false)
                 .is_none()
+        );
+    }
+
+    #[test]
+    fn navigation_guard_allows_app_origins_and_blocks_external_escape() {
+        assert!(is_allowed_app_navigation(
+            &Url::parse("http://tauri.localhost/index.html?view=main").unwrap(),
+            false
+        ));
+        assert!(is_allowed_app_navigation(
+            &Url::parse("https://tauri.localhost/index.html").unwrap(),
+            false
+        ));
+        assert!(is_allowed_app_navigation(
+            &Url::parse("tauri://localhost/index.html").unwrap(),
+            false
+        ));
+        assert!(is_allowed_app_navigation(
+            &Url::parse("about:blank").unwrap(),
+            false
+        ));
+        assert!(is_allowed_app_navigation(
+            &Url::parse("http://localhost:1420/index.html?view=main").unwrap(),
+            true
+        ));
+        // Dev server URL must be blocked in production mode.
+        assert!(!is_allowed_app_navigation(
+            &Url::parse("http://localhost:1420/index.html").unwrap(),
+            false
+        ));
+        for bad in [
+            "https://example.com/",
+            "http://evil.localhost/",
+            "file:///C:/Windows/win.ini",
+            "data:image/svg+xml,<svg onload=alert(1)>",
+            "javascript:alert(1)",
+        ] {
+            assert!(
+                !is_allowed_app_navigation(&Url::parse(bad).unwrap(), true),
+                "should block navigation to {bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn broadcast_event_validation_allows_only_strict_chat_updated_payload() {
+        let ok = validate_chat_updated_payload(
+            "jarvis:chat-updated",
+            serde_json::json!({ "activeId": "chat-1", "sender": "main-1" }),
+        )
+        .expect("valid chat-updated payload");
+        assert_eq!(ok.active_id.as_deref(), Some("chat-1"));
+        assert_eq!(ok.sender.as_deref(), Some("main-1"));
+
+        // Reject arbitrary internal event names.
+        assert!(
+            validate_chat_updated_payload("trove:navigate", serde_json::json!({"tab": "settings"}))
+                .is_err()
+        );
+        assert!(
+            validate_chat_updated_payload("jarvis:models-updated", serde_json::json!([])).is_err()
+        );
+        // Reject unknown fields or oversized/control strings.
+        assert!(
+            validate_chat_updated_payload(
+                "jarvis:chat-updated",
+                serde_json::json!({ "activeId": "1", "evil": true })
+            )
+            .is_err()
+        );
+        assert!(
+            validate_chat_updated_payload(
+                "jarvis:chat-updated",
+                serde_json::json!({ "activeId": "a".repeat(200) })
+            )
+            .is_err()
         );
     }
 }

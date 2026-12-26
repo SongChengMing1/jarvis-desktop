@@ -381,7 +381,10 @@ pub(crate) fn repair_stale_entry_if_needed() {
 
 #[cfg(target_os = "windows")]
 #[tauri::command]
-pub(crate) async fn get_autostart_status() -> Result<AutostartStatus, String> {
+pub(crate) async fn get_autostart_status(
+    window: tauri::WebviewWindow,
+) -> Result<AutostartStatus, String> {
+    crate::desktop::ensure_main_window(&window)?;
     tauri::async_runtime::spawn_blocking(native::read_status)
         .await
         .map_err(|error| format!("无法读取开机自启动状态（{error}）"))?
@@ -389,7 +392,11 @@ pub(crate) async fn get_autostart_status() -> Result<AutostartStatus, String> {
 
 #[cfg(target_os = "windows")]
 #[tauri::command]
-pub(crate) async fn set_autostart_enabled(enabled: bool) -> Result<AutostartStatus, String> {
+pub(crate) async fn set_autostart_enabled(
+    window: tauri::WebviewWindow,
+    enabled: bool,
+) -> Result<AutostartStatus, String> {
+    crate::desktop::ensure_main_window(&window)?;
     tauri::async_runtime::spawn_blocking(move || native::set_enabled(enabled))
         .await
         .map_err(|error| format!("无法更新开机自启动状态（{error}）"))?

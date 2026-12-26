@@ -4,8 +4,10 @@ import {
   APP_FALLBACK_VERSION,
   createFrontendErrorReporter,
   defaultDiagnostics,
+  describeUnknownReason,
   formatVersionBadge,
   normalizeDiagnostics,
+  sanitizeSensitiveText,
 } from '../src/diagnostics.ts';
 
 test('diagnostics normalizes payload and formats version badge cleanly', () => {
@@ -54,4 +56,18 @@ test('frontend error reporter deduplicates and rate-limits bursts', () => {
   nowMs += 10_000;
   assert.equal(report('error', 'runtime', 'TypeError: boom'), true);
   assert.equal(emitted.length, 4);
+});
+
+test('describeUnknownReason and sanitizeSensitiveText redact secrets and avoid dumping raw objects', () => {
+  const leakedObj = { password: 'MyTopSecretPassword', masterPassword: 'vault-master', token: 'sk-live-1234567890abcdef' };
+  const desc = describeUnknownReason(leakedObj);
+  assert.equal(desc, '[Object]');
+  assert.doesNotMatch(desc, /MyTopSecretPassword|vault-master|sk-live-/);
+
+  const errDesc = describeUnknownReason(new Error('auth failed: {"password": "Secret123", "token": "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig"}'));
+  assert.doesNotMatch(errDesc, /Secret123|eyJhbGci/);
+  assert.match(errDesc, /\[REDACTED\]/);
+
+  const sanitized = sanitizeSensitiveText('Bearer tok_abcdefghij12345 1//0gRefreshTokenExample123456 sk-test-1234567890abcdef');
+  assert.doesNotMatch(sanitized, /tok_abcdefghij|0gRefreshToken|sk-test-/);
 });
